@@ -23,7 +23,7 @@ This checklist tracks the marketplace gateway against the core behavior of New A
 - [x] Disabled/manual-disabled/auth-failed/circuit-open channels are excluded.
 - [x] Multi-key selection skips disabled keys.
 - [x] Disabled multi-key entries recover after the configured channel cooldown.
-- [ ] Per-key auth failure integration test against a mocked upstream.
+- [x] Per-key auth failure is covered by live smoke against a mocked upstream.
 - [x] Automatic cooldown recovery is unit-tested.
 
 ## P2 Mapping / Adapter
@@ -67,4 +67,4 @@ MARKETPLACE_UPSTREAM_API_KEY='cqy_svc_...' \
 ./scripts/marketplace_conformance.sh
 ```
 
-The script validates login, user/admin API boundaries, channel check/fetch, `/v1/models`, chat, missing bearer, model-not-found, key quota overspend, model quota overspend, and failed-upstream precharge refund.
+The script validates login, user/admin API boundaries, channel check/fetch, `/v1/models`, chat, missing bearer, model-not-found, key quota overspend, model quota overspend, failed-upstream precharge refund, and multi-key auth-failure isolation with a mocked upstream.
