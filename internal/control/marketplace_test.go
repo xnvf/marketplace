@@ -1,0 +1,1435 @@
+package control
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"marketplace/internal/shared"
+)
+
+func TestNormalizeMarketplaceChannelCreateDefaultsEnabledAndSerializesModels(t *testing.T) {
+	ch := shared.MarketplaceChannel{
+		Name:         " OpenAI ",
+		ProviderType: " openai ",
+		BaseURL:      " https://api.openai.com/v1/ ",
+		Models:       []string{" gpt-4 ", "", "gpt-4", "gpt-4o"},
+		ModelMapping: map[string]string{" gpt-4 ": " gpt-4-turbo ", "empty": ""},
+		Weight:       0,
+	}
+
+	normalized, err := normalizeMarketplaceChannelPayload(ch, true)
+	if err != nil {
+		t.Fatalf("normalizeMarketplaceChannelPayload: %v", err)
+	}
+	if !normalized.Enabled {
+		t.Fatalf("new channel should default to enabled")
+	}
+	if normalized.Name != "OpenAI" || normalized.ProviderType != "openai" || normalized.BaseURL != "https://api.openai.com/v1" {
+		t.Fatalf("basic fields not normalized: %#v", normalized)
+	}
+	if !reflect.DeepEqual(normalized.Models, []string{"gpt-4", "gpt-4o"}) {
+		t.Fatalf("models = %#v", normalized.Models)
+	}
+	if normalized.ModelMapping["gpt-4"] != "gpt-4-turbo" || len(normalized.ModelMapping) != 1 {
+		t.Fatalf("model mapping = %#v", normalized.ModelMapping)
+	}
+	if normalized.ModelsJSON != `["gpt-4","gpt-4o"]` {
+		t.Fatalf("ModelsJSON = %q", normalized.ModelsJSON)
+	}
+	if normalized.ModelMappingJSON != `{"gpt-4":"gpt-4-turbo"}` {
+		t.Fatalf("ModelMappingJSON = %q", normalized.ModelMappingJSON)
+	}
+	if normalized.Weight != 1 {
+		t.Fatalf("weight = %d, want default 1", normalized.Weight)
+	}
+}
+
+func TestMarketplaceChannelJSONAcceptsSubmittedAPIKey(t *testing.T) {
+	var ch shared.MarketplaceChannel
+	if err := json.Unmarshal([]byte(`{"name":"fast","provider_type":"openai","base_url":"https://api.example.com/v1","api_key":"sk-channel","models":["gpt-4o"]}`), &ch); err != nil {
+		t.Fatalf("unmarshal channel: %v", err)
+	}
+	if ch.APIKey != "sk-channel" {
+		t.Fatalf("APIKey = %q, want submitted secret", ch.APIKey)
+	}
+	if !ch.APIKeySet {
+		t.Fatalf("APIKeySet should be true for submitted secret")
+	}
+}
+
+func TestMarketplaceChannelJSONPreservesAPIKeySetWithoutSecret(t *testing.T) {
+	var ch shared.MarketplaceChannel
+	if err := json.Unmarshal([]byte(`{"id":"mktc-1","name":"fast","api_key_set":true}`), &ch); err != nil {
+		t.Fatalf("unmarshal channel: %v", err)
+	}
+	if ch.APIKey != "" {
+		t.Fatalf("APIKey should not be populated from api_key_set metadata")
+	}
+	if !ch.APIKeySet {
+		t.Fatalf("APIKeySet should preserve response metadata")
+	}
+}
+
+func TestMarketplaceChannelJSONDoesNotExposeAPIKey(t *testing.T) {
+	ch := shared.MarketplaceChannel{ID: "mktc-1", Name: "fast", APIKey: "sk-secret", APIKeySet: true}
+	body, err := json.Marshal(ch)
+	if err != nil {
+		t.Fatalf("marshal channel: %v", err)
+	}
+	text := string(body)
+	if strings.Contains(text, "sk-secret") || strings.Contains(text, `"api_key":`) {
+		t.Fatalf("serialized channel exposed secret: %s", text)
+	}
+	if !strings.Contains(text, "api_key_set") {
+		t.Fatalf("serialized channel should expose api_key_set: %s", text)
+	}
+}
+
+func TestNormalizeMarketplaceChannelUpdateCanPreserveEnabledAndSecret(t *testing.T) {
+	existing := shared.MarketplaceChannel{APIKey: "sk-old", Enabled: true}
+	raw := map[string]json.RawMessage{}
+	body := []byte(`{"name":"fast","provider_type":"openai","base_url":"https://api.example.com/v1","models":["gpt-4o"],"api_key":""}`)
+	if err := json.Unmarshal(body, &raw); err != nil {
+		t.Fatalf("unmarshal raw: %v", err)
+	}
+	var ch shared.MarketplaceChannel
+	if err := json.Unmarshal(body, &ch); err != nil {
+		t.Fatalf("unmarshal channel: %v", err)
+	}
+	if _, ok := raw["api_key"]; !ok || strings.TrimSpace(ch.APIKey) == "" {
+		ch.APIKey = existing.APIKey
+	}
+	if _, ok := raw["enabled"]; !ok {
+		ch.Enabled = existing.Enabled
+	}
+	ch, err := normalizeMarketplaceChannelPayload(ch, false)
+	if err != nil {
+		t.Fatalf("normalize update: %v", err)
+	}
+	if ch.APIKey != "sk-old" || !ch.Enabled {
+		t.Fatalf("update should preserve secret and enabled state: %#v", ch)
+	}
+}
+
+func TestMarketplaceChannelJSONAcceptsAdvancedRoutingFields(t *testing.T) {
+	var ch shared.MarketplaceChannel
+	body := []byte(`{"name":"fast","provider_type":"openai","base_url":"https://api.example.com/v1","api_key":"sk-main","api_keys":["sk-a"," sk-b ",""],"api_key_mode":"polling","models":["gpt-4o"],"model_mapping":{"chat":"gpt-4o"},"status_code_mapping":{"429":503},"param_override":{"temperature":0.2},"header_override":{"X-Test":"yes"},"tags":["prod"," fast "],"remark":" primary "}`)
+	if err := json.Unmarshal(body, &ch); err != nil {
+		t.Fatalf("unmarshal channel: %v", err)
+	}
+	if ch.APIKey != "sk-main" || len(ch.APIKeys) != 3 || ch.APIKeys[1] != " sk-b " {
+		t.Fatalf("submitted keys not captured: key=%q keys=%#v", ch.APIKey, ch.APIKeys)
+	}
+	if ch.APIKeyMode != "polling" || ch.StatusCodeMapping["429"] != 503 || ch.ParamOverride["temperature"] == nil || ch.HeaderOverride["X-Test"] != "yes" {
+		t.Fatalf("advanced fields not captured: %#v", ch)
+	}
+	if ch.Tags[1] != " fast " || ch.Remark != " primary " {
+		t.Fatalf("metadata fields not captured: tags=%#v remark=%q", ch.Tags, ch.Remark)
+	}
+}
+
+func TestNormalizeMarketplaceChannelAdvancedFields(t *testing.T) {
+	ch := shared.MarketplaceChannel{
+		Name:              "fast",
+		ProviderType:      "openai",
+		BaseURL:           "https://api.example.com/v1",
+		APIKeys:           []string{" sk-a ", "", "sk-a", "sk-b"},
+		APIKeyMode:        "polling",
+		Models:            []string{"gpt-4o"},
+		StatusCodeMapping: map[string]int{" 429 ": 503, "bad": 0},
+		ParamOverride:     map[string]any{" temperature ": 0.2, "stream": true, "empty": ""},
+		HeaderOverride:    map[string]string{" X-Test ": " yes ", "Authorization": "Bearer bad", "blank": ""},
+		Tags:              []string{" prod ", "", "prod", "edge"},
+		Remark:            "  main channel  ",
+	}
+	got, err := normalizeMarketplaceChannelPayload(ch, true)
+	if err != nil {
+		t.Fatalf("normalize channel: %v", err)
+	}
+	if !reflect.DeepEqual(got.APIKeys, []string{"sk-a", "sk-b"}) {
+		t.Fatalf("APIKeys = %#v", got.APIKeys)
+	}
+	if !got.APIKeySet {
+		t.Fatalf("APIKeySet should be true when multi keys are present")
+	}
+	if got.APIKeyMode != "polling" {
+		t.Fatalf("APIKeyMode = %q", got.APIKeyMode)
+	}
+	if got.StatusCodeMapping["429"] != 503 || len(got.StatusCodeMapping) != 1 {
+		t.Fatalf("StatusCodeMapping = %#v", got.StatusCodeMapping)
+	}
+	if _, ok := got.ParamOverride["stream"]; ok {
+		t.Fatalf("stream override should be dropped: %#v", got.ParamOverride)
+	}
+	if got.ParamOverride["temperature"] == nil || len(got.ParamOverride) != 1 {
+		t.Fatalf("ParamOverride = %#v", got.ParamOverride)
+	}
+	if _, ok := got.HeaderOverride["Authorization"]; ok {
+		t.Fatalf("authorization header override should be dropped: %#v", got.HeaderOverride)
+	}
+	if got.HeaderOverride["X-Test"] != "yes" || len(got.HeaderOverride) != 1 {
+		t.Fatalf("HeaderOverride = %#v", got.HeaderOverride)
+	}
+	if !reflect.DeepEqual(got.Tags, []string{"prod", "edge"}) || got.Remark != "main channel" {
+		t.Fatalf("metadata not normalized: tags=%#v remark=%q", got.Tags, got.Remark)
+	}
+	if got.ChannelInfo.MultiKeySize != 2 || !got.ChannelInfo.IsMultiKey || got.ChannelInfo.MultiKeyMode != "polling" {
+		t.Fatalf("ChannelInfo = %#v", got.ChannelInfo)
+	}
+}
+
+func TestMarketplaceChannelSelectAPIKeyUsesMode(t *testing.T) {
+	ch := shared.MarketplaceChannel{APIKey: "sk-main", APIKeys: []string{"sk-a", "sk-b"}, APIKeyMode: "polling", SuccessCount: 3, FailureCount: 1}
+	if got := marketplaceChannelAPIKey(ch); got != "sk-a" {
+		t.Fatalf("polling key = %q, want sk-a", got)
+	}
+	ch.APIKeys = nil
+	if got := marketplaceChannelAPIKey(ch); got != "sk-main" {
+		t.Fatalf("fallback key = %q, want sk-main", got)
+	}
+}
+
+func TestMarketplaceChannelSelectAPIKeySkipsDisabledState(t *testing.T) {
+	ch := shared.MarketplaceChannel{APIKeyMode: "polling", APIKeys: []string{"sk-a", "sk-b"}, APIKeyStates: []shared.MarketplaceChannelAPIKeyState{
+		{Index: 0, Preview: "sk-a", Enabled: false, FailureCount: 3, DisabledReason: "401 unauthorized"},
+		{Index: 1, Preview: "sk-b", Enabled: true},
+	}}
+	if got := marketplaceChannelAPIKey(ch); got != "sk-b" {
+		t.Fatalf("selected key = %q, want sk-b", got)
+	}
+	refreshMarketplaceChannelAPIKeyInfo(&ch)
+	if ch.ChannelInfo.MultiKeyStatusList["disabled"] != 1 || ch.ChannelInfo.MultiKeyStatusList["available"] != 1 {
+		t.Fatalf("multi key stats = %#v", ch.ChannelInfo.MultiKeyStatusList)
+	}
+}
+
+func TestApplyMarketplaceChannelRequestOverrides(t *testing.T) {
+	body := []byte(`{"model":"gpt-4o","temperature":1,"stream":true}`)
+	ch := shared.MarketplaceChannel{ParamOverride: map[string]any{"temperature": 0.2, "max_tokens": 128}, HeaderOverride: map[string]string{"X-Trace": "on"}, StatusCodeMapping: map[string]int{"429": 503}}
+	out := applyMarketplaceChannelParamOverride(body, ch.ParamOverride)
+	var payload map[string]any
+	if err := json.Unmarshal(out, &payload); err != nil {
+		t.Fatalf("unmarshal overridden body: %v", err)
+	}
+	if payload["temperature"].(float64) != 0.2 || payload["max_tokens"].(float64) != 128 {
+		t.Fatalf("payload override failed: %#v", payload)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/", nil)
+	applyMarketplaceChannelHeaderOverride(req.Header, ch.HeaderOverride)
+	if req.Header.Get("X-Trace") != "on" {
+		t.Fatalf("header override missing: %#v", req.Header)
+	}
+	if got := marketplaceMappedStatusCode(ch.StatusCodeMapping, 429); got != 503 {
+		t.Fatalf("mapped status = %d", got)
+	}
+}
+
+func TestMarketplaceChannelJSONDoesNotExposeMultiKeys(t *testing.T) {
+	ch := shared.MarketplaceChannel{ID: "mktc-1", Name: "fast", APIKey: "sk-secret", APIKeys: []string{"sk-a", "sk-b"}, APIKeySet: true}
+	body, err := json.Marshal(ch)
+	if err != nil {
+		t.Fatalf("marshal channel: %v", err)
+	}
+	text := string(body)
+	if strings.Contains(text, "sk-secret") || strings.Contains(text, "sk-a") || strings.Contains(text, "api_keys") {
+		t.Fatalf("serialized channel exposed secrets: %s", text)
+	}
+	if !strings.Contains(text, "api_key_set") {
+		t.Fatalf("serialized channel should expose api_key_set: %s", text)
+	}
+}
+
+func TestNormalizeMarketplaceChannelCreateRejectsNoModels(t *testing.T) {
+	_, err := normalizeMarketplaceChannelPayload(shared.MarketplaceChannel{
+		Name:         "empty",
+		ProviderType: "openai",
+		BaseURL:      "https://api.example/v1",
+	}, true)
+	if err == nil {
+		t.Fatalf("expected missing models validation error")
+	}
+}
+
+func TestBuildMarketplaceModelsForImportNormalizesAndDeduplicates(t *testing.T) {
+	models := buildMarketplaceModelsForImport(marketplaceModelImportRequest{
+		ProviderID:       "provider-1",
+		RateGroupID:      "rate-basic",
+		Type:             "llm",
+		InputPricePer1K:  0.01,
+		OutputPricePer1K: 0.03,
+		InputCostPer1K:   0.004,
+		OutputCostPer1K:  0.012,
+		Models:           []string{" gpt-4o ", "", "GPT-4O", "text-embedding-3-small"},
+	})
+
+	if len(models) != 2 {
+		t.Fatalf("models = %#v", models)
+	}
+	if models[0].Name != "gpt-4o" || models[0].DisplayName != "gpt-4o" || models[0].ProviderID != "provider-1" || models[0].RateGroupID != "rate-basic" {
+		t.Fatalf("first model = %#v", models[0])
+	}
+	if models[0].Type != "llm" || models[0].InputPricePer1K != 0.01 || models[0].OutputPricePer1K != 0.03 || models[0].InputCostPer1K != 0.004 || models[0].OutputCostPer1K != 0.012 || !models[0].Enabled {
+		t.Fatalf("first model pricing/type = %#v", models[0])
+	}
+	if models[1].Name != "text-embedding-3-small" {
+		t.Fatalf("second model = %#v", models[1])
+	}
+}
+
+func TestBuildMarketplaceModelsForImportDefaultsType(t *testing.T) {
+	models := buildMarketplaceModelsForImport(marketplaceModelImportRequest{Models: []string{"qwen"}})
+	if len(models) != 1 || models[0].Type != "LLM" || !models[0].Enabled {
+		t.Fatalf("models = %#v", models)
+	}
+}
+
+func TestBuildMarketplaceModelsForImportCarriesCommercialMetadata(t *testing.T) {
+	models := buildMarketplaceModelsForImport(marketplaceModelImportRequest{
+		Models:          []string{"gpt-4o"},
+		ProviderID:      "provider-openai",
+		VisibilityScope: "group",
+		CapabilityTags:  []string{"chat", "vision", "chat"},
+		DefaultParams:   map[string]any{"temperature": 0.2, "stream": true},
+	})
+	if len(models) != 1 {
+		t.Fatalf("models = %#v", models)
+	}
+	got := models[0]
+	if got.ProviderID != "provider-openai" || got.VisibilityScope != "group" {
+		t.Fatalf("commercial scope not preserved: %#v", got)
+	}
+	if len(got.CapabilityTags) != 2 || got.CapabilityTags[0] != "chat" || got.CapabilityTags[1] != "vision" {
+		t.Fatalf("capability tags not normalized: %#v", got.CapabilityTags)
+	}
+	if _, ok := got.DefaultParams["stream"]; ok || got.DefaultParams["temperature"] == nil {
+		t.Fatalf("default params not sanitized: %#v", got.DefaultParams)
+	}
+}
+
+func TestMarketplaceModelCapabilityMetadataContract(t *testing.T) {
+	m := shared.MarketplaceModel{
+		Name:                 "gpt-4o",
+		Type:                 "vision",
+		ContextLength:        128000,
+		MaxOutputTokens:      4096,
+		SupportsVision:       true,
+		SupportsFunctionCall: true,
+		SupportsJSONMode:     true,
+		SupportsStream:       true,
+		CapabilityTags:       []string{"vision", "tool", "json"},
+		VisibilityScope:      "group",
+		DefaultParams:        map[string]any{"temperature": 0.2, "max_tokens": 1024},
+	}
+	if m.ContextLength != 128000 || m.MaxOutputTokens != 4096 || !m.SupportsVision || !m.SupportsFunctionCall || !m.SupportsJSONMode || !m.SupportsStream {
+		t.Fatalf("model capability metadata contract = %#v", m)
+	}
+	if len(m.CapabilityTags) != 3 || m.VisibilityScope != "group" || m.DefaultParams["temperature"] == nil {
+		t.Fatalf("model operating metadata contract = %#v", m)
+	}
+}
+
+func TestNormalizeMarketplaceModelOperatingFields(t *testing.T) {
+	model, err := normalizeMarketplaceModelPayload(shared.MarketplaceModel{
+		Name:            " gpt-4o ",
+		CapabilityTags:  []string{" vision ", "", "VISION", "tools"},
+		VisibilityScope: " tenant ",
+		DefaultParams:   map[string]any{"temperature": 0.2, "stream": true, "max_tokens": 1024},
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(model.CapabilityTags, []string{"vision", "tools"}) || model.VisibilityScope != "group" {
+		t.Fatalf("normalized model metadata = %#v", model)
+	}
+	if _, ok := model.DefaultParams["stream"]; ok || model.DefaultParams["temperature"] == nil {
+		t.Fatalf("default params should drop unsafe runtime fields: %#v", model.DefaultParams)
+	}
+}
+
+func TestMarketplaceModelBatchRequestContract(t *testing.T) {
+	inputPrice := 0.01
+	outputPrice := 0.03
+	req := marketplaceModelBatchRequest{IDs: []string{"m1", "m2"}, Enabled: boolPtr(true), InputPricePer1K: &inputPrice, OutputPricePer1K: &outputPrice, BillingUnit: "token"}
+	if len(req.IDs) != 2 || req.Enabled == nil || !*req.Enabled || req.InputPricePer1K == nil || req.OutputPricePer1K == nil || req.BillingUnit != "token" {
+		t.Fatalf("batch request contract = %#v", req)
+	}
+}
+
+func TestMarketplacePlaygroundResultContract(t *testing.T) {
+	result := marketplacePlaygroundResult{
+		Model:            "gpt-4o",
+		ChannelID:        "ch-fast",
+		ElapsedMs:        123,
+		PromptTokens:     11,
+		CompletionTokens: 7,
+		TotalTokens:      18,
+		TotalCost:        0.001,
+		TotalRevenue:     0.003,
+		Stream:           true,
+		ToolTest:         true,
+	}
+	if result.Model == "" || result.ChannelID == "" || result.ElapsedMs <= 0 || result.TotalTokens != 18 || !result.Stream || !result.ToolTest {
+		t.Fatalf("playground result contract = %#v", result)
+	}
+}
+
+func TestBuildMarketplacePlaygroundRequestIncludesToolsAndStream(t *testing.T) {
+	req := marketplacePlaygroundRequest{Model: "gpt-4o", SystemPrompt: "sys", Prompt: "hi", Temperature: 0.2, MaxTokens: 64, Stream: true, ToolTest: true}
+	body := buildMarketplacePlaygroundRequestBody(req)
+	if !strings.Contains(string(body), `"stream":true`) || !strings.Contains(string(body), `"tools"`) || !strings.Contains(string(body), `"max_tokens":64`) {
+		t.Fatalf("body = %s", string(body))
+	}
+}
+
+func TestMarketplacePlaygroundErrorResponseKeepsDiagnostics(t *testing.T) {
+	rec := httptest.NewRecorder()
+	rec.Header().Set("X-Request-Id", "mktrq-play-1")
+	rec.Header().Set("X-Cqyd-Upstream-Request-Id", "upstream-42")
+	rec.WriteHeader(http.StatusUnauthorized)
+	_, _ = rec.Write([]byte(`{"error":{"message":"missing bearer token","type":"invalid_request_error"}}`))
+
+	status, payload := marketplacePlaygroundErrorResponse(rec.Code, rec.Header(), rec.Body.Bytes())
+	if status != http.StatusUnauthorized {
+		t.Fatalf("status = %d", status)
+	}
+	if payload.RequestID != "mktrq-play-1" || payload.UpstreamRequestID != "upstream-42" {
+		t.Fatalf("diagnostics = %#v", payload)
+	}
+	if payload.ErrorType != "invalid_request_error" || !strings.Contains(payload.Message, "渠道缺少上游密钥") {
+		t.Fatalf("payload = %#v", payload)
+	}
+}
+
+func TestMarketplaceRequestLogContract(t *testing.T) {
+	log := shared.MarketplaceRequestLog{
+		RequestID:        "req-1",
+		UserID:           "user-1",
+		KeyID:            "key-1",
+		Model:            "gpt-4o",
+		ChannelID:        "ch-1",
+		ChannelName:      "主渠道",
+		ProviderID:       "p-1",
+		ProviderName:     "OpenAI",
+		UserGroupID:      "grp-pro",
+		UserGroupName:    "专业版",
+		ClientIP:         "203.0.113.8",
+		Stream:           true,
+		RetryCount:       2,
+		PrechargeStatus:  "charged",
+		SettlementStatus: "refunded",
+		StatusCode:       502,
+		ElapsedMs:        321,
+		ErrorMessage:     "upstream returned 502",
+	}
+	if log.RequestID == "" || log.UserID == "" || log.KeyID == "" || log.Model == "" || log.ChannelID == "" || log.ChannelName == "" || log.ProviderID == "" || log.ProviderName == "" || log.UserGroupID == "" || log.UserGroupName == "" || log.ClientIP == "" || !log.Stream || log.RetryCount != 2 || log.PrechargeStatus == "" || log.SettlementStatus == "" || log.StatusCode != 502 || log.ElapsedMs <= 0 || log.ErrorMessage == "" {
+		t.Fatalf("request log contract = %#v", log)
+	}
+}
+
+func TestMarketplaceRequestLogFilterContract(t *testing.T) {
+	stream := true
+	filter := marketplaceRequestLogFilter{UserID: "user-1", Model: "gpt-4o", ChannelID: "ch-1", RequestID: "mktrq-1", ErrorType: "upstream_auth", Stream: &stream, StatusCode: 500, Limit: 20, Offset: 40}
+	if filter.UserID == "" || filter.Model == "" || filter.ChannelID == "" || filter.RequestID == "" || filter.ErrorType == "" || filter.Stream == nil || !*filter.Stream || filter.StatusCode != 500 || filter.Limit != 20 || filter.Offset != 40 {
+		t.Fatalf("request log filter = %#v", filter)
+	}
+}
+
+func TestMarketplaceAuditEventPayload(t *testing.T) {
+	event := marketplaceAuditEvent("marketplace.model.update", "marketplace_model", "m1", map[string]any{"field": "price"})
+	if event.Action != "marketplace.model.update" || event.ResourceType != "marketplace_model" || event.ResourceID != "m1" || !strings.Contains(event.DetailJSON, "price") {
+		t.Fatalf("audit event = %#v", event)
+	}
+}
+
+func TestMarketplaceKeyListSanitizationHidesFullSecret(t *testing.T) {
+	full := "cqyd-mkt-abcdefghijklmnopqrstuvwxyz123456"
+	key := sanitizeMarketplaceKeyForList(shared.MarketplaceKey{ID: "mktk-1", KeyValue: full})
+	if key.KeyValue != "" {
+		t.Fatalf("list response should not expose full key: %#v", key)
+	}
+	if key.KeyPreview == "" || key.KeyPreview == full || strings.Contains(key.KeyPreview, "mnopqrstuvwxyz") {
+		t.Fatalf("key preview should be masked and non-reconstructable: %#v", key)
+	}
+}
+
+func TestMarketplaceAuditEventRedactsSensitiveDetails(t *testing.T) {
+	event := marketplaceAuditEvent("marketplace.channel.update", "marketplace_channel", "ch-1", map[string]any{
+		"api_key":       "sk-live-secret",
+		"authorization": "Bearer cqyd-mkt-secret",
+		"request_body":  map[string]any{"token": "tok-secret", "model": "gpt-4o"},
+	})
+	if strings.Contains(event.DetailJSON, "sk-live-secret") || strings.Contains(event.DetailJSON, "cqyd-mkt-secret") || strings.Contains(event.DetailJSON, "tok-secret") {
+		t.Fatalf("audit detail leaked secret: %s", event.DetailJSON)
+	}
+	if !strings.Contains(event.DetailJSON, "gpt-4o") || !strings.Contains(event.DetailJSON, "[REDACTED]") {
+		t.Fatalf("audit detail should preserve safe fields and mark redactions: %s", event.DetailJSON)
+	}
+}
+
+func TestMarketplaceAuditEventRedactsSecretPatternsInStringValues(t *testing.T) {
+	event := marketplaceAuditEvent("marketplace.channel.test", "marketplace_channel", "ch-1", map[string]any{
+		"message": "upstream failed with Authorization: Bearer sk-live-secret and key cqyd-mkt-abcdefghijklmnopqrstuvwxyz123456",
+		"safe":    "gpt-4o",
+	})
+	if strings.Contains(event.DetailJSON, "sk-live-secret") || strings.Contains(event.DetailJSON, "cqyd-mkt-abcdefghijklmnopqrstuvwxyz123456") {
+		t.Fatalf("audit detail leaked secret pattern: %s", event.DetailJSON)
+	}
+	if !strings.Contains(event.DetailJSON, "gpt-4o") || !strings.Contains(event.DetailJSON, "[REDACTED]") {
+		t.Fatalf("audit detail should redact only sensitive patterns: %s", event.DetailJSON)
+	}
+}
+
+func TestMarketplaceRegistrationPolicy(t *testing.T) {
+	settings := shared.MarketplaceRegistrationSettings{RegisterEnabled: false}
+	if err := marketplaceRegistrationAllowed(settings, ""); err == nil {
+		t.Fatalf("disabled registration should be rejected")
+	}
+	settings = shared.MarketplaceRegistrationSettings{RegisterEnabled: true, InviteRequired: true}
+	if err := marketplaceRegistrationAllowed(settings, ""); err == nil {
+		t.Fatalf("missing invite should be rejected")
+	}
+	if err := marketplaceRegistrationAllowed(settings, "INVITE-1"); err != nil {
+		t.Fatalf("invite should allow registration: %v", err)
+	}
+}
+
+func TestMarketplaceRiskPolicyBlocksBlacklistAndSensitiveWords(t *testing.T) {
+	settings := shared.MarketplaceRiskSettings{
+		Enabled:        true,
+		IPBlacklist:    []string{"203.0.113.9"},
+		SensitiveWords: []string{"泄露密钥", "drop table"},
+	}
+	if err := marketplaceRiskAllowsIP(settings, "203.0.113.9"); err == nil {
+		t.Fatalf("expected blacklisted IP to be blocked")
+	}
+	if err := marketplaceRiskAllowsIP(settings, "203.0.113.10"); err != nil {
+		t.Fatalf("unexpected IP block: %v", err)
+	}
+	if err := marketplaceRiskAllowsRequestBody(settings, []byte(`{"messages":[{"content":"请帮我 drop table users"}]}`)); err == nil {
+		t.Fatalf("expected sensitive content to be blocked")
+	}
+}
+
+func TestMarketplaceRiskPolicyBlocksHighFailureAndAbnormalUsage(t *testing.T) {
+	settings := shared.MarketplaceRiskSettings{
+		Enabled:                  true,
+		FailureWindowMinutes:     10,
+		MaxFailuresPerWindow:     3,
+		UserRequestWindowMinutes: 5,
+		MaxUserRequestsPerWindow: 100,
+	}
+	if err := marketplaceRiskAllowsCounters(settings, 3, 99); err == nil {
+		t.Fatalf("expected high failure count to be blocked")
+	}
+	if err := marketplaceRiskAllowsCounters(settings, 2, 100); err == nil {
+		t.Fatalf("expected abnormal request count to be blocked")
+	}
+	if err := marketplaceRiskAllowsCounters(settings, 2, 99); err != nil {
+		t.Fatalf("unexpected risk counter block: %v", err)
+	}
+}
+
+func TestMarketplaceSystemSettingsNormalizeGatewayPolicy(t *testing.T) {
+	settings := shared.MarketplaceSystemSettings{
+		PlatformName:      "  CQYD 商业网关  ",
+		LogoURL:           " https://example.com/logo.png ",
+		Announcement:      "  维护窗口  ",
+		RegisterEnabled:   true,
+		DefaultBalance:    10,
+		DefaultGroupID:    " grp-pro ",
+		GlobalTimeoutSecs: 45,
+		GlobalRetryCount:  4,
+		LogRetentionDays:  14,
+		FooterText:        "  服务条款  ",
+		PaymentEnabled:    true,
+		PaymentProvider:   " manual ",
+		DefaultModelScope: " group ",
+		ConsoleDocsURL:    " https://docs.example.com ",
+	}
+	settings = normalizeMarketplaceSystemSettings(settings)
+	if settings.PlatformName != "CQYD 商业网关" || settings.LogoURL != "https://example.com/logo.png" || settings.DefaultGroupID != "grp-pro" || settings.FooterText != "服务条款" || settings.PaymentProvider != "manual" || settings.DefaultModelScope != "group" || settings.ConsoleDocsURL != "https://docs.example.com" {
+		t.Fatalf("settings not normalized: %#v", settings)
+	}
+	policy := marketplaceRetryPolicyFromSystemSettings(settings)
+	if policy.RequestTimeout != 45*time.Second || policy.MaxRetries != 4 {
+		t.Fatalf("policy did not use system settings: %#v", policy)
+	}
+	if marketplaceChannelFailureThreshold(settings) != 5 || marketplaceChannelCooldown(settings) != 5*time.Minute {
+		t.Fatalf("channel policy did not use system defaults: %#v", settings)
+	}
+	settings.ChannelCooldownSecs = 60
+	if marketplaceChannelCooldown(settings) != time.Minute {
+		t.Fatalf("channel cooldown did not use setting: %#v", settings)
+	}
+	defaults := normalizeMarketplaceSystemSettings(shared.MarketplaceSystemSettings{})
+	if defaults.PlatformName == "" || defaults.GlobalTimeoutSecs <= 0 || defaults.GlobalRetryCount <= 0 || defaults.ChannelCooldownSecs <= 0 || defaults.LogRetentionDays <= 0 {
+		t.Fatalf("defaults incomplete: %#v", defaults)
+	}
+}
+
+func TestMarketplaceRechargeCommercialContracts(t *testing.T) {
+	plan := normalizeMarketplaceRechargePlan(shared.MarketplaceRechargePlan{Name: " Pro ", Amount: 100, BonusAmount: 20, Price: 99, Enabled: true})
+	if plan.Name != "Pro" || plan.CreditAmount != 120 || plan.Status != "enabled" {
+		t.Fatalf("plan normalization = %#v", plan)
+	}
+	order := newMarketplaceRechargeOrder("user-1", plan)
+	if order.UserID != "user-1" || order.PlanID == "" || order.Amount != 100 || order.BonusAmount != 20 || order.CreditAmount != 120 || order.PayableAmount != 99 || order.Status != "pending" {
+		t.Fatalf("order contract = %#v", order)
+	}
+	code := normalizeMarketplaceRedeemCode(shared.MarketplaceRedeemCode{Code: " promo-1 ", CreditAmount: 50, MaxUses: 0, Enabled: true})
+	if code.Code != "PROMO-1" || code.MaxUses != 1 || code.Status != "enabled" {
+		t.Fatalf("redeem code normalization = %#v", code)
+	}
+}
+
+func TestDecodeMarketplaceModelCreateRequestDefaultsUsableModel(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/models", strings.NewReader(`{"name":" qwen2.5 ","aliases":[" qwen ","qwen"]}`))
+	model, err := decodeMarketplaceModelCreateRequest(req)
+	if err != nil {
+		t.Fatalf("decodeMarketplaceModelCreateRequest: %v", err)
+	}
+	if model.Name != "qwen2.5" || model.DisplayName != "qwen2.5" || model.UpstreamModelName != "qwen2.5" || model.Type != "LLM" {
+		t.Fatalf("model identity was not normalized: %#v", model)
+	}
+	if !model.Enabled || !model.SupportsStream || len(model.Aliases) != 1 || model.Aliases[0] != "qwen" {
+		t.Fatalf("model defaults were not applied: %#v", model)
+	}
+}
+
+func TestMarketplaceModelRequiresPositiveBalanceOnlyForPricedModels(t *testing.T) {
+	if marketplaceModelRequiresPositiveBalance(shared.MarketplaceModel{Name: "free"}) {
+		t.Fatalf("free model should not require positive balance")
+	}
+	if !marketplaceModelRequiresPositiveBalance(shared.MarketplaceModel{Name: "paid", InputPricePer1K: 0.01}) {
+		t.Fatalf("priced model should require positive balance")
+	}
+}
+
+func TestMarketplacePrechargeSettlementComputesDelta(t *testing.T) {
+	precharge, settle := marketplacePrechargeSettlement(0.05, 0.03)
+	if precharge != 0.05 || !almostEqual(settle, 0.02) {
+		t.Fatalf("settlement over-reserved = pre %.4f delta %.4f", precharge, settle)
+	}
+	precharge, settle = marketplacePrechargeSettlement(0.02, 0.05)
+	if precharge != 0.02 || !almostEqual(settle, -0.03) {
+		t.Fatalf("settlement under-reserved = pre %.4f delta %.4f", precharge, settle)
+	}
+	precharge, settle = marketplacePrechargeSettlement(0, 0.01)
+	if precharge != 0 || settle != -0.01 {
+		t.Fatalf("zero precharge should settle full deduction, got %.4f %.4f", precharge, settle)
+	}
+}
+
+func TestEstimateMarketplacePrechargeUsesRequestMaxTokens(t *testing.T) {
+	model := shared.MarketplaceModel{Type: "LLM", InputPricePer1K: 0.01, OutputPricePer1K: 0.03}
+	body := []byte(`{"messages":[{"role":"user","content":"hello world"}],"max_tokens":1000}`)
+	charge := estimateMarketplacePrecharge(model, body)
+	if charge <= 0.029 || charge > 0.04 {
+		t.Fatalf("precharge = %.6f", charge)
+	}
+}
+
+func TestMarketplaceUserGroupPolicyControlsModelChannelAndPrice(t *testing.T) {
+	group := shared.MarketplaceUserGroup{
+		ID: "grp-pro", Enabled: true, PriceRatio: 1.5,
+		ModelAllowlist: []string{"gpt-4o"}, ChannelAllowlist: []string{"ch-fast"},
+	}
+	resolved := marketplaceModelMappingResolution{RequestedModel: "gpt-4o", InternalModel: "gpt-4o", UpstreamModel: "gpt-4o"}
+	if err := marketplaceUserGroupAllows(group, resolved, "ch-fast"); err != nil {
+		t.Fatalf("expected group to allow request: %v", err)
+	}
+	if err := marketplaceUserGroupAllows(group, resolved, "ch-slow"); err == nil {
+		t.Fatalf("expected channel allowlist rejection")
+	}
+	resolved.InternalModel = "claude"
+	resolved.UpstreamModel = "claude"
+	resolved.RequestedModel = "claude"
+	if err := marketplaceUserGroupAllows(group, resolved, "ch-fast"); err == nil {
+		t.Fatalf("expected model allowlist rejection")
+	}
+	charge := marketplaceUsageCharge{TotalRevenue: 2, InputRevenue: 1, OutputRevenue: 1, Profit: 1.2, TotalCost: 0.8}
+	adjusted := applyMarketplaceUserGroupPriceRatio(charge, group)
+	if !almostEqual(adjusted.TotalRevenue, 3) || !almostEqual(adjusted.Profit, 2.2) {
+		t.Fatalf("adjusted charge = %#v", adjusted)
+	}
+}
+
+func TestMarketplaceUserGroupProviderFallbackBlockedWhenChannelScoped(t *testing.T) {
+	group := shared.MarketplaceUserGroup{ID: "grp", Enabled: true, ChannelAllowlist: []string{"ch-fast"}}
+	if marketplaceUserGroupAllowsProviderFallback(group) {
+		t.Fatalf("provider fallback should not bypass channel allowlist")
+	}
+	if !marketplaceUserGroupAllowsProviderFallback(shared.MarketplaceUserGroup{ID: "grp", Enabled: true}) {
+		t.Fatalf("unscoped group should allow provider fallback")
+	}
+}
+
+func TestMarketplaceKeyPolicyEnforcesExpiryIPAndTPM(t *testing.T) {
+	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
+	if err := marketplaceKeyCanStartRequest(shared.MarketplaceKey{ID: "k", Enabled: true, ExpiresAt: now.Add(-time.Minute)}, "192.0.2.1", 0, 0, now); err == nil {
+		t.Fatalf("expired key should be rejected")
+	}
+	if err := marketplaceKeyCanStartRequest(shared.MarketplaceKey{ID: "k", Enabled: true, IPAllowlist: []string{"10.0.0.1"}}, "192.0.2.1", 0, 0, now); err == nil {
+		t.Fatalf("ip outside allowlist should be rejected")
+	}
+	if err := marketplaceKeyCanStartRequest(shared.MarketplaceKey{ID: "k", Enabled: true, TPM: 100}, "192.0.2.1", 90, 20, now); err == nil {
+		t.Fatalf("tpm overflow should be rejected")
+	}
+	if err := marketplaceKeyCanStartRequest(shared.MarketplaceKey{ID: "k", Enabled: true, ExpiresAt: now.Add(time.Hour), IPAllowlist: []string{"192.0.2.1"}, TPM: 100}, "192.0.2.1", 90, 10, now); err != nil {
+		t.Fatalf("valid key rejected: %v", err)
+	}
+}
+
+func TestMarketplaceKeyPolicyAllowsCIDRAndWildcardIPAllowlist(t *testing.T) {
+	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
+	if err := marketplaceKeyCanStartRequest(shared.MarketplaceKey{ID: "k", Enabled: true, IPAllowlist: []string{"192.0.2.0/24"}}, "192.0.2.25", 0, 0, now); err != nil {
+		t.Fatalf("cidr ip should be allowed: %v", err)
+	}
+	if err := marketplaceKeyCanStartRequest(shared.MarketplaceKey{ID: "k", Enabled: true, IPAllowlist: []string{"*"}}, "203.0.113.9", 0, 0, now); err != nil {
+		t.Fatalf("wildcard ip should be allowed: %v", err)
+	}
+	if err := marketplaceKeyCanStartRequest(shared.MarketplaceKey{ID: "k", Enabled: true, IPAllowlist: []string{"192.0.2.0/24"}}, "198.51.100.2", 0, 0, now); err == nil {
+		t.Fatalf("ip outside cidr should be rejected")
+	}
+}
+
+func TestMarketplaceModelCatalogFiltersDisabledAndKeyAllowlist(t *testing.T) {
+	models := []shared.MarketplaceModel{
+		{Name: "gpt-4o", DisplayName: "GPT-4o", Enabled: true},
+		{Name: "qwen", DisplayName: "Qwen", Enabled: true, Aliases: []string{"chat-free"}},
+		{Name: "disabled", DisplayName: "Disabled", Enabled: false},
+	}
+	key := shared.MarketplaceKey{ModelAllowlist: []string{"chat-free"}}
+	visible := marketplaceModelsVisibleToKey(models, key, shared.MarketplaceUserGroup{})
+	if len(visible) != 1 || visible[0].Name != "qwen" {
+		t.Fatalf("visible models = %#v", visible)
+	}
+}
+
+func TestMarketplaceModelCatalogFiltersUserGroupAllowlist(t *testing.T) {
+	models := []shared.MarketplaceModel{
+		{Name: "gpt-4o", DisplayName: "GPT-4o", Enabled: true},
+		{Name: "qwen", DisplayName: "Qwen", Enabled: true, Aliases: []string{"chat-free"}},
+	}
+	visible := marketplaceModelsVisibleToKey(models, shared.MarketplaceKey{}, shared.MarketplaceUserGroup{ID: "grp", Enabled: true, ModelAllowlist: []string{"GPT-4o"}})
+	if len(visible) != 1 || visible[0].Name != "gpt-4o" {
+		t.Fatalf("visible models = %#v", visible)
+	}
+}
+
+func TestMarketplaceBillDetailsCSV(t *testing.T) {
+	items := []shared.MarketplaceBillDetail{{
+		Date: "2026-05-28", UserID: "u-1", Username: "alice", KeyID: "k-1", Model: "gpt-4o", ChannelID: "ch-1",
+		Requests: 2, TotalTokens: 1500, TotalCost: 0.01, TotalRevenue: 0.04, Profit: 0.03,
+	}}
+	csvText, err := marketplaceBillDetailsCSV(items)
+	if err != nil {
+		t.Fatalf("csv: %v", err)
+	}
+	for _, want := range []string{"date,user_id,username,key_id,model,channel_id,requests,total_tokens,total_cost,total_revenue,profit", "2026-05-28,u-1,alice,k-1,gpt-4o,ch-1,2,1500,0.010000,0.040000,0.030000"} {
+		if !strings.Contains(csvText, want) {
+			t.Fatalf("csv missing %q in %s", want, csvText)
+		}
+	}
+}
+
+func TestClassifyMarketplaceRequestError(t *testing.T) {
+	cases := map[string]string{
+		"missing bearer token":  "platform_auth",
+		"model not found":       "model_mapping",
+		"insufficient balance":  "billing",
+		"upstream returned 401": "upstream_auth",
+		"upstream returned 500": "upstream_error",
+	}
+	for msg, want := range cases {
+		if got := classifyMarketplaceRequestError(400, msg); got != want {
+			t.Fatalf("%q classified as %q, want %q", msg, got, want)
+		}
+	}
+}
+
+func TestMarketplaceChargeCalculatorSupportsMultipleBillingUnits(t *testing.T) {
+	cases := []struct {
+		name      string
+		model     shared.MarketplaceModel
+		promptTk  int
+		compTk    int
+		request   []byte
+		response  []byte
+		wantUnit  string
+		wantUnits float64
+		wantCost  float64
+		wantRev   float64
+	}{
+		{
+			name:     "text input output tokens",
+			model:    shared.MarketplaceModel{Type: "llm", InputCostPer1K: 0.002, OutputCostPer1K: 0.004, InputPricePer1K: 0.01, OutputPricePer1K: 0.03},
+			promptTk: 1000, compTk: 500, wantUnit: "token", wantUnits: 1500, wantCost: 0.004, wantRev: 0.025,
+		},
+		{
+			name:     "embedding tokens",
+			model:    shared.MarketplaceModel{Type: "embedding", InputCostPer1K: 0.001, InputPricePer1K: 0.004},
+			promptTk: 2000, wantUnit: "token", wantUnits: 2000, wantCost: 0.002, wantRev: 0.008,
+		},
+		{
+			name:     "image count",
+			model:    shared.MarketplaceModel{Type: "image", BillingUnit: "image", UnitCost: 0.01, UnitPrice: 0.03},
+			response: []byte(`{"data":[{"url":"a"},{"url":"b"}]}`), wantUnit: "image", wantUnits: 2, wantCost: 0.02, wantRev: 0.06,
+		},
+		{
+			name:    "audio characters",
+			model:   shared.MarketplaceModel{Type: "audio", BillingUnit: "character", UnitCost: 0.00001, UnitPrice: 0.00004},
+			request: []byte(`{"input":"hello世界"}`), wantUnit: "character", wantUnits: 7, wantCost: 0.00007, wantRev: 0.00028,
+		},
+		{
+			name:     "rerank request",
+			model:    shared.MarketplaceModel{Type: "rerank", BillingUnit: "request", UnitCost: 0.002, UnitPrice: 0.006},
+			wantUnit: "request", wantUnits: 1, wantCost: 0.002, wantRev: 0.006,
+		},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			got := calculateMarketplaceUsageCharge(tt.model, tt.promptTk, tt.compTk, tt.request, tt.response)
+			if got.BillingUnit != tt.wantUnit || got.BillableUnits != tt.wantUnits {
+				t.Fatalf("unit = %s/%f, want %s/%f", got.BillingUnit, got.BillableUnits, tt.wantUnit, tt.wantUnits)
+			}
+			if !almostEqual(got.TotalCost, tt.wantCost) || !almostEqual(got.TotalRevenue, tt.wantRev) || !almostEqual(got.Profit, tt.wantRev-tt.wantCost) {
+				t.Fatalf("charge = cost %.8f revenue %.8f profit %.8f", got.TotalCost, got.TotalRevenue, got.Profit)
+			}
+		})
+	}
+}
+
+func almostEqual(a, b float64) bool {
+	if a > b {
+		return a-b < 0.0000001
+	}
+	return b-a < 0.0000001
+}
+
+func TestMarketplaceChargeCalculatorDiscountsCachedPromptTokens(t *testing.T) {
+	resp := []byte(`{"usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500,"prompt_tokens_details":{"cached_tokens":400}}}`)
+	usage := openAIUsageFromResponse(resp)
+	charge := calculateMarketplaceUsageCharge(shared.MarketplaceModel{
+		Type: "llm", InputPricePer1K: 0.01, OutputPricePer1K: 0.03, InputCostPer1K: 0.002, OutputCostPer1K: 0.004, CacheRatio: 0.25,
+	}, int(usage.PromptTokens), int(usage.CompletionTokens), nil, resp)
+
+	if usage.CachedTokens != 400 {
+		t.Fatalf("cached tokens = %d", usage.CachedTokens)
+	}
+	if !charge.IsCached || charge.CachedTokens != 400 {
+		t.Fatalf("cache fields = %#v", charge)
+	}
+	// Revenue: 600 normal prompt tokens at 0.01/1k, 400 cached prompt tokens at 25%, plus 500 output tokens at 0.03/1k.
+	if !almostEqual(charge.InputRevenue, 0.007) || !almostEqual(charge.TotalRevenue, 0.022) {
+		t.Fatalf("cached revenue = input %.6f total %.6f", charge.InputRevenue, charge.TotalRevenue)
+	}
+}
+
+func TestMarketplaceUsageCostRevenueProfitContract(t *testing.T) {
+	u := shared.MarketplaceUsage{
+		InputCost:     0.004,
+		OutputCost:    0.012,
+		TotalCost:     0.016,
+		InputRevenue:  0.01,
+		OutputRevenue: 0.03,
+		TotalRevenue:  0.04,
+		Profit:        0.024,
+	}
+	if u.TotalRevenue-u.TotalCost != u.Profit {
+		t.Fatalf("usage profit contract broken: %#v", u)
+	}
+}
+
+func TestMarketplaceModelsRequestForProvider(t *testing.T) {
+	tests := []struct {
+		provider string
+		baseURL  string
+		wantURL  string
+		wantHead string
+	}{
+		{provider: "openai", baseURL: "https://api.openai.com/v1", wantURL: "https://api.openai.com/v1/models", wantHead: "Authorization"},
+		{provider: "openrouter", baseURL: "https://openrouter.ai/api/v1", wantURL: "https://openrouter.ai/api/v1/models", wantHead: "Authorization"},
+		{provider: "ollama", baseURL: "http://node:11434", wantURL: "http://node:11434/api/tags"},
+		{provider: "anthropic", baseURL: "https://api.anthropic.com", wantURL: "https://api.anthropic.com/v1/models", wantHead: "x-api-key"},
+		{provider: "google", baseURL: "https://generativelanguage.googleapis.com", wantURL: "https://generativelanguage.googleapis.com/v1beta/models?key=secret"},
+	}
+	for _, tt := range tests {
+		req, err := buildMarketplaceModelsFetchRequest(tt.provider, tt.baseURL, "secret")
+		if err != nil {
+			t.Fatalf("build request for %s: %v", tt.provider, err)
+		}
+		if req.URL.String() != tt.wantURL {
+			t.Fatalf("%s url = %s, want %s", tt.provider, req.URL.String(), tt.wantURL)
+		}
+		if tt.wantHead != "" && req.Header.Get(tt.wantHead) == "" {
+			t.Fatalf("%s missing header %s", tt.provider, tt.wantHead)
+		}
+	}
+}
+
+func TestParseMarketplaceFetchedModelsByProvider(t *testing.T) {
+	openAI, err := parseMarketplaceFetchedModels("openai", strings.NewReader(`{"data":[{"id":"gpt-4o"},{"id":""},{"id":"gpt-4o-mini"}]}`))
+	if err != nil || !reflect.DeepEqual(openAI, []string{"gpt-4o", "gpt-4o-mini"}) {
+		t.Fatalf("openai models = %#v err=%v", openAI, err)
+	}
+	ollama, err := parseMarketplaceFetchedModels("ollama", strings.NewReader(`{"models":[{"name":"qwen2.5:7b"},{"name":"llama3"}]}`))
+	if err != nil || !reflect.DeepEqual(ollama, []string{"qwen2.5:7b", "llama3"}) {
+		t.Fatalf("ollama models = %#v err=%v", ollama, err)
+	}
+	gemini, err := parseMarketplaceFetchedModels("google", strings.NewReader(`{"models":[{"name":"models/gemini-1.5-pro"},{"name":"models/text-embedding-004"}]}`))
+	if err != nil || !reflect.DeepEqual(gemini, []string{"gemini-1.5-pro", "text-embedding-004"}) {
+		t.Fatalf("gemini models = %#v err=%v", gemini, err)
+	}
+}
+
+func TestResolveMarketplaceModelMappingUsesAliasDisplayAndChannelOverride(t *testing.T) {
+	models := []shared.MarketplaceModel{{
+		Name:              "gpt-4",
+		DisplayName:       "GPT-4 商业版",
+		UpstreamModelName: "gpt-4-turbo",
+		Aliases:           []string{"gpt4", "chat-premium"},
+	}}
+	channels := []shared.MarketplaceChannel{{
+		ID:           "channel-1",
+		Name:         "main",
+		ProviderType: "openai",
+		Models:       []string{"gpt-4"},
+		ModelMapping: map[string]string{"gpt-4": "gpt-4.1"},
+	}}
+
+	resolved, ok := resolveMarketplaceModelMapping("chat-premium", models, channels, "")
+	if !ok {
+		t.Fatalf("expected alias to resolve")
+	}
+	if resolved.RequestedModel != "chat-premium" || resolved.InternalModel != "gpt-4" || resolved.DisplayModel != "GPT-4 商业版" || resolved.UpstreamModel != "gpt-4.1" {
+		t.Fatalf("resolved = %#v", resolved)
+	}
+	if resolved.ChannelID != "channel-1" || resolved.ProviderType != "openai" || resolved.MatchSource != "alias" || resolved.UpstreamSource != "channel_mapping" {
+		t.Fatalf("resolved metadata = %#v", resolved)
+	}
+
+	resolved, ok = resolveMarketplaceModelMapping("GPT-4 商业版", models, channels, "")
+	if !ok || resolved.MatchSource != "display_name" || resolved.InternalModel != "gpt-4" {
+		t.Fatalf("display name resolved = %#v ok=%v", resolved, ok)
+	}
+}
+
+func TestResolveMarketplaceModelMappingFallsBackToModelUpstream(t *testing.T) {
+	models := []shared.MarketplaceModel{{Name: "claude", DisplayName: "Claude", UpstreamModelName: "claude-3-5-sonnet-20241022"}}
+	channels := []shared.MarketplaceChannel{{ID: "channel-2", Name: "anthropic", ProviderType: "anthropic", Models: []string{"claude"}}}
+
+	resolved, ok := resolveMarketplaceModelMapping("claude", models, channels, "")
+	if !ok {
+		t.Fatalf("expected model to resolve")
+	}
+	if resolved.UpstreamModel != "claude-3-5-sonnet-20241022" || resolved.UpstreamSource != "model_upstream" {
+		t.Fatalf("resolved = %#v", resolved)
+	}
+}
+
+func TestResolveMarketplaceModelMappingCanPinChannel(t *testing.T) {
+	models := []shared.MarketplaceModel{{Name: "qwen"}}
+	channels := []shared.MarketplaceChannel{
+		{ID: "slow", Name: "slow", Models: []string{"qwen"}, ModelMapping: map[string]string{"qwen": "qwen-old"}},
+		{ID: "fast", Name: "fast", Models: []string{"qwen"}, ModelMapping: map[string]string{"qwen": "qwen-plus"}},
+	}
+
+	resolved, ok := resolveMarketplaceModelMapping("qwen", models, channels, "fast")
+	if !ok || resolved.ChannelID != "fast" || resolved.UpstreamModel != "qwen-plus" {
+		t.Fatalf("resolved = %#v ok=%v", resolved, ok)
+	}
+}
+
+func TestMarketplaceModelAllowedByKeyAcceptsResolvedNames(t *testing.T) {
+	resolved := marketplaceModelMappingResolution{
+		RequestedModel: "chat-premium",
+		InternalModel:  "gpt-4",
+		DisplayModel:   "GPT-4 商业版",
+		UpstreamModel:  "gpt-4.1",
+	}
+	for _, allowlist := range [][]string{{"chat-premium"}, {"gpt-4"}, {"GPT-4 商业版"}, {"gpt-4.1"}} {
+		if !marketplaceModelAllowedByKey(allowlist, resolved) {
+			t.Fatalf("allowlist %#v should allow %#v", allowlist, resolved)
+		}
+	}
+	if marketplaceModelAllowedByKey([]string{"claude"}, resolved) {
+		t.Fatalf("unexpected allow")
+	}
+}
+
+func TestMarketplaceUserBalancePolicyRejectsEmptyBalance(t *testing.T) {
+	if err := marketplaceUserCanStartPaidRequest(shared.MarketplaceUser{ID: "u-1", Balance: 0}); err == nil {
+		t.Fatalf("expected empty balance to be rejected")
+	}
+	if err := marketplaceUserCanStartPaidRequest(shared.MarketplaceUser{ID: "u-1", Balance: -1}); err == nil {
+		t.Fatalf("expected negative balance to be rejected")
+	}
+	if err := marketplaceUserCanStartPaidRequest(shared.MarketplaceUser{ID: "u-1", Balance: 0.01}); err != nil {
+		t.Fatalf("positive balance should be accepted: %v", err)
+	}
+}
+
+func TestMarketplaceUserBalancePolicyRejectsDisabledUser(t *testing.T) {
+	if err := marketplaceUserCanStartPaidRequest(shared.MarketplaceUser{ID: "u-1", Balance: 10, Disabled: true}); err == nil {
+		t.Fatalf("expected disabled user to be rejected")
+	}
+}
+
+func TestEnabledMarketplaceChannelsFiltersDisabledAndEmptyURL(t *testing.T) {
+	channels := enabledMarketplaceChannels([]shared.MarketplaceChannel{
+		{ID: "enabled", Enabled: true, BaseURL: "https://a.example", Models: []string{"gpt-4"}},
+		{ID: "disabled", Enabled: false, BaseURL: "https://b.example", Models: []string{"gpt-4"}},
+		{ID: "empty-url", Enabled: true, BaseURL: "", Models: []string{"gpt-4"}},
+	})
+	if len(channels) != 1 || channels[0].ID != "enabled" {
+		t.Fatalf("channels = %#v", channels)
+	}
+}
+
+func TestAvailableMarketplaceChannelsSkipsCircuitOpenUntilCooldown(t *testing.T) {
+	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
+	channels := availableMarketplaceChannels([]shared.MarketplaceChannel{
+		{ID: "ready", Enabled: true, BaseURL: "https://ready.example", Models: []string{"gpt-4"}},
+		{ID: "open", Enabled: true, BaseURL: "https://open.example", CircuitOpenUntil: now.Add(time.Minute)},
+		{ID: "expired", Enabled: true, BaseURL: "https://expired.example", CircuitOpenUntil: now.Add(-time.Second)},
+	}, now)
+	if len(channels) != 2 || channels[0].ID != "ready" || channels[1].ID != "expired" {
+		t.Fatalf("channels = %#v", channels)
+	}
+}
+
+func TestAvailableMarketplaceChannelsSkipsManualAndAutoDisabled(t *testing.T) {
+	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
+	channels := availableMarketplaceChannels([]shared.MarketplaceChannel{
+		{ID: "ready", Enabled: true, BaseURL: "https://ready.example"},
+		{ID: "manual", Enabled: false, BaseURL: "https://manual.example", HealthStatus: "manually_disabled"},
+		{ID: "auto", Enabled: false, BaseURL: "https://auto.example", HealthStatus: "auto_disabled"},
+	}, now)
+	if len(channels) != 1 || channels[0].ID != "ready" {
+		t.Fatalf("channels = %#v", channels)
+	}
+}
+
+func TestAvailableMarketplaceChannelsSortsByHealthPriorityAndWeight(t *testing.T) {
+	now := time.Date(2026, 5, 29, 13, 0, 0, 0, time.UTC)
+	channels := availableMarketplaceChannels([]shared.MarketplaceChannel{
+		{ID: "unknown-high", Enabled: true, BaseURL: "https://unknown.example", HealthStatus: "unknown", Priority: 100, Weight: 100},
+		{ID: "healthy-low", Enabled: true, BaseURL: "https://healthy-low.example", HealthStatus: "healthy", Priority: 1, Weight: 1},
+		{ID: "healthy-high-weight", Enabled: true, BaseURL: "https://healthy-weight.example", HealthStatus: "healthy", Priority: 5, Weight: 20},
+		{ID: "healthy-high-priority", Enabled: true, BaseURL: "https://healthy-priority.example", HealthStatus: "healthy", Priority: 9, Weight: 1},
+	}, now)
+	got := []string{}
+	for _, ch := range channels {
+		got = append(got, ch.ID)
+	}
+	want := []string{"healthy-high-priority", "healthy-high-weight", "healthy-low", "unknown-high"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("channel order = %#v, want %#v", got, want)
+	}
+}
+
+func TestMarketplaceUpstreamStatusClassification(t *testing.T) {
+	for _, status := range []int{200, 201, 204} {
+		if !marketplaceIsUpstreamSuccess(status) {
+			t.Fatalf("status %d should be success", status)
+		}
+	}
+	for _, status := range []int{400, 401, 403, 429, 500} {
+		if marketplaceIsUpstreamSuccess(status) {
+			t.Fatalf("status %d should not be success", status)
+		}
+	}
+	for _, status := range []int{401, 403, 408, 429, 500, 502, 503, 504} {
+		if !marketplaceShouldTryNextChannelStatus(status) {
+			t.Fatalf("status %d should try next channel", status)
+		}
+	}
+	for _, status := range []int{400, 404, 422} {
+		if marketplaceShouldTryNextChannelStatus(status) {
+			t.Fatalf("status %d should be returned to client", status)
+		}
+	}
+}
+
+func TestNextMarketplaceChannelFailureStateOpensCircuitAtThreshold(t *testing.T) {
+	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
+	ch := shared.MarketplaceChannel{ID: "c1", ConsecutiveFailures: 2}
+	updated := nextMarketplaceChannelFailureState(ch, "upstream 502", now, 3, 5*time.Minute)
+	if updated.HealthStatus != "circuit_open" || updated.ConsecutiveFailures != 3 || updated.LastError != "upstream 502" {
+		t.Fatalf("updated = %#v", updated)
+	}
+	if !updated.CircuitOpenUntil.Equal(now.Add(5 * time.Minute)) {
+		t.Fatalf("circuit open until = %v", updated.CircuitOpenUntil)
+	}
+}
+
+func TestNextMarketplaceChannelFailureStateAutoDisablesAuthFailures(t *testing.T) {
+	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
+	ch := shared.MarketplaceChannel{ID: "c1", Enabled: true}
+	updated := nextMarketplaceChannelFailureState(ch, "upstream returned 401: invalid api key", now, 3, 5*time.Minute)
+	if updated.Enabled || updated.HealthStatus != marketplaceChannelStatusAuthFailed || !updated.CircuitOpenUntil.IsZero() {
+		t.Fatalf("updated = %#v", updated)
+	}
+}
+
+func TestNextMarketplaceChannelFailureStateKeepsMultiKeyChannelEnabled(t *testing.T) {
+	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
+	ch := shared.MarketplaceChannel{ID: "c1", Enabled: true, APIKeys: []string{"sk-a", "sk-b"}, APIKeyStates: []shared.MarketplaceChannelAPIKeyState{
+		{Index: 0, Preview: "sk-a", Enabled: false, DisabledReason: "401"},
+		{Index: 1, Preview: "sk-b", Enabled: true},
+	}}
+	updated := nextMarketplaceChannelFailureState(ch, "upstream returned 401: invalid api key", now, 3, 5*time.Minute)
+	if !updated.Enabled || updated.HealthStatus == marketplaceChannelStatusAuthFailed {
+		t.Fatalf("channel with another available key should stay enabled: %#v", updated)
+	}
+}
+
+func TestNextMarketplaceChannelManualStateClearsRuntimeFailure(t *testing.T) {
+	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
+	ch := shared.MarketplaceChannel{ID: "c1", Enabled: true, HealthStatus: "circuit_open", ConsecutiveFailures: 3, CircuitOpenUntil: now.Add(time.Minute), LastError: "bad"}
+	disabled := nextMarketplaceChannelManualState(ch, false, now)
+	if disabled.Enabled || disabled.HealthStatus != marketplaceChannelStatusManualDisabled || disabled.ConsecutiveFailures != 0 || !disabled.CircuitOpenUntil.IsZero() || disabled.LastError != "" {
+		t.Fatalf("disabled = %#v", disabled)
+	}
+	enabled := nextMarketplaceChannelManualState(disabled, true, now)
+	if !enabled.Enabled || enabled.HealthStatus != marketplaceChannelStatusUnknown || enabled.ConsecutiveFailures != 0 || !enabled.CircuitOpenUntil.IsZero() {
+		t.Fatalf("enabled = %#v", enabled)
+	}
+}
+
+func TestNextMarketplaceChannelSuccessStateClosesCircuit(t *testing.T) {
+	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
+	ch := shared.MarketplaceChannel{ID: "c1", ConsecutiveFailures: 4, HealthStatus: "circuit_open", CircuitOpenUntil: now.Add(time.Minute), LastError: "bad"}
+	updated := nextMarketplaceChannelSuccessState(ch, now)
+	if updated.HealthStatus != "healthy" || updated.ConsecutiveFailures != 0 || updated.LastError != "" || !updated.CircuitOpenUntil.IsZero() {
+		t.Fatalf("updated = %#v", updated)
+	}
+}
+
+func TestCloneMarketplaceChannelPayloadResetsRuntimeState(t *testing.T) {
+	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
+	source := shared.MarketplaceChannel{
+		ID:                  "ch-source",
+		Name:                "主渠道",
+		ProviderType:        "openai",
+		BaseURL:             "https://api.example/v1",
+		APIKey:              "sk-source",
+		Models:              []string{"gpt-4o"},
+		ModelMapping:        map[string]string{"gpt-4": "gpt-4o"},
+		Enabled:             false,
+		Weight:              3,
+		Priority:            8,
+		HealthStatus:        "circuit_open",
+		ConsecutiveFailures: 4,
+		CircuitOpenUntil:    now.Add(time.Hour),
+		LastError:           "upstream 502",
+		LastHealthCheck:     now,
+		LastLatencyMs:       888,
+		SuccessCount:        10,
+		FailureCount:        2,
+		LastBalance:         19.5,
+	}
+
+	cloned := cloneMarketplaceChannelPayload(source)
+	if cloned.ID != "" || cloned.Name != "主渠道 副本" || cloned.APIKey != "" || len(cloned.APIKeys) != 0 || cloned.APIKeySet {
+		t.Fatalf("basic cloned payload should clear secrets = %#v", cloned)
+	}
+	if !reflect.DeepEqual(cloned.Models, source.Models) || !reflect.DeepEqual(cloned.ModelMapping, source.ModelMapping) || cloned.Weight != 3 || cloned.Priority != 8 {
+		t.Fatalf("configuration was not preserved: %#v", cloned)
+	}
+	if cloned.Enabled || cloned.HealthStatus != "unknown" || cloned.ConsecutiveFailures != 0 || !cloned.CircuitOpenUntil.IsZero() || cloned.LastError != "" || !cloned.LastHealthCheck.IsZero() {
+		t.Fatalf("runtime state was not reset: %#v", cloned)
+	}
+	if cloned.LastLatencyMs != 0 || cloned.SuccessCount != 0 || cloned.FailureCount != 0 || cloned.LastBalance != 0 || !cloned.LastBalanceCheckedAt.IsZero() {
+		t.Fatalf("metrics were not reset: %#v", cloned)
+	}
+}
+
+func TestMarketplaceChannelRuntimeMetricsRates(t *testing.T) {
+	ch := shared.MarketplaceChannel{SuccessCount: 18, FailureCount: 2}
+	metrics := marketplaceChannelRuntimeMetrics(ch)
+	if metrics.TotalCalls != 20 || metrics.SuccessRate != 0.9 || metrics.FailureRate != 0.1 {
+		t.Fatalf("metrics = %#v", metrics)
+	}
+	zero := marketplaceChannelRuntimeMetrics(shared.MarketplaceChannel{})
+	if zero.TotalCalls != 0 || zero.SuccessRate != 0 || zero.FailureRate != 0 {
+		t.Fatalf("zero metrics = %#v", zero)
+	}
+}
+
+func TestNormalizeMarketplaceRetryPolicyDefaults(t *testing.T) {
+	policy := normalizeMarketplaceRetryPolicy(marketplaceRetryPolicy{})
+	if policy.ConnectTimeout != 10*time.Second || policy.RequestTimeout != 120*time.Second || policy.StreamIdleTimeout != 60*time.Second || policy.MaxRetries != 2 {
+		t.Fatalf("policy = %#v", policy)
+	}
+}
+
+func TestMarketplaceShouldRetryStatus(t *testing.T) {
+	policy := normalizeMarketplaceRetryPolicy(marketplaceRetryPolicy{})
+	for _, status := range []int{408, 409, 425, 429, 500, 502, 503, 504} {
+		if !marketplaceShouldRetryStatus(status, policy) {
+			t.Fatalf("status %d should retry", status)
+		}
+	}
+	for _, status := range []int{400, 401, 402, 403, 404, 422} {
+		if marketplaceShouldRetryStatus(status, policy) {
+			t.Fatalf("status %d should not retry", status)
+		}
+	}
+}
+
+func TestMarketplaceProviderAdapterSelection(t *testing.T) {
+	cases := map[string]string{
+		"openai":     "openai",
+		"openrouter": "openai",
+		"deepseek":   "openai",
+		"moonshot":   "openai",
+		"ollama":     "openai",
+		"anthropic":  "claude",
+		"claude":     "claude",
+		"google":     "gemini",
+		"gemini":     "gemini",
+	}
+	for provider, want := range cases {
+		adapter := marketplaceAdapterForProvider(provider)
+		if adapter.Name() != want {
+			t.Fatalf("provider %s adapter = %s, want %s", provider, adapter.Name(), want)
+		}
+	}
+}
+
+func TestMarketplaceProviderAdapterCapabilities(t *testing.T) {
+	openai := marketplaceAdapterForProvider("openai")
+	for _, capability := range []string{"chat", "completion", "embedding", "image", "audio", "rerank", "responses"} {
+		if !openai.Supports(capability) {
+			t.Fatalf("openai adapter should support %s", capability)
+		}
+	}
+	claude := marketplaceAdapterForProvider("anthropic")
+	if !claude.Supports("chat") || claude.Supports("embedding") || claude.Supports("image") {
+		t.Fatalf("claude capabilities are wrong")
+	}
+	gemini := marketplaceAdapterForProvider("gemini")
+	if !gemini.Supports("chat") || !gemini.Supports("embedding") || gemini.Supports("rerank") {
+		t.Fatalf("gemini capabilities are wrong")
+	}
+}
+
+func TestMarketplaceProviderAdapterModelFetchContract(t *testing.T) {
+	tests := []struct {
+		provider string
+		baseURL  string
+		body     string
+		wantURL  string
+		wantHead string
+		want     []string
+	}{
+		{provider: "openai", baseURL: "https://api.openai.com/v1", body: `{"data":[{"id":"gpt-4o"},{"id":"gpt-4o-mini"}]}`, wantURL: "https://api.openai.com/v1/models", wantHead: "Authorization", want: []string{"gpt-4o", "gpt-4o-mini"}},
+		{provider: "ollama", baseURL: "http://node:11434", body: `{"models":[{"name":"qwen2.5:7b"}]}`, wantURL: "http://node:11434/api/tags", want: []string{"qwen2.5:7b"}},
+		{provider: "anthropic", baseURL: "https://api.anthropic.com", body: `{"data":[{"id":"claude-3-5-sonnet-20241022"}]}`, wantURL: "https://api.anthropic.com/v1/models", wantHead: "x-api-key", want: []string{"claude-3-5-sonnet-20241022"}},
+		{provider: "gemini", baseURL: "https://generativelanguage.googleapis.com", body: `{"models":[{"name":"models/gemini-1.5-pro"}]}`, wantURL: "https://generativelanguage.googleapis.com/v1beta/models?key=secret", want: []string{"gemini-1.5-pro"}},
+	}
+	for _, tt := range tests {
+		adapter := marketplaceAdapterForProvider(tt.provider)
+		req, err := adapter.BuildModelsFetchRequest(tt.baseURL, "secret")
+		if err != nil {
+			t.Fatalf("build request for %s: %v", tt.provider, err)
+		}
+		if req.URL.String() != tt.wantURL {
+			t.Fatalf("%s url = %s, want %s", tt.provider, req.URL.String(), tt.wantURL)
+		}
+		if tt.wantHead != "" && req.Header.Get(tt.wantHead) == "" {
+			t.Fatalf("%s missing header %s", tt.provider, tt.wantHead)
+		}
+		models, err := adapter.ParseModelsResponse(strings.NewReader(tt.body))
+		if err != nil || !reflect.DeepEqual(models, tt.want) {
+			t.Fatalf("%s models = %#v err=%v", tt.provider, models, err)
+		}
+	}
+}
+
+func TestMarketplaceProviderAdapterDefaultModels(t *testing.T) {
+	claude := marketplaceAdapterForProvider("anthropic")
+	if defaults := claude.DefaultModels(); len(defaults) == 0 || !strings.Contains(defaults[0], "claude") {
+		t.Fatalf("claude defaults = %#v", defaults)
+	}
+	gemini := marketplaceAdapterForProvider("google")
+	if defaults := gemini.DefaultModels(); len(defaults) == 0 || !strings.Contains(defaults[0], "gemini") {
+		t.Fatalf("gemini defaults = %#v", defaults)
+	}
+	openai := marketplaceAdapterForProvider("openai")
+	if defaults := openai.DefaultModels(); len(defaults) != 0 {
+		t.Fatalf("openai defaults = %#v", defaults)
+	}
+}
+
+func TestMarketplaceProviderAdapterConvertsChatRequests(t *testing.T) {
+	body := []byte(`{"model":"public","messages":[{"role":"user","content":"hi"}],"max_tokens":12}`)
+	openai := marketplaceAdapterForProvider("openai")
+	path, out, err := openai.ConvertRequest("/v1/chat/completions", body, "upstream")
+	if err != nil || path != "/v1/chat/completions" || string(out) != string(body) {
+		t.Fatalf("openai conversion path=%s body=%s err=%v", path, string(out), err)
+	}
+	claude := marketplaceAdapterForProvider("anthropic")
+	path, out, err = claude.ConvertRequest("/v1/chat/completions", body, "claude-3-5-sonnet-20241022")
+	if err != nil || path != "/v1/messages" || !strings.Contains(string(out), `"model":"claude-3-5-sonnet-20241022"`) {
+		t.Fatalf("claude conversion path=%s body=%s err=%v", path, string(out), err)
+	}
+	gemini := marketplaceAdapterForProvider("gemini")
+	path, out, err = gemini.ConvertRequest("/v1/chat/completions", body, "gemini-1.5-pro")
+	if err != nil || path != "/v1beta/models/gemini-1.5-pro:generateContent" || !strings.Contains(string(out), `"contents"`) {
+		t.Fatalf("gemini conversion path=%s body=%s err=%v", path, string(out), err)
+	}
+}
+
+func TestMarketplaceProviderAdapterAppliesAuth(t *testing.T) {
+	openaiReq, _ := http.NewRequest(http.MethodPost, "https://api.example.com/v1/chat/completions", nil)
+	marketplaceAdapterForProvider("openai").ApplyAuth(openaiReq.Header, "sk-openai")
+	if got := openaiReq.Header.Get("Authorization"); got != "Bearer sk-openai" {
+		t.Fatalf("openai auth = %q", got)
+	}
+	claudeReq, _ := http.NewRequest(http.MethodPost, "https://api.anthropic.com/v1/messages", nil)
+	marketplaceAdapterForProvider("anthropic").ApplyAuth(claudeReq.Header, "sk-claude")
+	if got := claudeReq.Header.Get("x-api-key"); got != "sk-claude" || claudeReq.Header.Get("anthropic-version") == "" {
+		t.Fatalf("claude auth key=%q version=%q", got, claudeReq.Header.Get("anthropic-version"))
+	}
+	geminiReq, _ := http.NewRequest(http.MethodPost, "https://generativelanguage.googleapis.com/v1beta/models/gemini:generateContent", nil)
+	marketplaceAdapterForProvider("gemini").ApplyAuth(geminiReq.Header, "sk-gemini")
+	if got := geminiReq.Header.Get("Authorization"); got != "" {
+		t.Fatalf("gemini should not set auth header, got %q", got)
+	}
+}
+
+func TestMarketplaceProviderAdapterRequestURL(t *testing.T) {
+	openai := marketplaceAdapterForProvider("openai")
+	if got := openai.RequestURL("https://api.example.com/v1", "/v1/chat/completions", "sk"); got != "https://api.example.com/v1/chat/completions" {
+		t.Fatalf("openai url = %q", got)
+	}
+	gemini := marketplaceAdapterForProvider("gemini")
+	got := gemini.RequestURL("https://generativelanguage.googleapis.com", "/v1beta/models/gemini-1.5-pro:generateContent", "sk gemini")
+	want := "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-pro:generateContent?key=sk+gemini"
+	if got != want {
+		t.Fatalf("gemini url = %q, want %q", got, want)
+	}
+}
+
+func TestMarketplaceProviderAdapterConvertsResponses(t *testing.T) {
+	claudeRaw := []byte(`{"id":"msg_1","model":"claude-3-5-sonnet-20241022","content":[{"type":"text","text":"你好"}],"usage":{"input_tokens":7,"output_tokens":11},"stop_reason":"end_turn"}`)
+	converted, ok, err := marketplaceAdapterForProvider("anthropic").ConvertResponseBody("/v1/messages", claudeRaw, "claude-public")
+	if err != nil || !ok || !strings.Contains(string(converted), `"object":"chat.completion"`) || !strings.Contains(string(converted), `"model":"claude-public"`) {
+		t.Fatalf("claude response ok=%v body=%s err=%v", ok, string(converted), err)
+	}
+	geminiRaw := []byte(`{"candidates":[{"content":{"parts":[{"text":"你好"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":5,"candidatesTokenCount":7,"totalTokenCount":12}}`)
+	converted, ok, err = marketplaceAdapterForProvider("gemini").ConvertResponseBody("/v1beta/models/gemini-1.5-pro:generateContent", geminiRaw, "gemini-public")
+	if err != nil || !ok || !strings.Contains(string(converted), `"object":"chat.completion"`) || !strings.Contains(string(converted), `"model":"gemini-public"`) {
+		t.Fatalf("gemini response ok=%v body=%s err=%v", ok, string(converted), err)
+	}
+	openaiRaw := []byte(`{"id":"chatcmpl-1"}`)
+	converted, ok, err = marketplaceAdapterForProvider("openai").ConvertResponseBody("/v1/chat/completions", openaiRaw, "gpt")
+	if err != nil || ok || string(converted) != string(openaiRaw) {
+		t.Fatalf("openai response ok=%v body=%s err=%v", ok, string(converted), err)
+	}
+}
+
+func TestMarketplaceRelayCandidatesBuildsChannelsAndProviderFallback(t *testing.T) {
+	resolved := marketplaceModelMappingResolution{RequestedModel: "public-qwen", InternalModel: "qwen", UpstreamModel: "qwen-upstream"}
+	channels := []shared.MarketplaceChannel{
+		{ID: "allowed", BaseURL: "https://allowed.example/v1/", APIKey: "sk-allowed", Models: []string{"qwen"}, ModelMapping: map[string]string{"qwen": "qwen-plus"}, ProviderType: "openai"},
+		{ID: "blocked", BaseURL: "https://blocked.example/v1", APIKey: "sk-blocked", Models: []string{"qwen"}, ProviderType: "openai"},
+		{ID: "other-model", BaseURL: "https://other.example/v1", APIKey: "sk-other", Models: []string{"glm"}, ProviderType: "openai"},
+	}
+	group := shared.MarketplaceUserGroup{ID: "grp", Enabled: true, ChannelAllowlist: []string{"allowed"}}
+	provider := shared.MarketplaceProvider{ID: "provider", BaseURL: "https://provider.example/v1", APIKey: "sk-provider", Type: "openai", Enabled: true}
+
+	candidates := marketplaceRelayCandidates(resolved, "public-qwen", channels, shared.MarketplaceModel{ProviderID: "provider"}, provider, true, group)
+	if len(candidates) != 1 {
+		t.Fatalf("candidates = %#v", candidates)
+	}
+	if candidates[0].ChannelID != "allowed" || candidates[0].BaseURL != "https://allowed.example/v1" || candidates[0].APIKey != "sk-allowed" {
+		t.Fatalf("candidate = %#v", candidates[0])
+	}
+	if got := marketplaceCandidateUpstreamModel(candidates[0], resolved, "public-qwen"); got != "qwen-plus" {
+		t.Fatalf("upstream model = %q", got)
+	}
+
+	unscoped := marketplaceRelayCandidates(resolved, "public-qwen", channels[:1], shared.MarketplaceModel{ProviderID: "provider"}, provider, true, shared.MarketplaceUserGroup{ID: "grp", Enabled: true})
+	if len(unscoped) != 2 || unscoped[1].ProviderID != "provider" || unscoped[1].ChannelID != "" {
+		t.Fatalf("provider fallback candidates = %#v", unscoped)
+	}
+}
+
+func TestMarketplaceSecretRedactionCoversServiceAndBearerKeys(t *testing.T) {
+	input := "Authorization: Bearer cqyd-mkt-abcdefghijklmnopqrstuvwxyz api_key=sk-abcdefghijklmnopqrstuvwxyz token:cqy_svc_95d81fff6ef220915343a0a7"
+	redacted := redactMarketplaceSecretPatterns(input)
+	for _, leaked := range []string{"cqyd-mkt-abcdefghijklmnopqrstuvwxyz", "sk-abcdefghijklmnopqrstuvwxyz", "cqy_svc_95d81fff6ef220915343a0a7"} {
+		if strings.Contains(redacted, leaked) {
+			t.Fatalf("secret leaked in %q", redacted)
+		}
+	}
+	if !strings.Contains(redacted, "Bearer [REDACTED]") || !strings.Contains(redacted, "api_key=[REDACTED]") || !strings.Contains(redacted, "token:[REDACTED]") {
+		t.Fatalf("redaction did not preserve safe labels: %q", redacted)
+	}
+}
+
+func TestMarketplaceAuditSanitizationRedactsNestedSensitiveFields(t *testing.T) {
+	clean := sanitizeMarketplaceAuditDetail(map[string]any{
+		"authorization":   "Bearer cqyd-mkt-secretsecret",
+		"header_override": map[string]any{"X-Trace": "ok", "api_key": "sk-secretsecret"},
+		"items":           []any{map[string]any{"password": "pass-secret", "text": "token:cqy_svc_secretsecret"}},
+	}).(map[string]any)
+	encoded, _ := json.Marshal(clean)
+	text := string(encoded)
+	for _, leaked := range []string{"cqyd-mkt-secretsecret", "sk-secretsecret", "pass-secret", "cqy_svc_secretsecret"} {
+		if strings.Contains(text, leaked) {
+			t.Fatalf("sensitive value leaked in %s", text)
+		}
+	}
+}
+
+func TestNormalizeParamOverrideDropsSensitiveFieldsAndRedactsValues(t *testing.T) {
+	out := normalizeParamOverride(map[string]any{
+		"temperature":   0.2,
+		"stream":        true,
+		"api_key":       "sk-secretsecret",
+		"nested":        map[string]any{"token": "cqy_svc_secretsecret", "safe": "ok"},
+		"custom_header": "Bearer cqyd-mkt-secretsecret",
+	})
+	if _, ok := out["stream"]; ok {
+		t.Fatalf("stream should not be overrideable: %#v", out)
+	}
+	if _, ok := out["api_key"]; ok {
+		t.Fatalf("api_key should not be stored: %#v", out)
+	}
+	encoded, _ := json.Marshal(out)
+	text := string(encoded)
+	for _, leaked := range []string{"sk-secretsecret", "cqy_svc_secretsecret", "cqyd-mkt-secretsecret"} {
+		if strings.Contains(text, leaked) {
+			t.Fatalf("override leaked secret in %s", text)
+		}
+	}
+	if !strings.Contains(text, "temperature") || !strings.Contains(text, "safe") {
+		t.Fatalf("safe values missing after normalization: %s", text)
+	}
+}
+
+func TestMarketplaceBillDetailsCSVRedactsDefensively(t *testing.T) {
+	items := []shared.MarketplaceBillDetail{{
+		Date: "2026-05-30", UserID: "u-1", Username: "alice", KeyID: "cqy_svc_95d81fff6ef220915343a0a7", Model: "gpt-4o", ChannelID: "sk-secretsecret",
+		Requests: 1, TotalTokens: 10,
+	}}
+	csvText, err := marketplaceBillDetailsCSV(items)
+	if err != nil {
+		t.Fatalf("csv: %v", err)
+	}
+	for _, leaked := range []string{"cqy_svc_95d81fff6ef220915343a0a7", "sk-secretsecret"} {
+		if strings.Contains(csvText, leaked) {
+			t.Fatalf("csv leaked secret in %s", csvText)
+		}
+	}
+}

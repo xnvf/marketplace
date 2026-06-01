@@ -1,0 +1,27 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: marketplace-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: "${MARKETPLACE_PG_USER:-marketplace}"
+      POSTGRES_PASSWORD: "${MARKETPLACE_PG_PASSWORD:-marketplace_pg_change_me}"
+      POSTGRES_DB: marketplace
+    volumes:
+      - ./volumes/postgres:/var/lib/postgresql/data
+    ports:
+      - "${MARKETPLACE_PG_PORT:-35433}:5432"
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24-alpine
+    container_name: marketplace-clickhouse
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_USER: "${MARKETPLACE_CH_USER:-marketplace}"
+      CLICKHOUSE_PASSWORD: "${MARKETPLACE_CH_PASSWORD:-marketplace_ch_change_me}"
+      CLICKHOUSE_DB: marketplace
+    volumes:
+      - ./volumes/clickhouse:/var/lib/clickhouse
+    ports:
+      - "${MARKETPLACE_CH_NATIVE_PORT:-39001}:9000"
+      - "${MARKETPLACE_CH_HTTP_PORT:-38124}:8123"

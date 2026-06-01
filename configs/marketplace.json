@@ -1,0 +1,14 @@
+{
+  "listen_addr": "0.0.0.0:28083",
+  "web_root": "/opt/marketplace/web/marketplace",
+  "data_dir": "/var/lib/marketplace",
+  "auth_username": "admin",
+  "auth_password": "change-me-now",
+  "integration_token": "",
+  "retention_days": 30,
+  "postgres_dsn": "host=127.0.0.1 port=35433 user=marketplace password=marketplace_pg_change_me dbname=marketplace sslmode=disable",
+  "clickhouse_url": "http://127.0.0.1:38124",
+  "clickhouse_db": "marketplace",
+  "clickhouse_user": "marketplace",
+  "clickhouse_password": "marketplace_ch_change_me"
+}

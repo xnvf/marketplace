@@ -1,0 +1,7 @@
+/dist/
+/data/
+/tmp/
+*.log
+.env
+/deploy/marketplace/.env
+/deploy/marketplace/volumes/

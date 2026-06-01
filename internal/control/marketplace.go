@@ -1,0 +1,1915 @@
+package control
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+
+	"marketplace/internal/shared"
+)
+
+type marketplaceModelImportRequest struct {
+	Models           []string       `json:"models"`
+	ProviderID       string         `json:"provider_id"`
+	RateGroupID      string         `json:"rate_group_id"`
+	Type             string         `json:"type"`
+	InputPricePer1K  float64        `json:"input_price_per_1k"`
+	OutputPricePer1K float64        `json:"output_price_per_1k"`
+	InputCostPer1K   float64        `json:"input_cost_per_1k"`
+	OutputCostPer1K  float64        `json:"output_cost_per_1k"`
+	BillingUnit      string         `json:"billing_unit"`
+	UnitPrice        float64        `json:"unit_price"`
+	UnitCost         float64        `json:"unit_cost"`
+	ContextLength    int            `json:"context_length"`
+	MaxOutputTokens  int            `json:"max_output_tokens"`
+	CapabilityTags   []string       `json:"capability_tags"`
+	VisibilityScope  string         `json:"visibility_scope"`
+	DefaultParams    map[string]any `json:"default_params"`
+}
+
+type marketplaceModelBatchRequest struct {
+	IDs              []string `json:"ids"`
+	Enabled          *bool    `json:"enabled"`
+	InputPricePer1K  *float64 `json:"input_price_per_1k"`
+	OutputPricePer1K *float64 `json:"output_price_per_1k"`
+	InputCostPer1K   *float64 `json:"input_cost_per_1k"`
+	OutputCostPer1K  *float64 `json:"output_cost_per_1k"`
+	UnitPrice        *float64 `json:"unit_price"`
+	UnitCost         *float64 `json:"unit_cost"`
+	BillingUnit      string   `json:"billing_unit"`
+	RateGroupID      string   `json:"rate_group_id"`
+	VisibilityScope  string   `json:"visibility_scope"`
+}
+
+type marketplaceRequestLogFilter struct {
+	UserID     string
+	Model      string
+	ChannelID  string
+	RequestID  string
+	ErrorType  string
+	Stream     *bool
+	StatusCode int
+	Limit      int
+	Offset     int
+}
+
+func boolPtr(v bool) *bool {
+	return &v
+}
+
+func marketplaceAuditEvent(action, resourceType, resourceID string, detail map[string]any) shared.AuditEvent {
+	if detail == nil {
+		detail = map[string]any{}
+	}
+	body, _ := json.Marshal(sanitizeMarketplaceAuditDetail(detail))
+	return shared.AuditEvent{Action: strings.TrimSpace(action), ResourceType: strings.TrimSpace(resourceType), ResourceID: strings.TrimSpace(resourceID), DetailJSON: string(body)}
+}
+
+func maskMarketplaceSecret(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	if len(value) <= 8 {
+		return "****"
+	}
+	prefixLen := 4
+	if strings.HasPrefix(value, "cqyd-mkt-") {
+		prefixLen = len("cqyd-mkt-")
+	}
+	if prefixLen > len(value)-4 {
+		prefixLen = 4
+	}
+	return value[:prefixLen] + "****" + value[len(value)-4:]
+}
+
+func sanitizeMarketplaceKeyForList(k shared.MarketplaceKey) shared.MarketplaceKey {
+	k.KeyPreview = maskMarketplaceSecret(k.KeyValue)
+	k.KeyValue = ""
+	return k
+}
+
+func sanitizeMarketplaceKeysForList(items []shared.MarketplaceKey) []shared.MarketplaceKey {
+	out := make([]shared.MarketplaceKey, 0, len(items))
+	for _, item := range items {
+		out = append(out, sanitizeMarketplaceKeyForList(item))
+	}
+	return out
+}
+
+func sanitizeMarketplaceAuditDetail(value any) any {
+	switch v := value.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for key, val := range v {
+			if isMarketplaceSensitiveField(key) {
+				out[key] = "[REDACTED]"
+				continue
+			}
+			out[key] = sanitizeMarketplaceAuditDetail(val)
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(v))
+		for _, item := range v {
+			out = append(out, sanitizeMarketplaceAuditDetail(item))
+		}
+		return out
+	case []map[string]any:
+		out := make([]map[string]any, 0, len(v))
+		for _, item := range v {
+			clean, _ := sanitizeMarketplaceAuditDetail(item).(map[string]any)
+			out = append(out, clean)
+		}
+		return out
+	case string:
+		return redactMarketplaceSecretPatterns(v)
+	default:
+		return value
+	}
+}
+
+var marketplaceSecretPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`(?i)(bearer\s+)[A-Za-z0-9._\-]{8,}`),
+	regexp.MustCompile(`(?i)(api[_ -]?key\s*[:=]\s*)[A-Za-z0-9._\-]{8,}`),
+	regexp.MustCompile(`(?i)(token\s*[:=]\s*)[A-Za-z0-9._\-]{8,}`),
+	regexp.MustCompile(`sk-[A-Za-z0-9._\-]{8,}`),
+	regexp.MustCompile(`cqyd-mkt-[A-Za-z0-9._\-]{8,}`),
+	regexp.MustCompile(`cqy_svc_[A-Za-z0-9._\-]{8,}`),
+}
+
+func redactMarketplaceSecretPatterns(value string) string {
+	clean := value
+	for _, pattern := range marketplaceSecretPatterns {
+		clean = pattern.ReplaceAllStringFunc(clean, func(match string) string {
+			lower := strings.ToLower(match)
+			for _, prefix := range []string{"bearer ", "api_key:", "api key:", "api-key:", "api_key=", "api key=", "api-key=", "token:", "token="} {
+				if strings.HasPrefix(lower, prefix) {
+					return match[:len(prefix)] + "[REDACTED]"
+				}
+			}
+			return "[REDACTED]"
+		})
+	}
+	return clean
+}
+
+func isMarketplaceSensitiveField(field string) bool {
+	name := strings.ToLower(strings.TrimSpace(field))
+	name = strings.ReplaceAll(name, "-", "_")
+	switch name {
+	case "api_key", "apikey", "authorization", "auth", "password", "secret", "key", "key_value", "token", "access_token", "refresh_token":
+		return true
+	}
+	return strings.HasSuffix(name, "_api_key") || strings.HasSuffix(name, "_secret") || strings.HasSuffix(name, "_token")
+}
+
+type marketplacePlaygroundRequest struct {
+	Model        string  `json:"model"`
+	SystemPrompt string  `json:"system_prompt"`
+	Prompt       string  `json:"prompt"`
+	Temperature  float64 `json:"temperature"`
+	MaxTokens    int     `json:"max_tokens"`
+	Stream       bool    `json:"stream"`
+	ToolTest     bool    `json:"tool_test"`
+}
+
+type marketplacePlaygroundResult struct {
+	Model            string  `json:"model"`
+	Content          string  `json:"content"`
+	ChannelID        string  `json:"channel_id"`
+	ProviderID       string  `json:"provider_id"`
+	ElapsedMs        int64   `json:"elapsed_ms"`
+	PromptTokens     int     `json:"prompt_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	TotalTokens      int     `json:"total_tokens"`
+	TotalCost        float64 `json:"total_cost"`
+	TotalRevenue     float64 `json:"total_revenue"`
+	Stream           bool    `json:"stream"`
+	ToolTest         bool    `json:"tool_test"`
+	Raw              any     `json:"raw,omitempty"`
+}
+
+type marketplacePlaygroundError struct {
+	Message           string `json:"message"`
+	ErrorType         string `json:"error_type,omitempty"`
+	RequestID         string `json:"request_id,omitempty"`
+	UpstreamRequestID string `json:"upstream_request_id,omitempty"`
+	RawMessage        string `json:"raw_message,omitempty"`
+}
+
+func marketplacePlaygroundErrorResponse(status int, header http.Header, raw []byte) (int, marketplacePlaygroundError) {
+	if status == 0 {
+		status = http.StatusInternalServerError
+	}
+	message, errorType := marketplaceGatewayErrorMessage(raw)
+	return status, marketplacePlaygroundError{
+		Message:           marketplacePlaygroundFriendlyError(status, message, errorType),
+		ErrorType:         errorType,
+		RequestID:         strings.TrimSpace(header.Get("X-Request-Id")),
+		UpstreamRequestID: strings.TrimSpace(header.Get("X-Cqyd-Upstream-Request-Id")),
+		RawMessage:        redactMarketplaceSecretPatterns(message),
+	}
+}
+
+func marketplaceGatewayErrorMessage(raw []byte) (string, string) {
+	message := strings.TrimSpace(string(raw))
+	errorType := ""
+	var payload struct {
+		Error any `json:"error"`
+	}
+	if len(raw) > 0 && json.Unmarshal(raw, &payload) == nil {
+		switch errValue := payload.Error.(type) {
+		case string:
+			message = errValue
+		case map[string]any:
+			if v, ok := errValue["message"].(string); ok && strings.TrimSpace(v) != "" {
+				message = v
+			}
+			if v, ok := errValue["type"].(string); ok {
+				errorType = strings.TrimSpace(v)
+			}
+			if errorType == "" {
+				if v, ok := errValue["code"].(string); ok {
+					errorType = strings.TrimSpace(v)
+				}
+			}
+		}
+	}
+	return redactMarketplaceSecretPatterns(message), errorType
+}
+
+func marketplacePlaygroundFriendlyError(status int, message, errorType string) string {
+	low := strings.ToLower(message + " " + errorType)
+	switch {
+	case strings.Contains(low, "missing bearer token") || strings.Contains(low, "no bearer token"):
+		return "渠道缺少上游密钥，或平台体验密钥没有正确进入网关。请到渠道管理确认已保存密钥，再重新检测。"
+	case status == http.StatusUnauthorized || strings.Contains(low, "unauthorized") || strings.Contains(low, "invalid key"):
+		return "上游认证失败。请检查渠道 API Key、Base URL 和模型权限。"
+	case status == http.StatusForbidden || strings.Contains(low, "forbidden") || strings.Contains(low, "model not allowed"):
+		return "上游或平台拒绝访问。通常是密钥无模型权限、用户组不可见或供应商策略限制。"
+	case status == http.StatusPaymentRequired || strings.Contains(low, "insufficient balance") || strings.Contains(low, "insufficient_quota"):
+		return "账户余额或配额不足。若这是免费模型，请检查模型资产的售价和计费单位配置。"
+	case status == http.StatusNotFound || strings.Contains(low, "404") || strings.Contains(low, "page not found") || strings.Contains(low, "model not found"):
+		return "模型或上游接口未找到。请确认模型资产已启用，并检查渠道 Base URL、模型映射和上游真实模型名。"
+	case status == http.StatusTooManyRequests || strings.Contains(low, "rate limit"):
+		return "请求触发限速。请稍后重试，或调整密钥 RPM/TPM 与渠道限流策略。"
+	case status >= 500 || strings.Contains(low, "all upstreams failed"):
+		return "上游调用失败，平台已记录请求日志。请使用请求 ID 在请求日志中定位最终渠道和上游错误。"
+	}
+	if strings.TrimSpace(message) != "" {
+		return message
+	}
+	return "模型体验调用失败，请到请求日志中按请求 ID 定位原因。"
+}
+
+func buildMarketplacePlaygroundRequestBody(req marketplacePlaygroundRequest) []byte {
+	messages := []map[string]any{}
+	if strings.TrimSpace(req.SystemPrompt) != "" {
+		messages = append(messages, map[string]any{"role": "system", "content": strings.TrimSpace(req.SystemPrompt)})
+	}
+	messages = append(messages, map[string]any{"role": "user", "content": strings.TrimSpace(req.Prompt)})
+	payload := map[string]any{
+		"model":       strings.TrimSpace(req.Model),
+		"messages":    messages,
+		"temperature": req.Temperature,
+		"max_tokens":  req.MaxTokens,
+		"stream":      req.Stream,
+	}
+	if req.MaxTokens <= 0 {
+		delete(payload, "max_tokens")
+	}
+	if req.ToolTest {
+		payload["tools"] = []map[string]any{{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "cqyd_ping",
+				"description": "返回一次连通性测试结果",
+				"parameters":  map[string]any{"type": "object", "properties": map[string]any{"message": map[string]any{"type": "string"}}},
+			},
+		}}
+		payload["tool_choice"] = "auto"
+	}
+	body, _ := json.Marshal(payload)
+	return body
+}
+
+func marketplaceAPIKeyPreview(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ""
+	}
+	if len(key) <= 8 {
+		return key
+	}
+	return key[:4] + "..." + key[len(key)-4:]
+}
+
+func marketplaceChannelAPIKeyStates(c shared.MarketplaceChannel) []shared.MarketplaceChannelAPIKeyState {
+	states := make([]shared.MarketplaceChannelAPIKeyState, len(c.APIKeys))
+	for i, key := range c.APIKeys {
+		states[i] = shared.MarketplaceChannelAPIKeyState{Index: i, Preview: marketplaceAPIKeyPreview(key), Enabled: true}
+	}
+	for _, state := range c.APIKeyStates {
+		if state.Index < 0 || state.Index >= len(states) {
+			continue
+		}
+		if strings.TrimSpace(state.Preview) == "" {
+			state.Preview = states[state.Index].Preview
+		}
+		states[state.Index] = state
+	}
+	return states
+}
+
+func marketplaceChannelHasAvailableAPIKey(ch shared.MarketplaceChannel) bool {
+	if len(ch.APIKeys) == 0 {
+		return strings.TrimSpace(ch.APIKey) != ""
+	}
+	for _, state := range marketplaceChannelAPIKeyStates(ch) {
+		if state.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+func refreshMarketplaceChannelAPIKeyInfo(c *shared.MarketplaceChannel) {
+	c.APIKeyStates = marketplaceChannelAPIKeyStates(*c)
+	c.ChannelInfo.IsMultiKey = len(c.APIKeys) > 1
+	c.ChannelInfo.MultiKeySize = len(c.APIKeys)
+	c.ChannelInfo.MultiKeyMode = c.APIKeyMode
+	available := 0
+	disabled := 0
+	for _, state := range c.APIKeyStates {
+		if state.Enabled {
+			available++
+		} else {
+			disabled++
+		}
+	}
+	c.ChannelInfo.MultiKeyStatusList = map[string]int{"available": available, "disabled": disabled}
+}
+
+func normalizeMarketplaceChannelPayload(c shared.MarketplaceChannel, create bool) (shared.MarketplaceChannel, error) {
+	c.Name = strings.TrimSpace(c.Name)
+	c.ProviderType = strings.ToLower(strings.TrimSpace(c.ProviderType))
+	c.BaseURL = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+	c.APIKey = strings.TrimSpace(c.APIKey)
+	c.APIKeys = normalizeStringList(c.APIKeys)
+	if c.APIKey == "" && len(c.APIKeys) > 0 {
+		c.APIKey = c.APIKeys[0]
+	}
+	c.APIKeySet = c.APIKey != "" || len(c.APIKeys) > 0
+	c.APIKeyMode = strings.ToLower(strings.TrimSpace(c.APIKeyMode))
+	if c.APIKeyMode != "polling" {
+		c.APIKeyMode = "random"
+	}
+	if c.Name == "" {
+		return c, fmt.Errorf("name is required")
+	}
+	if c.ProviderType == "" {
+		c.ProviderType = "openai"
+	}
+	if c.BaseURL == "" {
+		return c, fmt.Errorf("base_url is required")
+	}
+	c.Models = normalizeStringList(c.Models)
+	if len(c.Models) == 0 {
+		return c, fmt.Errorf("models is required")
+	}
+	c.ModelMapping = normalizeStringMap(c.ModelMapping)
+	c.StatusCodeMapping = normalizeStatusCodeMapping(c.StatusCodeMapping)
+	c.ParamOverride = normalizeParamOverride(c.ParamOverride)
+	c.HeaderOverride = normalizeHeaderOverride(c.HeaderOverride)
+	c.Tags = normalizeStringList(c.Tags)
+	c.Remark = strings.TrimSpace(c.Remark)
+	refreshMarketplaceChannelAPIKeyInfo(&c)
+	if c.Weight <= 0 {
+		c.Weight = 1
+	}
+	if create {
+		c.Enabled = true
+		c.HealthStatus = marketplaceChannelStatusUnknown
+	}
+	status := marketplaceChannelStatus(c.HealthStatus)
+	if !c.Enabled {
+		if status == marketplaceChannelStatusAuthFailed {
+			c.HealthStatus = marketplaceChannelStatusAuthFailed
+		} else {
+			c = nextMarketplaceChannelManualState(c, false, time.Time{})
+		}
+	} else if strings.TrimSpace(c.HealthStatus) == "" || status == marketplaceChannelStatusManualDisabled || status == marketplaceChannelStatusAuthFailed {
+		c = nextMarketplaceChannelManualState(c, true, time.Time{})
+	}
+	modelsJSON, _ := json.Marshal(c.Models)
+	c.ModelsJSON = string(modelsJSON)
+	mappingJSON, _ := json.Marshal(c.ModelMapping)
+	c.ModelMappingJSON = string(mappingJSON)
+	statusJSON, _ := json.Marshal(c.StatusCodeMapping)
+	c.StatusCodeMappingJSON = string(statusJSON)
+	paramJSON, _ := json.Marshal(c.ParamOverride)
+	c.ParamOverrideJSON = string(paramJSON)
+	headerJSON, _ := json.Marshal(c.HeaderOverride)
+	c.HeaderOverrideJSON = string(headerJSON)
+	tagsJSON, _ := json.Marshal(c.Tags)
+	c.TagsJSON = string(tagsJSON)
+	return c, nil
+}
+
+const (
+	marketplaceChannelStatusUnknown        = "unknown"
+	marketplaceChannelStatusEnabled        = "enabled"
+	marketplaceChannelStatusHealthy        = "healthy"
+	marketplaceChannelStatusError          = "error"
+	marketplaceChannelStatusAuthFailed     = "auto_disabled"
+	marketplaceChannelStatusManualDisabled = "manually_disabled"
+	marketplaceChannelStatusCircuitOpen    = "circuit_open"
+	marketplaceChannelStatusDegraded       = "degraded"
+)
+
+func marketplaceChannelStatus(status string) string {
+	status = strings.ToLower(strings.TrimSpace(status))
+	switch status {
+	case marketplaceChannelStatusEnabled, marketplaceChannelStatusHealthy, marketplaceChannelStatusError, marketplaceChannelStatusAuthFailed, marketplaceChannelStatusManualDisabled, marketplaceChannelStatusCircuitOpen, marketplaceChannelStatusDegraded:
+		return status
+	case "ok", "ready":
+		return marketplaceChannelStatusHealthy
+	case "disabled", "manual_disabled":
+		return marketplaceChannelStatusManualDisabled
+	case "auth_failed", "authentication_failed", "auto-disabled":
+		return marketplaceChannelStatusAuthFailed
+	case "warn", "warning":
+		return marketplaceChannelStatusDegraded
+	default:
+		return marketplaceChannelStatusUnknown
+	}
+}
+
+func marketplaceChannelIsManualDisabled(ch shared.MarketplaceChannel) bool {
+	return marketplaceChannelStatus(ch.HealthStatus) == marketplaceChannelStatusManualDisabled
+}
+
+func marketplaceChannelFailureThreshold(settings shared.MarketplaceSystemSettings) int {
+	settings = normalizeMarketplaceSystemSettings(settings)
+	threshold := settings.GlobalRetryCount + 1
+	if threshold < 1 {
+		return 1
+	}
+	return threshold
+}
+
+func marketplaceChannelCooldown(settings shared.MarketplaceSystemSettings) time.Duration {
+	settings = normalizeMarketplaceSystemSettings(settings)
+	if settings.ChannelCooldownSecs <= 0 {
+		return 5 * time.Minute
+	}
+	return time.Duration(settings.ChannelCooldownSecs) * time.Second
+}
+
+func nextMarketplaceChannelManualState(ch shared.MarketplaceChannel, enabled bool, now time.Time) shared.MarketplaceChannel {
+	ch.Enabled = enabled
+	ch.ConsecutiveFailures = 0
+	ch.CircuitOpenUntil = time.Time{}
+	ch.LastError = ""
+	if !now.IsZero() {
+		ch.LastHealthCheck = now
+	}
+	if enabled {
+		ch.HealthStatus = marketplaceChannelStatusUnknown
+	} else {
+		ch.HealthStatus = marketplaceChannelStatusManualDisabled
+	}
+	return ch
+}
+
+func normalizeStringList(values []string) []string {
+	out := make([]string, 0, len(values))
+	seen := map[string]struct{}{}
+	for _, value := range values {
+		trimmed := strings.TrimSpace(value)
+		if trimmed == "" {
+			continue
+		}
+		key := strings.ToLower(trimmed)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		out = append(out, trimmed)
+	}
+	return out
+}
+
+func normalizeStringMap(values map[string]string) map[string]string {
+	out := map[string]string{}
+	for key, value := range values {
+		k := strings.TrimSpace(key)
+		v := strings.TrimSpace(value)
+		if k == "" || v == "" {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func normalizeStatusCodeMapping(values map[string]int) map[string]int {
+	out := map[string]int{}
+	for key, value := range values {
+		k := strings.TrimSpace(key)
+		if k == "" || value < 100 || value > 599 {
+			continue
+		}
+		out[k] = value
+	}
+	return out
+}
+
+func normalizeParamOverride(values map[string]any) map[string]any {
+	out := map[string]any{}
+	for key, value := range values {
+		k := strings.TrimSpace(key)
+		if k == "" || strings.EqualFold(k, "stream") || isMarketplaceSensitiveField(k) || value == nil {
+			continue
+		}
+		if text, ok := value.(string); ok && strings.TrimSpace(text) == "" {
+			continue
+		}
+		out[k] = sanitizeMarketplaceAuditDetail(value)
+	}
+	return out
+}
+
+func normalizeHeaderOverride(values map[string]string) map[string]string {
+	out := map[string]string{}
+	for key, value := range values {
+		k := strings.TrimSpace(key)
+		v := strings.TrimSpace(value)
+		if k == "" || v == "" || strings.EqualFold(k, "authorization") || strings.EqualFold(k, "x-api-key") {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
+func normalizeMarketplaceModelPayload(m shared.MarketplaceModel, create bool) (shared.MarketplaceModel, error) {
+	m.Name = strings.TrimSpace(m.Name)
+	m.DisplayName = strings.TrimSpace(m.DisplayName)
+	m.ProviderID = strings.TrimSpace(m.ProviderID)
+	m.RateGroupID = strings.TrimSpace(m.RateGroupID)
+	m.UpstreamModelName = strings.TrimSpace(m.UpstreamModelName)
+	m.Type = strings.TrimSpace(m.Type)
+	m.BillingUnit = normalizeMarketplaceBillingUnit(m.Type, m.BillingUnit)
+	m.CapabilityTags = normalizeStringList(m.CapabilityTags)
+	m.VisibilityScope = normalizeMarketplaceModelVisibility(m.VisibilityScope)
+	m.DefaultParams = normalizeMarketplaceModelDefaultParams(m.DefaultParams)
+	if m.Name == "" {
+		return m, fmt.Errorf("name is required")
+	}
+	if m.DisplayName == "" {
+		m.DisplayName = m.Name
+	}
+	if m.UpstreamModelName == "" {
+		m.UpstreamModelName = m.Name
+	}
+	if m.Type == "" {
+		m.Type = "LLM"
+	}
+	m.Aliases = normalizeStringList(m.Aliases)
+	if m.DefaultParams == nil {
+		m.DefaultParams = map[string]any{}
+	}
+	if create {
+		m.SupportsStream = true
+		m.Enabled = true
+	}
+	return m, nil
+}
+
+func normalizeMarketplaceModelVisibility(scope string) string {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "public", "all":
+		return "public"
+	case "private", "owner":
+		return "private"
+	case "group", "groups", "tenant", "workspace", "project":
+		return "group"
+	default:
+		return "public"
+	}
+}
+
+func normalizeMarketplaceModelDefaultParams(values map[string]any) map[string]any {
+	out := map[string]any{}
+	for key, value := range values {
+		k := strings.TrimSpace(key)
+		if k == "" || strings.EqualFold(k, "stream") || strings.EqualFold(k, "model") || strings.EqualFold(k, "messages") || strings.EqualFold(k, "input") {
+			continue
+		}
+		out[k] = sanitizeMarketplaceAuditDetail(value)
+	}
+	return out
+}
+
+func decodeMarketplaceModelCreateRequest(r *http.Request) (shared.MarketplaceModel, error) {
+	var raw map[string]json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+		return shared.MarketplaceModel{}, err
+	}
+	body, _ := json.Marshal(raw)
+	var m shared.MarketplaceModel
+	if err := json.Unmarshal(body, &m); err != nil {
+		return shared.MarketplaceModel{}, err
+	}
+	m, err := normalizeMarketplaceModelPayload(m, true)
+	if err != nil {
+		return m, err
+	}
+	if rawEnabled, ok := raw["enabled"]; ok {
+		var enabled bool
+		if err := json.Unmarshal(rawEnabled, &enabled); err != nil {
+			return m, fmt.Errorf("enabled must be boolean")
+		}
+		m.Enabled = enabled
+	}
+	if rawStream, ok := raw["supports_stream"]; ok {
+		var stream bool
+		if err := json.Unmarshal(rawStream, &stream); err != nil {
+			return m, fmt.Errorf("supports_stream must be boolean")
+		}
+		m.SupportsStream = stream
+	}
+	return m, nil
+}
+
+func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared.MarketplaceModel {
+	names := normalizeStringList(req.Models)
+	out := make([]shared.MarketplaceModel, 0, len(names))
+	modelType := strings.TrimSpace(req.Type)
+	if modelType == "" {
+		modelType = "LLM"
+	}
+	for _, name := range names {
+		out = append(out, shared.MarketplaceModel{
+			Name:              name,
+			DisplayName:       name,
+			ProviderID:        strings.TrimSpace(req.ProviderID),
+			RateGroupID:       strings.TrimSpace(req.RateGroupID),
+			UpstreamModelName: name,
+			CapabilityTags:    normalizeStringList(req.CapabilityTags),
+			VisibilityScope:   normalizeMarketplaceModelVisibility(req.VisibilityScope),
+			DefaultParams:     normalizeMarketplaceModelDefaultParams(req.DefaultParams),
+			Type:              modelType,
+			ContextLength:     req.ContextLength,
+			MaxOutputTokens:   req.MaxOutputTokens,
+			SupportsStream:    true,
+			InputPricePer1K:   req.InputPricePer1K,
+			OutputPricePer1K:  req.OutputPricePer1K,
+			InputCostPer1K:    req.InputCostPer1K,
+			OutputCostPer1K:   req.OutputCostPer1K,
+			BillingUnit:       normalizeMarketplaceBillingUnit(req.Type, req.BillingUnit),
+			UnitPrice:         req.UnitPrice,
+			UnitCost:          req.UnitCost,
+			Enabled:           true,
+		})
+	}
+	return out
+}
+
+func buildMarketplaceModelsFetchRequest(providerType, baseURL, apiKey string) (*http.Request, error) {
+	return marketplaceAdapterForProvider(providerType).BuildModelsFetchRequest(baseURL, apiKey)
+}
+
+func appendMarketplacePath(base, suffix string) string {
+	if strings.HasSuffix(base, suffix) {
+		return base
+	}
+	parts := strings.Split(strings.Trim(suffix, "/"), "/")
+	if len(parts) > 1 && strings.HasSuffix(base, "/"+parts[0]) {
+		return base + "/" + strings.Join(parts[1:], "/")
+	}
+	return base + suffix
+}
+
+func parseMarketplaceFetchedModels(providerType string, body io.Reader) ([]string, error) {
+	return marketplaceAdapterForProvider(providerType).ParseModelsResponse(body)
+}
+
+func defaultMarketplaceModelsForProvider(providerType string) []string {
+	return marketplaceAdapterForProvider(providerType).DefaultModels()
+}
+
+type marketplaceModelMappingResolution struct {
+	RequestedModel string `json:"requested_model"`
+	InternalModel  string `json:"internal_model"`
+	DisplayModel   string `json:"display_model"`
+	UpstreamModel  string `json:"upstream_model"`
+	ChannelID      string `json:"channel_id"`
+	ChannelName    string `json:"channel_name"`
+	ProviderType   string `json:"provider_type"`
+	MatchSource    string `json:"match_source"`
+	UpstreamSource string `json:"upstream_source"`
+}
+
+type marketplaceRelayCandidate struct {
+	BaseURL        string
+	APIKey         string
+	StatusMap      map[string]int
+	ParamOverride  map[string]any
+	HeaderOverride map[string]string
+	ChannelID      string
+	ProviderID     string
+	Mapping        map[string]string
+	Channel        shared.MarketplaceChannel
+	ProviderType   string
+}
+
+func marketplaceRelayCandidates(resolved marketplaceModelMappingResolution, requestedModel string, channels []shared.MarketplaceChannel, model shared.MarketplaceModel, provider shared.MarketplaceProvider, providerOK bool, group shared.MarketplaceUserGroup) []marketplaceRelayCandidate {
+	out := make([]marketplaceRelayCandidate, 0, len(channels)+1)
+	for _, ch := range channels {
+		if !marketplaceChannelServesModel(ch, resolved.InternalModel, requestedModel) {
+			continue
+		}
+		if err := marketplaceUserGroupAllows(group, resolved, ch.ID); err != nil {
+			continue
+		}
+		if ch.ModelMapping == nil {
+			ch.ModelMapping = map[string]string{}
+		}
+		out = append(out, marketplaceRelayCandidate{
+			BaseURL:        strings.TrimRight(ch.BaseURL, "/"),
+			APIKey:         marketplaceChannelAPIKey(ch),
+			StatusMap:      ch.StatusCodeMapping,
+			ParamOverride:  ch.ParamOverride,
+			HeaderOverride: ch.HeaderOverride,
+			ChannelID:      ch.ID,
+			ProviderID:     ch.ID,
+			Mapping:        ch.ModelMapping,
+			Channel:        ch,
+			ProviderType:   ch.ProviderType,
+		})
+	}
+	if providerOK && provider.Enabled && strings.TrimSpace(provider.BaseURL) != "" && marketplaceUserGroupAllowsProviderFallback(group) {
+		out = append(out, marketplaceRelayCandidate{
+			BaseURL:      strings.TrimRight(provider.BaseURL, "/"),
+			APIKey:       provider.APIKey,
+			ProviderID:   provider.ID,
+			ProviderType: provider.Type,
+		})
+	}
+	return out
+}
+
+func marketplaceCandidateUpstreamModel(candidate marketplaceRelayCandidate, resolved marketplaceModelMappingResolution, requestedModel string) string {
+	upstream := resolved.UpstreamModel
+	for key, value := range candidate.Mapping {
+		if strings.TrimSpace(value) == "" {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(key), resolved.InternalModel) || strings.EqualFold(strings.TrimSpace(key), requestedModel) {
+			upstream = strings.TrimSpace(value)
+			break
+		}
+	}
+	return upstream
+}
+
+func resolveMarketplaceModelMapping(requested string, models []shared.MarketplaceModel, channels []shared.MarketplaceChannel, preferredChannelID string) (marketplaceModelMappingResolution, bool) {
+	requested = strings.TrimSpace(requested)
+	if requested == "" {
+		return marketplaceModelMappingResolution{}, false
+	}
+	var matched shared.MarketplaceModel
+	matchSource := ""
+	for _, model := range models {
+		if strings.EqualFold(requested, strings.TrimSpace(model.Name)) {
+			matched = model
+			matchSource = "internal_name"
+			break
+		}
+	}
+	if matchSource == "" {
+		for _, model := range models {
+			if strings.TrimSpace(model.DisplayName) != "" && strings.EqualFold(requested, strings.TrimSpace(model.DisplayName)) {
+				matched = model
+				matchSource = "display_name"
+				break
+			}
+		}
+	}
+	if matchSource == "" {
+		for _, model := range models {
+			for _, alias := range model.Aliases {
+				if strings.EqualFold(requested, strings.TrimSpace(alias)) {
+					matched = model
+					matchSource = "alias"
+					break
+				}
+			}
+			if matchSource != "" {
+				break
+			}
+		}
+	}
+	if matchSource == "" {
+		return marketplaceModelMappingResolution{}, false
+	}
+	internal := strings.TrimSpace(matched.Name)
+	var selected shared.MarketplaceChannel
+	for _, ch := range channels {
+		if strings.TrimSpace(preferredChannelID) != "" && ch.ID != preferredChannelID {
+			continue
+		}
+		if marketplaceChannelServesModel(ch, internal, requested) {
+			selected = ch
+			break
+		}
+	}
+	if selected.ID == "" && strings.TrimSpace(preferredChannelID) != "" {
+		for _, ch := range channels {
+			if marketplaceChannelServesModel(ch, internal, requested) {
+				selected = ch
+				break
+			}
+		}
+	}
+	upstream := internal
+	upstreamSource := "internal_name"
+	if strings.TrimSpace(matched.UpstreamModelName) != "" {
+		upstream = strings.TrimSpace(matched.UpstreamModelName)
+		upstreamSource = "model_upstream"
+	}
+	if selected.ModelMapping != nil {
+		for key, value := range selected.ModelMapping {
+			if strings.TrimSpace(value) == "" {
+				continue
+			}
+			if strings.EqualFold(strings.TrimSpace(key), internal) || strings.EqualFold(strings.TrimSpace(key), requested) || strings.EqualFold(strings.TrimSpace(key), matched.DisplayName) {
+				upstream = strings.TrimSpace(value)
+				upstreamSource = "channel_mapping"
+				break
+			}
+		}
+	}
+	return marketplaceModelMappingResolution{
+		RequestedModel: requested,
+		InternalModel:  internal,
+		DisplayModel:   firstNonEmpty(matched.DisplayName, internal),
+		UpstreamModel:  upstream,
+		ChannelID:      selected.ID,
+		ChannelName:    selected.Name,
+		ProviderType:   selected.ProviderType,
+		MatchSource:    matchSource,
+		UpstreamSource: upstreamSource,
+	}, true
+}
+
+func marketplaceChannelServesModel(ch shared.MarketplaceChannel, internalModel, requestedModel string) bool {
+	if len(ch.Models) == 0 {
+		return true
+	}
+	for _, model := range ch.Models {
+		if strings.EqualFold(strings.TrimSpace(model), internalModel) || strings.EqualFold(strings.TrimSpace(model), requestedModel) {
+			return true
+		}
+	}
+	return false
+}
+
+func marketplaceModelAllowedByKey(allowlist []string, resolved marketplaceModelMappingResolution) bool {
+	if len(allowlist) == 0 {
+		return true
+	}
+	candidates := []string{resolved.RequestedModel, resolved.InternalModel, resolved.DisplayModel, resolved.UpstreamModel}
+	for _, allowed := range allowlist {
+		for _, candidate := range candidates {
+			if strings.TrimSpace(candidate) != "" && strings.EqualFold(strings.TrimSpace(allowed), strings.TrimSpace(candidate)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func enabledMarketplaceChannels(channels []shared.MarketplaceChannel) []shared.MarketplaceChannel {
+	out := make([]shared.MarketplaceChannel, 0, len(channels))
+	for _, ch := range channels {
+		if !ch.Enabled || marketplaceChannelIsManualDisabled(ch) || strings.TrimSpace(ch.BaseURL) == "" {
+			continue
+		}
+		out = append(out, ch)
+	}
+	return out
+}
+
+func availableMarketplaceChannels(channels []shared.MarketplaceChannel, now time.Time) []shared.MarketplaceChannel {
+	channels = enabledMarketplaceChannels(channels)
+	out := make([]shared.MarketplaceChannel, 0, len(channels))
+	for _, ch := range channels {
+		if !ch.CircuitOpenUntil.IsZero() && ch.CircuitOpenUntil.After(now) {
+			continue
+		}
+		if marketplaceChannelStatus(ch.HealthStatus) == marketplaceChannelStatusAuthFailed {
+			continue
+		}
+		out = append(out, ch)
+	}
+	sortMarketplaceChannels(out)
+	return out
+}
+
+func sortMarketplaceChannels(channels []shared.MarketplaceChannel) {
+	sort.SliceStable(channels, func(i, j int) bool {
+		ai := marketplaceChannelHealthRank(channels[i])
+		aj := marketplaceChannelHealthRank(channels[j])
+		if ai != aj {
+			return ai > aj
+		}
+		if channels[i].Priority != channels[j].Priority {
+			return channels[i].Priority > channels[j].Priority
+		}
+		if channels[i].Weight != channels[j].Weight {
+			return channels[i].Weight > channels[j].Weight
+		}
+		return false
+	})
+}
+
+func marketplaceChannelHealthRank(ch shared.MarketplaceChannel) int {
+	switch marketplaceChannelStatus(ch.HealthStatus) {
+	case marketplaceChannelStatusHealthy:
+		return 3
+	case marketplaceChannelStatusEnabled, marketplaceChannelStatusUnknown:
+		return 2
+	case marketplaceChannelStatusDegraded:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func marketplaceIsUpstreamSuccess(status int) bool {
+	return status >= 200 && status < 300
+}
+
+func marketplaceShouldTryNextChannelStatus(status int) bool {
+	switch status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestTimeout, http.StatusTooEarly, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+func nextMarketplaceChannelFailureState(ch shared.MarketplaceChannel, errMessage string, now time.Time, threshold int, cooldown time.Duration) shared.MarketplaceChannel {
+	if threshold <= 0 {
+		threshold = 3
+	}
+	if cooldown <= 0 {
+		cooldown = 5 * time.Minute
+	}
+	ch.ConsecutiveFailures++
+	ch.LastError = strings.TrimSpace(errMessage)
+	ch.LastHealthCheck = now
+	ch.HealthStatus = marketplaceChannelStatusError
+	if marketplaceChannelFailureIsAuthentication(ch.LastError) {
+		if len(ch.APIKeys) > 0 && marketplaceChannelHasAvailableAPIKey(ch) {
+			ch.Enabled = true
+			ch.HealthStatus = marketplaceChannelStatusDegraded
+			ch.CircuitOpenUntil = time.Time{}
+			return ch
+		}
+		ch.Enabled = false
+		ch.HealthStatus = marketplaceChannelStatusAuthFailed
+		ch.CircuitOpenUntil = time.Time{}
+		return ch
+	}
+	if marketplaceChannelFailureIsRateLimited(ch.LastError) {
+		ch.HealthStatus = marketplaceChannelStatusDegraded
+	}
+	if ch.ConsecutiveFailures >= threshold {
+		ch.HealthStatus = marketplaceChannelStatusCircuitOpen
+		ch.CircuitOpenUntil = now.Add(cooldown)
+	}
+	return ch
+}
+
+func nextMarketplaceChannelSuccessState(ch shared.MarketplaceChannel, now time.Time) shared.MarketplaceChannel {
+	if marketplaceChannelIsManualDisabled(ch) {
+		return ch
+	}
+	ch.ConsecutiveFailures = 0
+	ch.LastError = ""
+	ch.CircuitOpenUntil = time.Time{}
+	ch.LastHealthCheck = now
+	ch.HealthStatus = marketplaceChannelStatusHealthy
+	return ch
+}
+
+func marketplaceChannelFailureIsAuthentication(errMessage string) bool {
+	low := strings.ToLower(strings.TrimSpace(errMessage))
+	return strings.Contains(low, " 401") || strings.Contains(low, "401 ") || strings.Contains(low, "unauthorized") || strings.Contains(low, "invalid api key") || strings.Contains(low, "invalid_api_key") || strings.Contains(low, "invalid token") || strings.Contains(low, "incorrect api key") || strings.Contains(low, "permission denied") || strings.Contains(low, " 403") || strings.Contains(low, "403 ") || strings.Contains(low, "forbidden")
+}
+
+func marketplaceChannelFailureIsRateLimited(errMessage string) bool {
+	low := strings.ToLower(strings.TrimSpace(errMessage))
+	return strings.Contains(low, " 429") || strings.Contains(low, "429 ") || strings.Contains(low, "rate limit") || strings.Contains(low, "too many requests")
+}
+
+type marketplaceChannelMetrics struct {
+	TotalCalls  int64   `json:"total_calls"`
+	SuccessRate float64 `json:"success_rate"`
+	FailureRate float64 `json:"failure_rate"`
+}
+
+func marketplaceChannelRuntimeMetrics(ch shared.MarketplaceChannel) marketplaceChannelMetrics {
+	total := ch.SuccessCount + ch.FailureCount
+	if total <= 0 {
+		return marketplaceChannelMetrics{}
+	}
+	return marketplaceChannelMetrics{
+		TotalCalls:  total,
+		SuccessRate: float64(ch.SuccessCount) / float64(total),
+		FailureRate: float64(ch.FailureCount) / float64(total),
+	}
+}
+
+func applyMarketplaceChannelRuntimeMetrics(ch shared.MarketplaceChannel) shared.MarketplaceChannel {
+	metrics := marketplaceChannelRuntimeMetrics(ch)
+	ch.SuccessRate = metrics.SuccessRate
+	ch.FailureRate = metrics.FailureRate
+	return ch
+}
+
+func cloneMarketplaceChannelPayload(source shared.MarketplaceChannel) shared.MarketplaceChannel {
+	cloned := source
+	cloned.ID = ""
+	cloned.Name = strings.TrimSpace(source.Name)
+	if cloned.Name == "" {
+		cloned.Name = "渠道副本"
+	} else {
+		cloned.Name += " 副本"
+	}
+	cloned.APIKey = ""
+	cloned.APIKeys = nil
+	cloned.APIKeySet = false
+	cloned.ChannelInfo = shared.MarketplaceChannelInfo{}
+	cloned.Enabled = false
+	cloned.HealthStatus = "unknown"
+	cloned.ConsecutiveFailures = 0
+	cloned.CircuitOpenUntil = time.Time{}
+	cloned.LastError = ""
+	cloned.LastHealthCheck = time.Time{}
+	cloned.LastLatencyMs = 0
+	cloned.SuccessCount = 0
+	cloned.FailureCount = 0
+	cloned.SuccessRate = 0
+	cloned.FailureRate = 0
+	cloned.LastBalance = 0
+	cloned.LastBalanceCheckedAt = time.Time{}
+	cloned.CreatedAt = time.Time{}
+	cloned.UpdatedAt = time.Time{}
+	return cloned
+}
+
+type marketplaceRetryPolicy struct {
+	ConnectTimeout    time.Duration
+	RequestTimeout    time.Duration
+	StreamIdleTimeout time.Duration
+	MaxRetries        int
+}
+
+func normalizeMarketplaceSystemSettings(settings shared.MarketplaceSystemSettings) shared.MarketplaceSystemSettings {
+	settings.PlatformName = strings.TrimSpace(settings.PlatformName)
+	if settings.PlatformName == "" {
+		settings.PlatformName = "模型市场"
+	}
+	settings.LogoURL = strings.TrimSpace(settings.LogoURL)
+	settings.Announcement = strings.TrimSpace(settings.Announcement)
+	settings.FooterText = strings.TrimSpace(settings.FooterText)
+	settings.SupportURL = strings.TrimSpace(settings.SupportURL)
+	settings.DefaultGroupID = strings.TrimSpace(settings.DefaultGroupID)
+	settings.PaymentProvider = strings.ToLower(strings.TrimSpace(settings.PaymentProvider))
+	if settings.PaymentProvider == "" {
+		settings.PaymentProvider = "manual"
+	}
+	settings.PaymentNotifyURL = strings.TrimSpace(settings.PaymentNotifyURL)
+	settings.DefaultModelScope = strings.ToLower(strings.TrimSpace(settings.DefaultModelScope))
+	switch settings.DefaultModelScope {
+	case "private", "group", "public":
+	default:
+		settings.DefaultModelScope = "public"
+	}
+	settings.ConsoleDocsURL = strings.TrimSpace(settings.ConsoleDocsURL)
+	settings.ChangelogURL = strings.TrimSpace(settings.ChangelogURL)
+	if settings.DefaultRPM < 0 {
+		settings.DefaultRPM = 0
+	}
+	if settings.DefaultTPM < 0 {
+		settings.DefaultTPM = 0
+	}
+	if settings.GlobalTimeoutSecs <= 0 {
+		settings.GlobalTimeoutSecs = 120
+	}
+	if settings.GlobalTimeoutSecs < 5 {
+		settings.GlobalTimeoutSecs = 5
+	}
+	if settings.GlobalRetryCount <= 0 {
+		settings.GlobalRetryCount = 2
+	}
+	if settings.GlobalRetryCount > 10 {
+		settings.GlobalRetryCount = 10
+	}
+	if settings.ChannelCooldownSecs <= 0 {
+		settings.ChannelCooldownSecs = 300
+	}
+	if settings.ChannelCooldownSecs < 30 {
+		settings.ChannelCooldownSecs = 30
+	}
+	if settings.ChannelCooldownSecs > 86400 {
+		settings.ChannelCooldownSecs = 86400
+	}
+	if settings.LogRetentionDays <= 0 {
+		settings.LogRetentionDays = 30
+	}
+	return settings
+}
+
+func marketplaceRetryPolicyFromSystemSettings(settings shared.MarketplaceSystemSettings) marketplaceRetryPolicy {
+	settings = normalizeMarketplaceSystemSettings(settings)
+	return normalizeMarketplaceRetryPolicy(marketplaceRetryPolicy{
+		RequestTimeout: time.Duration(settings.GlobalTimeoutSecs) * time.Second,
+		MaxRetries:     settings.GlobalRetryCount,
+	})
+}
+
+func normalizeMarketplaceRetryPolicy(policy marketplaceRetryPolicy) marketplaceRetryPolicy {
+	if policy.ConnectTimeout <= 0 {
+		policy.ConnectTimeout = 10 * time.Second
+	}
+	if policy.RequestTimeout <= 0 {
+		policy.RequestTimeout = 120 * time.Second
+	}
+	if policy.StreamIdleTimeout <= 0 {
+		policy.StreamIdleTimeout = 60 * time.Second
+	}
+	if policy.MaxRetries < 0 {
+		policy.MaxRetries = 0
+	}
+	if policy.MaxRetries == 0 {
+		policy.MaxRetries = 2
+	}
+	return policy
+}
+
+func marketplaceShouldRetryStatus(status int, policy marketplaceRetryPolicy) bool {
+	if policy.MaxRetries <= 0 {
+		return false
+	}
+	switch status {
+	case http.StatusRequestTimeout, http.StatusConflict, http.StatusTooEarly, http.StatusTooManyRequests, http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		return true
+	default:
+		return false
+	}
+}
+
+type marketplaceProviderAdapter interface {
+	Name() string
+	Supports(capability string) bool
+	BuildModelsFetchRequest(baseURL, apiKey string) (*http.Request, error)
+	ParseModelsResponse(body io.Reader) ([]string, error)
+	DefaultModels() []string
+	ConvertRequest(targetPath string, body []byte, upstreamModel string) (string, []byte, error)
+	ApplyAuth(header http.Header, apiKey string)
+	RequestURL(baseURL, targetPath, apiKey string) string
+	ConvertResponseBody(targetPath string, body []byte, publicModel string) ([]byte, bool, error)
+}
+
+type marketplaceAdapter struct {
+	name         string
+	provider     string
+	capabilities map[string]struct{}
+}
+
+func (a marketplaceAdapter) Name() string { return a.name }
+
+func (a marketplaceAdapter) Supports(capability string) bool {
+	_, ok := a.capabilities[strings.ToLower(strings.TrimSpace(capability))]
+	return ok
+}
+
+func (a marketplaceAdapter) BuildModelsFetchRequest(baseURL, apiKey string) (*http.Request, error) {
+	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if base == "" {
+		return nil, fmt.Errorf("base_url required")
+	}
+	provider := strings.ToLower(strings.TrimSpace(a.provider))
+	var endpoint string
+	switch provider {
+	case "ollama":
+		endpoint = appendMarketplacePath(base, "/api/tags")
+	case "google", "gemini":
+		endpoint = appendMarketplacePath(base, "/v1beta/models")
+		if strings.TrimSpace(apiKey) != "" {
+			u, err := url.Parse(endpoint)
+			if err != nil {
+				return nil, err
+			}
+			q := u.Query()
+			q.Set("key", strings.TrimSpace(apiKey))
+			u.RawQuery = q.Encode()
+			endpoint = u.String()
+		}
+	default:
+		endpoint = appendMarketplacePath(base, "/v1/models")
+	}
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	switch provider {
+	case "anthropic", "claude":
+		if strings.TrimSpace(apiKey) != "" {
+			req.Header.Set("x-api-key", strings.TrimSpace(apiKey))
+		}
+		req.Header.Set("anthropic-version", "2023-06-01")
+	case "google", "gemini":
+	case "ollama":
+		if strings.TrimSpace(apiKey) != "" {
+			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+		}
+	default:
+		if strings.TrimSpace(apiKey) != "" {
+			req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(apiKey))
+		}
+	}
+	return req, nil
+}
+
+func (a marketplaceAdapter) ParseModelsResponse(body io.Reader) ([]string, error) {
+	switch strings.ToLower(strings.TrimSpace(a.provider)) {
+	case "ollama":
+		var result struct {
+			Models []struct {
+				Name string `json:"name"`
+			} `json:"models"`
+		}
+		if err := json.NewDecoder(body).Decode(&result); err != nil {
+			return nil, err
+		}
+		values := make([]string, 0, len(result.Models))
+		for _, model := range result.Models {
+			values = append(values, model.Name)
+		}
+		return normalizeStringList(values), nil
+	case "google", "gemini":
+		var result struct {
+			Models []struct {
+				Name string `json:"name"`
+			} `json:"models"`
+		}
+		if err := json.NewDecoder(body).Decode(&result); err != nil {
+			return nil, err
+		}
+		values := make([]string, 0, len(result.Models))
+		for _, model := range result.Models {
+			values = append(values, strings.TrimPrefix(model.Name, "models/"))
+		}
+		return normalizeStringList(values), nil
+	default:
+		var result struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.NewDecoder(body).Decode(&result); err != nil {
+			return nil, err
+		}
+		values := make([]string, 0, len(result.Data))
+		for _, model := range result.Data {
+			values = append(values, model.ID)
+		}
+		return normalizeStringList(values), nil
+	}
+}
+
+func (a marketplaceAdapter) DefaultModels() []string {
+	switch strings.ToLower(strings.TrimSpace(a.provider)) {
+	case "anthropic", "claude":
+		return []string{"claude-3-5-sonnet-20241022", "claude-3-5-haiku-20241022", "claude-3-opus-20240229"}
+	case "google", "gemini":
+		return []string{"gemini-1.5-pro", "gemini-1.5-flash", "text-embedding-004"}
+	default:
+		return nil
+	}
+}
+
+func (a marketplaceAdapter) ConvertRequest(targetPath string, body []byte, upstreamModel string) (string, []byte, error) {
+	targetPath = strings.TrimSpace(targetPath)
+	switch a.Name() {
+	case "claude":
+		if targetPath != "/v1/chat/completions" {
+			return targetPath, body, nil
+		}
+		converted, err := openAIChatRequestToClaudeMessages(body, upstreamModel)
+		if err != nil {
+			return targetPath, body, err
+		}
+		return "/v1/messages", converted, nil
+	case "gemini":
+		if targetPath != "/v1/chat/completions" {
+			return targetPath, body, nil
+		}
+		converted, err := openAIChatRequestToGeminiGenerateContent(body)
+		if err != nil {
+			return targetPath, body, err
+		}
+		return "/v1beta/models/" + url.PathEscape(strings.TrimSpace(upstreamModel)) + ":generateContent", converted, nil
+	default:
+		return targetPath, body, nil
+	}
+}
+
+func (a marketplaceAdapter) ApplyAuth(header http.Header, apiKey string) {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		return
+	}
+	switch a.Name() {
+	case "claude":
+		header.Set("x-api-key", apiKey)
+		header.Set("anthropic-version", "2023-06-01")
+	case "gemini":
+		return
+	default:
+		header.Set("Authorization", "Bearer "+apiKey)
+	}
+}
+
+func (a marketplaceAdapter) RequestURL(baseURL, targetPath, apiKey string) string {
+	requestURL := marketplaceProxyRequestURL(baseURL, targetPath)
+	if a.Name() != "gemini" || strings.TrimSpace(apiKey) == "" {
+		return requestURL
+	}
+	sep := "?"
+	if strings.Contains(requestURL, "?") {
+		sep = "&"
+	}
+	return requestURL + sep + "key=" + url.QueryEscape(strings.TrimSpace(apiKey))
+}
+
+func (a marketplaceAdapter) ConvertResponseBody(targetPath string, body []byte, publicModel string) ([]byte, bool, error) {
+	switch a.Name() {
+	case "claude":
+		if targetPath != "/v1/messages" {
+			return body, false, nil
+		}
+		converted, err := claudeMessagesResponseToOpenAIChat(body, publicModel)
+		if err != nil {
+			return body, false, err
+		}
+		return converted, true, nil
+	case "gemini":
+		if !strings.Contains(targetPath, ":generateContent") {
+			return body, false, nil
+		}
+		converted, err := geminiResponseToOpenAIChat(body, publicModel)
+		if err != nil {
+			return body, false, err
+		}
+		return converted, true, nil
+	default:
+		return body, false, nil
+	}
+}
+
+func newMarketplaceAdapter(provider, name string, capabilities ...string) marketplaceAdapter {
+	out := marketplaceAdapter{provider: strings.ToLower(strings.TrimSpace(provider)), name: name, capabilities: map[string]struct{}{}}
+	for _, capability := range capabilities {
+		capability = strings.ToLower(strings.TrimSpace(capability))
+		if capability != "" {
+			out.capabilities[capability] = struct{}{}
+		}
+	}
+	return out
+}
+
+func marketplaceAdapterForProvider(providerType string) marketplaceProviderAdapter {
+	provider := strings.ToLower(strings.TrimSpace(providerType))
+	switch provider {
+	case "anthropic", "claude":
+		return newMarketplaceAdapter(provider, "claude", "chat")
+	case "google", "gemini":
+		return newMarketplaceAdapter(provider, "gemini", "chat", "embedding")
+	case "cohere", "voyage":
+		return newMarketplaceAdapter(provider, "openai", "chat", "completion", "embedding", "rerank")
+	case "ollama":
+		return newMarketplaceAdapter(provider, "openai", "chat", "completion", "embedding")
+	default:
+		if provider == "" {
+			provider = "openai"
+		}
+		return newMarketplaceAdapter(provider, "openai", "chat", "completion", "embedding", "image", "audio", "rerank", "responses")
+	}
+}
+
+func marketplaceUserCanStartPaidRequest(user shared.MarketplaceUser) error {
+	if user.ID == "" {
+		return fmt.Errorf("marketplace user not found")
+	}
+	if user.Disabled {
+		return fmt.Errorf("marketplace user disabled")
+	}
+	if user.Balance <= 0 {
+		return fmt.Errorf("insufficient balance")
+	}
+	return nil
+}
+
+func marketplaceUserCanStartRequest(user shared.MarketplaceUser) error {
+	if user.ID == "" {
+		return fmt.Errorf("marketplace user not found")
+	}
+	if user.Disabled {
+		return fmt.Errorf("marketplace user disabled")
+	}
+	return nil
+}
+
+func marketplaceModelRequiresPositiveBalance(model shared.MarketplaceModel) bool {
+	return model.PricePer1K > 0 || model.InputPricePer1K > 0 || model.OutputPricePer1K > 0 || model.UnitPrice > 0
+}
+
+func marketplacePrechargeSettlement(precharged, actual float64) (float64, float64) {
+	if precharged < 0 {
+		precharged = 0
+	}
+	if actual < 0 {
+		actual = 0
+	}
+	return precharged, precharged - actual
+}
+
+func estimateMarketplacePrecharge(model shared.MarketplaceModel, requestBody []byte) float64 {
+	unit := normalizeMarketplaceBillingUnit(model.Type, model.BillingUnit)
+	switch unit {
+	case "image":
+		return model.UnitPrice * marketplaceImageBillableUnits(requestBody, nil)
+	case "second", "seconds":
+		return model.UnitPrice * marketplaceNumericField(requestBody, "duration", "duration_seconds", "seconds")
+	case "character", "characters", "char", "chars":
+		return model.UnitPrice * float64(marketplaceRequestTextLength(requestBody))
+	case "request", "requests":
+		return model.UnitPrice
+	default:
+		var payload struct {
+			MaxTokens int `json:"max_tokens"`
+		}
+		_ = json.Unmarshal(requestBody, &payload)
+		inputTokens := int64(marketplaceRequestTextLength(requestBody) / 4)
+		if inputTokens < 1 && len(requestBody) > 0 {
+			inputTokens = 1
+		}
+		outputTokens := int64(payload.MaxTokens)
+		inputPrice := model.PricePer1K
+		if model.InputPricePer1K > 0 {
+			inputPrice = model.InputPricePer1K
+		}
+		outputPrice := model.PricePer1K
+		if model.OutputPricePer1K > 0 {
+			outputPrice = model.OutputPricePer1K
+		}
+		return float64(inputTokens)/1000.0*inputPrice + float64(outputTokens)/1000.0*outputPrice
+	}
+}
+
+type marketplaceUsageCharge struct {
+	BillingUnit   string
+	BillableUnits float64
+	UnitCost      float64
+	UnitRevenue   float64
+	CachedTokens  int
+	IsCached      bool
+	InputCost     float64
+	OutputCost    float64
+	TotalCost     float64
+	InputRevenue  float64
+	OutputRevenue float64
+	TotalRevenue  float64
+	Profit        float64
+}
+
+func normalizeMarketplaceBillingUnit(modelType, unit string) string {
+	unit = strings.ToLower(strings.TrimSpace(unit))
+	if unit != "" {
+		return unit
+	}
+	switch strings.ToLower(strings.TrimSpace(modelType)) {
+	case "image", "images":
+		return "image"
+	case "audio", "tts", "speech":
+		return "second"
+	case "rerank":
+		return "request"
+	default:
+		return "token"
+	}
+}
+
+func calculateMarketplaceUsageCharge(model shared.MarketplaceModel, promptTk, compTk int, requestBody, responseBody []byte) marketplaceUsageCharge {
+	unit := normalizeMarketplaceBillingUnit(model.Type, model.BillingUnit)
+	charge := marketplaceUsageCharge{BillingUnit: unit, UnitCost: model.UnitCost, UnitRevenue: model.UnitPrice}
+	switch unit {
+	case "image":
+		charge.BillableUnits = marketplaceImageBillableUnits(requestBody, responseBody)
+		charge.TotalCost = charge.BillableUnits * model.UnitCost
+		charge.TotalRevenue = charge.BillableUnits * model.UnitPrice
+	case "second", "seconds":
+		charge.BillingUnit = "second"
+		charge.BillableUnits = marketplaceNumericField(responseBody, "duration", "duration_seconds", "seconds")
+		if charge.BillableUnits == 0 {
+			charge.BillableUnits = marketplaceNumericField(requestBody, "duration", "duration_seconds", "seconds")
+		}
+		charge.TotalCost = charge.BillableUnits * model.UnitCost
+		charge.TotalRevenue = charge.BillableUnits * model.UnitPrice
+	case "character", "characters", "char", "chars":
+		charge.BillingUnit = "character"
+		charge.BillableUnits = float64(marketplaceRequestTextLength(requestBody))
+		charge.TotalCost = charge.BillableUnits * model.UnitCost
+		charge.TotalRevenue = charge.BillableUnits * model.UnitPrice
+	case "request", "requests":
+		charge.BillingUnit = "request"
+		charge.BillableUnits = 1
+		charge.TotalCost = model.UnitCost
+		charge.TotalRevenue = model.UnitPrice
+	default:
+		charge.BillingUnit = "token"
+		charge.BillableUnits = float64(promptTk + compTk)
+		usage := openAIUsageFromResponse(responseBody)
+		charge.CachedTokens = int(usage.CachedTokens)
+		if charge.CachedTokens > promptTk {
+			charge.CachedTokens = promptTk
+		}
+		charge.IsCached = charge.CachedTokens > 0
+		inputPrice := model.PricePer1K
+		if model.InputPricePer1K > 0 {
+			inputPrice = model.InputPricePer1K
+		}
+		normalPromptTokens := promptTk - charge.CachedTokens
+		cacheRatio := model.CacheRatio
+		if cacheRatio <= 0 {
+			cacheRatio = 1
+		}
+		charge.InputRevenue = float64(normalPromptTokens)/1000.0*inputPrice + float64(charge.CachedTokens)/1000.0*inputPrice*cacheRatio
+		charge.OutputRevenue = float64(compTk) / 1000.0 * model.PricePer1K
+		if model.OutputPricePer1K > 0 {
+			charge.OutputRevenue = float64(compTk) / 1000.0 * model.OutputPricePer1K
+		}
+		if model.InputRatio > 0 {
+			charge.InputRevenue *= model.InputRatio
+		}
+		if model.OutputRatio > 0 {
+			charge.OutputRevenue *= model.OutputRatio
+		}
+		charge.InputCost = float64(promptTk) / 1000.0 * model.InputCostPer1K
+		charge.OutputCost = float64(compTk) / 1000.0 * model.OutputCostPer1K
+		charge.TotalCost = charge.InputCost + charge.OutputCost
+		charge.TotalRevenue = charge.InputRevenue + charge.OutputRevenue
+	}
+	charge.Profit = charge.TotalRevenue - charge.TotalCost
+	return charge
+}
+
+func marketplaceImageBillableUnits(requestBody, responseBody []byte) float64 {
+	var payload struct {
+		Data []any `json:"data"`
+		N    int   `json:"n"`
+	}
+	if len(responseBody) > 0 && json.Unmarshal(responseBody, &payload) == nil && len(payload.Data) > 0 {
+		return float64(len(payload.Data))
+	}
+	payload = struct {
+		Data []any `json:"data"`
+		N    int   `json:"n"`
+	}{}
+	if len(requestBody) > 0 && json.Unmarshal(requestBody, &payload) == nil && payload.N > 0 {
+		return float64(payload.N)
+	}
+	return 1
+}
+
+func marketplaceNumericField(data []byte, keys ...string) float64 {
+	var payload map[string]any
+	if len(data) == 0 || json.Unmarshal(data, &payload) != nil {
+		return 0
+	}
+	for _, key := range keys {
+		if v, ok := payload[key]; ok {
+			switch n := v.(type) {
+			case float64:
+				return n
+			case int:
+				return float64(n)
+			}
+		}
+	}
+	return 0
+}
+
+func marketplaceRequestTextLength(data []byte) int {
+	var payload map[string]any
+	if len(data) == 0 || json.Unmarshal(data, &payload) != nil {
+		return 0
+	}
+	for _, key := range []string{"input", "text", "prompt"} {
+		if v, ok := payload[key]; ok {
+			return len([]rune(openAIContentText(v)))
+		}
+	}
+	return 0
+}
+
+func marketplaceBillDetailsCSV(items []shared.MarketplaceBillDetail) (string, error) {
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	if err := w.Write([]string{"date", "user_id", "username", "key_id", "model", "channel_id", "requests", "total_tokens", "total_cost", "total_revenue", "profit"}); err != nil {
+		return "", err
+	}
+	for _, item := range items {
+		if err := w.Write([]string{
+			item.Date,
+			redactMarketplaceSecretPatterns(item.UserID),
+			redactMarketplaceSecretPatterns(item.Username),
+			redactMarketplaceSecretPatterns(item.KeyID),
+			redactMarketplaceSecretPatterns(item.Model),
+			redactMarketplaceSecretPatterns(item.ChannelID),
+			fmt.Sprintf("%d", item.Requests),
+			fmt.Sprintf("%d", item.TotalTokens),
+			fmt.Sprintf("%.6f", item.TotalCost),
+			fmt.Sprintf("%.6f", item.TotalRevenue),
+			fmt.Sprintf("%.6f", item.Profit),
+		}); err != nil {
+			return "", err
+		}
+	}
+	w.Flush()
+	return buf.String(), w.Error()
+}
+
+func classifyMarketplaceRequestError(statusCode int, message string) string {
+	text := strings.ToLower(strings.TrimSpace(message))
+	switch {
+	case strings.Contains(text, "missing bearer") || strings.Contains(text, "invalid key") || strings.Contains(text, "key expired") || strings.Contains(text, "ip not allowed"):
+		return "platform_auth"
+	case strings.Contains(text, "model not found") || strings.Contains(text, "model mapping") || strings.Contains(text, "model not allowed"):
+		return "model_mapping"
+	case strings.Contains(text, "insufficient balance") || strings.Contains(text, "quota"):
+		return "billing"
+	case strings.Contains(text, "upstream returned 401") || strings.Contains(text, "upstream returned 403") || strings.Contains(text, "unauthorized"):
+		return "upstream_auth"
+	case strings.Contains(text, "upstream") || statusCode >= 500:
+		return "upstream_error"
+	case statusCode >= 400:
+		return "client_request"
+	default:
+		return ""
+	}
+}
+
+func normalizeMarketplaceRechargePlan(plan shared.MarketplaceRechargePlan) shared.MarketplaceRechargePlan {
+	plan.Name = strings.TrimSpace(plan.Name)
+	plan.Description = strings.TrimSpace(plan.Description)
+	plan.Currency = strings.ToUpper(strings.TrimSpace(plan.Currency))
+	if plan.Currency == "" {
+		plan.Currency = "CNY"
+	}
+	if plan.CreditAmount <= 0 {
+		plan.CreditAmount = plan.Amount + plan.BonusAmount
+	}
+	plan.Status = strings.ToLower(strings.TrimSpace(plan.Status))
+	if plan.Status == "" {
+		if plan.Enabled {
+			plan.Status = "enabled"
+		} else {
+			plan.Status = "disabled"
+		}
+	}
+	plan.Enabled = plan.Status != "disabled"
+	return plan
+}
+
+func newMarketplaceRechargeOrder(userID string, plan shared.MarketplaceRechargePlan) shared.MarketplaceRechargeOrder {
+	plan = normalizeMarketplaceRechargePlan(plan)
+	if strings.TrimSpace(plan.ID) == "" {
+		plan.ID = fmt.Sprintf("mktrp-%d", time.Now().UTC().UnixNano())
+	}
+	return shared.MarketplaceRechargeOrder{
+		ID:            fmt.Sprintf("mktro-%d", time.Now().UTC().UnixNano()),
+		UserID:        strings.TrimSpace(userID),
+		PlanID:        plan.ID,
+		PlanName:      plan.Name,
+		Amount:        plan.Amount,
+		BonusAmount:   plan.BonusAmount,
+		CreditAmount:  plan.CreditAmount,
+		PayableAmount: plan.Price,
+		Currency:      plan.Currency,
+		Status:        "pending",
+		CreatedAt:     time.Now().UTC(),
+	}
+}
+
+func normalizeMarketplaceRedeemCode(code shared.MarketplaceRedeemCode) shared.MarketplaceRedeemCode {
+	code.Code = strings.ToUpper(strings.TrimSpace(code.Code))
+	code.Status = strings.ToLower(strings.TrimSpace(code.Status))
+	if code.MaxUses <= 0 {
+		code.MaxUses = 1
+	}
+	if code.Status == "" {
+		if code.Enabled {
+			code.Status = "enabled"
+		} else {
+			code.Status = "disabled"
+		}
+	}
+	code.Enabled = code.Status != "disabled"
+	return code
+}
+
+func marketplaceRiskAllowsIP(settings shared.MarketplaceRiskSettings, clientIP string) error {
+	if !settings.Enabled {
+		return nil
+	}
+	clientIP = strings.TrimSpace(clientIP)
+	for _, item := range settings.IPBlacklist {
+		if strings.TrimSpace(item) == clientIP && clientIP != "" {
+			return fmt.Errorf("ip blocked by risk control")
+		}
+	}
+	return nil
+}
+
+func marketplaceRiskAllowsRequestBody(settings shared.MarketplaceRiskSettings, body []byte) error {
+	if !settings.Enabled || len(settings.SensitiveWords) == 0 || len(body) == 0 {
+		return nil
+	}
+	text := strings.ToLower(string(body))
+	for _, word := range settings.SensitiveWords {
+		word = strings.ToLower(strings.TrimSpace(word))
+		if word != "" && strings.Contains(text, word) {
+			return fmt.Errorf("request blocked by sensitive word")
+		}
+	}
+	return nil
+}
+
+func marketplaceRiskAllowsCounters(settings shared.MarketplaceRiskSettings, recentFailures int, recentUserRequests int) error {
+	if !settings.Enabled {
+		return nil
+	}
+	if settings.MaxFailuresPerWindow > 0 && recentFailures >= settings.MaxFailuresPerWindow {
+		return fmt.Errorf("too many recent failures")
+	}
+	if settings.MaxUserRequestsPerWindow > 0 && recentUserRequests >= settings.MaxUserRequestsPerWindow {
+		return fmt.Errorf("abnormal user request volume")
+	}
+	return nil
+}
+
+func marketplaceKeyCanStartRequest(key shared.MarketplaceKey, clientIP string, recentTokens int64, requestTokens int64, now time.Time) error {
+	if key.ID == "" || !key.Enabled {
+		return fmt.Errorf("invalid key")
+	}
+	if !key.ExpiresAt.IsZero() && !now.Before(key.ExpiresAt) {
+		return fmt.Errorf("key expired")
+	}
+	clientIP = strings.TrimSpace(clientIP)
+	if len(key.IPAllowlist) > 0 {
+		if !marketplaceIPAllowed(key.IPAllowlist, clientIP) {
+			return fmt.Errorf("ip not allowed")
+		}
+	}
+	if key.TPM > 0 && recentTokens+requestTokens > key.TPM {
+		return fmt.Errorf("token rate limit exceeded")
+	}
+	return nil
+}
+
+func marketplaceIPAllowed(allowlist []string, clientIP string) bool {
+	clientIP = strings.TrimSpace(clientIP)
+	if len(allowlist) == 0 {
+		return true
+	}
+	addr, addrErr := netip.ParseAddr(clientIP)
+	for _, item := range allowlist {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if item == "*" {
+			return true
+		}
+		if strings.EqualFold(item, clientIP) {
+			return true
+		}
+		if prefix, err := netip.ParsePrefix(item); err == nil && addrErr == nil && prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func marketplaceModelVisibleToAllowlist(resolved marketplaceModelMappingResolution, aliases []string, allowlist []string) bool {
+	if len(allowlist) == 0 {
+		return true
+	}
+	if marketplaceModelAllowedByKey(allowlist, resolved) {
+		return true
+	}
+	for _, alias := range aliases {
+		aliasResolved := resolved
+		aliasResolved.RequestedModel = alias
+		if marketplaceModelAllowedByKey(allowlist, aliasResolved) {
+			return true
+		}
+	}
+	return false
+}
+
+func marketplaceModelsVisibleToKey(models []shared.MarketplaceModel, key shared.MarketplaceKey, group shared.MarketplaceUserGroup) []shared.MarketplaceModel {
+	out := make([]shared.MarketplaceModel, 0, len(models))
+	for _, model := range models {
+		if !model.Enabled {
+			continue
+		}
+		resolved := marketplaceModelMappingResolution{RequestedModel: model.Name, InternalModel: model.Name, DisplayModel: model.DisplayName, UpstreamModel: firstNonEmpty(model.UpstreamModelName, model.Name)}
+		if !marketplaceModelVisibleToAllowlist(resolved, model.Aliases, key.ModelAllowlist) {
+			continue
+		}
+		if group.ID != "" && group.Enabled && !marketplaceModelVisibleToAllowlist(resolved, model.Aliases, group.ModelAllowlist) {
+			continue
+		}
+		out = append(out, model)
+	}
+	return out
+}
+
+func marketplaceUserGroupAllows(group shared.MarketplaceUserGroup, resolved marketplaceModelMappingResolution, channelID string) error {
+	if group.ID == "" || !group.Enabled {
+		return nil
+	}
+	if len(group.ModelAllowlist) > 0 && !marketplaceModelAllowedByKey(group.ModelAllowlist, resolved) {
+		return fmt.Errorf("model not allowed by user group")
+	}
+	if len(group.ChannelAllowlist) > 0 {
+		allowed := false
+		for _, id := range group.ChannelAllowlist {
+			if strings.EqualFold(strings.TrimSpace(id), strings.TrimSpace(channelID)) {
+				allowed = true
+				break
+			}
+		}
+		if !allowed {
+			return fmt.Errorf("channel not allowed by user group")
+		}
+	}
+	return nil
+}
+
+func marketplaceUserGroupAllowsProviderFallback(group shared.MarketplaceUserGroup) bool {
+	return group.ID == "" || !group.Enabled || len(group.ChannelAllowlist) == 0
+}
+
+func applyMarketplaceUserGroupPriceRatio(charge marketplaceUsageCharge, group shared.MarketplaceUserGroup) marketplaceUsageCharge {
+	ratio := group.PriceRatio
+	if ratio <= 0 {
+		return charge
+	}
+	charge.InputRevenue *= ratio
+	charge.OutputRevenue *= ratio
+	charge.TotalRevenue *= ratio
+	charge.UnitRevenue *= ratio
+	charge.Profit = charge.TotalRevenue - charge.TotalCost
+	return charge
+}
+
+func marketplaceRegistrationAllowed(settings shared.MarketplaceRegistrationSettings, inviteCode string) error {
+	if !settings.RegisterEnabled {
+		return fmt.Errorf("registration disabled")
+	}
+	if settings.InviteRequired && strings.TrimSpace(inviteCode) == "" {
+		return fmt.Errorf("invite code required")
+	}
+	return nil
+}
