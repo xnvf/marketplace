@@ -221,6 +221,40 @@ func TestMarketplaceChannelSelectAPIKeyDoesNotFallbackWhenAllMultiKeysDisabled(t
 	}
 }
 
+func TestMarketplaceChannelDisabledAPIKeyRecoversAfterCooldown(t *testing.T) {
+	now := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	ch := shared.MarketplaceChannel{APIKeyMode: "polling", APIKeys: []string{"sk-a", "sk-b"}, APIKeyStates: []shared.MarketplaceChannelAPIKeyState{
+		{Index: 0, Preview: "sk-a", Enabled: false, FailureCount: 1, DisabledReason: "401 unauthorized", DisabledAt: now.Add(-10 * time.Minute)},
+		{Index: 1, Preview: "sk-b", Enabled: true},
+	}}
+
+	recovered := marketplaceChannelWithRecoveredAPIKeys(ch, now, 5*time.Minute)
+
+	if !recovered.APIKeyStates[0].Enabled || recovered.APIKeyStates[0].FailureCount != 0 || recovered.APIKeyStates[0].DisabledReason != "" || !recovered.APIKeyStates[0].DisabledAt.IsZero() {
+		t.Fatalf("disabled key was not recovered: %#v", recovered.APIKeyStates[0])
+	}
+	if got := marketplaceAvailableChannelAPIKeys(recovered); !reflect.DeepEqual(got, []string{"sk-a", "sk-b"}) {
+		t.Fatalf("available keys = %#v", got)
+	}
+}
+
+func TestMarketplaceChannelDisabledAPIKeyStaysDisabledDuringCooldown(t *testing.T) {
+	now := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	ch := shared.MarketplaceChannel{APIKeyMode: "polling", APIKeys: []string{"sk-a", "sk-b"}, APIKeyStates: []shared.MarketplaceChannelAPIKeyState{
+		{Index: 0, Preview: "sk-a", Enabled: false, FailureCount: 1, DisabledReason: "401 unauthorized", DisabledAt: now.Add(-time.Minute)},
+		{Index: 1, Preview: "sk-b", Enabled: true},
+	}}
+
+	recovered := marketplaceChannelWithRecoveredAPIKeys(ch, now, 5*time.Minute)
+
+	if recovered.APIKeyStates[0].Enabled {
+		t.Fatalf("disabled key should stay disabled during cooldown: %#v", recovered.APIKeyStates[0])
+	}
+	if got := marketplaceAvailableChannelAPIKeys(recovered); !reflect.DeepEqual(got, []string{"sk-b"}) {
+		t.Fatalf("available keys = %#v", got)
+	}
+}
+
 func TestApplyMarketplaceChannelRequestOverrides(t *testing.T) {
 	body := []byte(`{"model":"gpt-4o","temperature":1,"stream":true}`)
 	ch := shared.MarketplaceChannel{ParamOverride: map[string]any{"temperature": 0.2, "max_tokens": 128}, HeaderOverride: map[string]string{"X-Trace": "on"}, StatusCodeMapping: map[string]int{"429": 503}}
