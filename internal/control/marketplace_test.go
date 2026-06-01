@@ -208,6 +208,19 @@ func TestMarketplaceChannelSelectAPIKeySkipsDisabledState(t *testing.T) {
 	}
 }
 
+func TestMarketplaceChannelSelectAPIKeyDoesNotFallbackWhenAllMultiKeysDisabled(t *testing.T) {
+	ch := shared.MarketplaceChannel{APIKey: "sk-main", APIKeys: []string{"sk-a", "sk-b"}, APIKeyStates: []shared.MarketplaceChannelAPIKeyState{
+		{Index: 0, Preview: "sk-a", Enabled: false, DisabledReason: "401 unauthorized"},
+		{Index: 1, Preview: "sk-b", Enabled: false, DisabledReason: "403 forbidden"},
+	}}
+	if got := marketplaceChannelAPIKey(ch); got != "" {
+		t.Fatalf("all disabled multi-key channel should not fall back to main key, got %q", got)
+	}
+	if marketplaceChannelHasAvailableAPIKey(ch) {
+		t.Fatalf("channel should not report available key when all multi keys are disabled")
+	}
+}
+
 func TestApplyMarketplaceChannelRequestOverrides(t *testing.T) {
 	body := []byte(`{"model":"gpt-4o","temperature":1,"stream":true}`)
 	ch := shared.MarketplaceChannel{ParamOverride: map[string]any{"temperature": 0.2, "max_tokens": 128}, HeaderOverride: map[string]string{"X-Trace": "on"}, StatusCodeMapping: map[string]int{"429": 503}}

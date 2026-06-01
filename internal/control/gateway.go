@@ -740,6 +740,9 @@ func rewriteOpenAIRequestModelName(body []byte, requestedModel, upstreamModel st
 func marketplaceChannelAPIKey(ch shared.MarketplaceChannel) string {
 	keys := marketplaceAvailableChannelAPIKeys(ch)
 	if len(keys) == 0 {
+		if len(ch.APIKeys) > 0 {
+			return ""
+		}
 		return strings.TrimSpace(ch.APIKey)
 	}
 	if strings.EqualFold(ch.APIKeyMode, "polling") {
