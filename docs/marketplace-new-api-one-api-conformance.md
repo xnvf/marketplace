@@ -22,8 +22,9 @@ This checklist tracks the marketplace gateway against the core behavior of New A
 - [x] Ability channel lookup feeds the runtime routing candidate list.
 - [x] Disabled/manual-disabled/auth-failed/circuit-open channels are excluded.
 - [x] Multi-key selection skips disabled keys.
+- [x] Disabled multi-key entries recover after the configured channel cooldown.
 - [ ] Per-key auth failure integration test against a mocked upstream.
-- [ ] Automatic cooldown recovery integration test.
+- [x] Automatic cooldown recovery is unit-tested.
 
 ## P2 Mapping / Adapter
 
@@ -39,6 +40,7 @@ This checklist tracks the marketplace gateway against the core behavior of New A
 - [x] Free models do not require positive balance.
 - [x] Priced models require positive balance.
 - [x] Precharge/settlement delta is unit-tested.
+- [x] Failed upstream paths refund precharged balance before returning errors.
 - [x] Key RPM/TPM/IP/expiry checks are unit-tested.
 - [x] Key total token quota is checked before upstream dispatch.
 - [ ] Model quota is currently deducted after success; a full pre-consume/refund model still needs schema support.
@@ -49,6 +51,9 @@ This checklist tracks the marketplace gateway against the core behavior of New A
 - [x] Request logs include request id, channel/provider, user group, stream, retry, precharge, settlement, status, elapsed, error type.
 - [x] Secrets are redacted in audit/log helper tests.
 - [x] Key list responses hide full key values.
+- [x] Recharge callback requires the marketplace integration token.
+- [x] User/admin marketplace API boundaries are covered by live smoke.
+- [x] User-facing model catalog is scoped to enabled, allowed, and routable models.
 - [ ] Browser/UI regression tests for all log tables and CSV exports are not complete.
 
 ## P5 Live Smoke
@@ -62,4 +67,4 @@ MARKETPLACE_UPSTREAM_API_KEY='cqy_svc_...' \
 ./scripts/marketplace_conformance.sh
 ```
 
-The script validates login, channel check/fetch, `/v1/models`, chat, missing bearer, model-not-found, and key quota overspend.
+The script validates login, user/admin API boundaries, channel check/fetch, `/v1/models`, chat, missing bearer, model-not-found, key quota overspend, model quota overspend, and failed-upstream precharge refund.
