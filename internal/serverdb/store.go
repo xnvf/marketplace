@@ -5035,6 +5035,45 @@ func (s *Store) UpsertMarketplaceModels(ctx context.Context, models []shared.Mar
 	return out, nil
 }
 
+func (s *Store) CreateMissingMarketplaceModels(ctx context.Context, models []shared.MarketplaceModel) ([]shared.MarketplaceModel, error) {
+	out := make([]shared.MarketplaceModel, 0, len(models))
+	for _, m := range models {
+		if strings.TrimSpace(m.Name) == "" {
+			continue
+		}
+		var existingID string
+		err := s.pg.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 ORDER BY created_at ASC LIMIT 1`, strings.TrimSpace(m.Name)).Scan(&existingID)
+		if err == nil {
+			continue
+		}
+		if err != sql.ErrNoRows {
+			return out, err
+		}
+		if m.ID == "" {
+			m.ID = "mktm-" + randomToken()[:12]
+		}
+		if m.DisplayName == "" {
+			m.DisplayName = m.Name
+		}
+		if m.UpstreamModelName == "" {
+			m.UpstreamModelName = m.Name
+		}
+		if m.Type == "" {
+			m.Type = "LLM"
+		}
+		m.Enabled = true
+		m = prepareMarketplaceModelForStore(m)
+		if _, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_models (`+marketplaceModelInsertColumns()+`) VALUES (`+marketplaceModelInsertValues()+`)`, marketplaceModelExecArgs(m)...); err != nil {
+			return out, err
+		}
+		out = append(out, m)
+	}
+	if len(out) > 0 {
+		_ = s.SyncMarketplaceAbilities(ctx)
+	}
+	return out, nil
+}
+
 func (s *Store) DeleteMarketplaceModel(ctx context.Context, id string) error {
 	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_models WHERE id=$1`, id)
 	if err == nil {

@@ -656,8 +656,11 @@ func (s *Server) handleMarketplaceOpenAIModels(w http.ResponseWriter, r *http.Re
 		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
 		return
 	}
+	channels, _ := s.store.ListMarketplaceChannels(r.Context())
+	providers, _ := s.store.ListMarketplaceProviders(r.Context())
+	visibleModels := marketplaceModelsRoutableToKey(marketplaceModelsVisibleToKey(models, key, userGroup), channels, providers, userGroup)
 	items := make([]openAIModel, 0, len(models))
-	for _, model := range marketplaceModelsVisibleToKey(models, key, userGroup) {
+	for _, model := range visibleModels {
 		items = append(items, openAIModel{ID: firstNonEmpty(model.DisplayName, model.Name), Object: "model", Created: time.Now().Unix(), OwnedBy: firstNonEmpty(model.Provider, "marketplace")})
 	}
 	setOpenAICORSHeaders(w.Header())
@@ -699,7 +702,10 @@ func (s *Server) handleMarketplaceOpenAIModelDetail(w http.ResponseWriter, r *ht
 		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
 		return
 	}
-	for _, model := range marketplaceModelsVisibleToKey(models, key, userGroup) {
+	channels, _ := s.store.ListMarketplaceChannels(r.Context())
+	providers, _ := s.store.ListMarketplaceProviders(r.Context())
+	visibleModels := marketplaceModelsRoutableToKey(marketplaceModelsVisibleToKey(models, key, userGroup), channels, providers, userGroup)
+	for _, model := range visibleModels {
 		publicName := firstNonEmpty(model.DisplayName, model.Name)
 		if modelID == publicName || modelID == model.Name {
 			setOpenAICORSHeaders(w.Header())

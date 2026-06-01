@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -384,9 +385,6 @@ func normalizeMarketplaceChannelPayload(c shared.MarketplaceChannel, create bool
 		return c, fmt.Errorf("base_url is required")
 	}
 	c.Models = normalizeStringList(c.Models)
-	if len(c.Models) == 0 {
-		return c, fmt.Errorf("models is required")
-	}
 	c.ModelMapping = normalizeStringMap(c.ModelMapping)
 	c.StatusCodeMapping = normalizeStatusCodeMapping(c.StatusCodeMapping)
 	c.ParamOverride = normalizeParamOverride(c.ParamOverride)
@@ -687,8 +685,36 @@ func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared
 	return out
 }
 
+func buildMarketplaceModelsFromChannelSync(ch shared.MarketplaceChannel, names []string) []shared.MarketplaceModel {
+	names = normalizeStringList(names)
+	providerType := strings.ToLower(strings.TrimSpace(ch.ProviderType))
+	if providerType == "" {
+		providerType = "openai"
+	}
+	tags := normalizeStringList([]string{"api", providerType, "chat", "stream"})
+	out := make([]shared.MarketplaceModel, 0, len(names))
+	for _, name := range names {
+		out = append(out, shared.MarketplaceModel{
+			Name:              name,
+			DisplayName:       name,
+			UpstreamModelName: name,
+			CapabilityTags:    tags,
+			VisibilityScope:   "public",
+			Type:              "LLM",
+			SupportsStream:    true,
+			BillingUnit:       "token",
+			Enabled:           true,
+		})
+	}
+	return out
+}
+
 func buildMarketplaceModelsFetchRequest(providerType, baseURL, apiKey string) (*http.Request, error) {
 	return marketplaceAdapterForProvider(providerType).BuildModelsFetchRequest(baseURL, apiKey)
+}
+
+func buildMarketplaceChannelCheckRequest(ch shared.MarketplaceChannel) (*http.Request, error) {
+	return buildMarketplaceModelsFetchRequest(ch.ProviderType, ch.BaseURL, marketplaceChannelAPIKey(ch))
 }
 
 func marketplaceModelsEndpoint(baseURL string) string {
@@ -777,16 +803,43 @@ func marketplaceRelayCandidates(resolved marketplaceModelMappingResolution, requ
 
 func marketplaceCandidateUpstreamModel(candidate marketplaceRelayCandidate, resolved marketplaceModelMappingResolution, requestedModel string) string {
 	upstream := resolved.UpstreamModel
-	for key, value := range candidate.Mapping {
-		if strings.TrimSpace(value) == "" {
-			continue
-		}
-		if strings.EqualFold(strings.TrimSpace(key), resolved.InternalModel) || strings.EqualFold(strings.TrimSpace(key), requestedModel) {
-			upstream = strings.TrimSpace(value)
-			break
-		}
+	if mapped, ok := resolveMarketplaceModelMappingChain(resolved.InternalModel, candidate.Mapping); ok && !strings.EqualFold(mapped, resolved.InternalModel) {
+		upstream = mapped
+	}
+	if mapped, ok := resolveMarketplaceModelMappingChain(requestedModel, candidate.Mapping); ok && !strings.EqualFold(mapped, requestedModel) {
+		upstream = mapped
 	}
 	return upstream
+}
+
+func resolveMarketplaceModelMappingChain(model string, mapping map[string]string) (string, bool) {
+	model = strings.TrimSpace(model)
+	if model == "" || len(mapping) == 0 {
+		return model, true
+	}
+	current := model
+	visited := map[string]struct{}{strings.ToLower(current): {}}
+	for {
+		next := ""
+		for key, value := range mapping {
+			if strings.EqualFold(strings.TrimSpace(key), current) {
+				next = strings.TrimSpace(value)
+				break
+			}
+		}
+		if next == "" {
+			return current, true
+		}
+		nextKey := strings.ToLower(next)
+		if _, ok := visited[nextKey]; ok {
+			if strings.EqualFold(next, current) {
+				return current, true
+			}
+			return model, false
+		}
+		visited[nextKey] = struct{}{}
+		current = next
+	}
 }
 
 func resolveMarketplaceModelMapping(requested string, models []shared.MarketplaceModel, channels []shared.MarketplaceChannel, preferredChannelID string) (marketplaceModelMappingResolution, bool) {
@@ -855,15 +908,17 @@ func resolveMarketplaceModelMapping(requested string, models []shared.Marketplac
 		upstreamSource = "model_upstream"
 	}
 	if selected.ModelMapping != nil {
-		for key, value := range selected.ModelMapping {
-			if strings.TrimSpace(value) == "" {
-				continue
-			}
-			if strings.EqualFold(strings.TrimSpace(key), internal) || strings.EqualFold(strings.TrimSpace(key), requested) || strings.EqualFold(strings.TrimSpace(key), matched.DisplayName) {
-				upstream = strings.TrimSpace(value)
-				upstreamSource = "channel_mapping"
-				break
-			}
+		if mapped, ok := resolveMarketplaceModelMappingChain(internal, selected.ModelMapping); ok && !strings.EqualFold(mapped, internal) {
+			upstream = mapped
+			upstreamSource = "channel_mapping"
+		}
+		if mapped, ok := resolveMarketplaceModelMappingChain(requested, selected.ModelMapping); ok && !strings.EqualFold(mapped, requested) {
+			upstream = mapped
+			upstreamSource = "channel_mapping"
+		}
+		if mapped, ok := resolveMarketplaceModelMappingChain(matched.DisplayName, selected.ModelMapping); ok && strings.TrimSpace(matched.DisplayName) != "" && !strings.EqualFold(mapped, matched.DisplayName) {
+			upstream = mapped
+			upstreamSource = "channel_mapping"
 		}
 	}
 	return marketplaceModelMappingResolution{
@@ -881,11 +936,28 @@ func resolveMarketplaceModelMapping(requested string, models []shared.Marketplac
 
 func marketplaceChannelServesModel(ch shared.MarketplaceChannel, internalModel, requestedModel string) bool {
 	if len(ch.Models) == 0 {
-		return true
+		return false
+	}
+	candidates := []string{internalModel, requestedModel}
+	for _, candidate := range candidates {
+		if mapped, ok := resolveMarketplaceModelMappingChain(candidate, ch.ModelMapping); ok {
+			for _, model := range ch.Models {
+				if strings.EqualFold(strings.TrimSpace(model), mapped) {
+					return true
+				}
+			}
+		}
+		for key, value := range ch.ModelMapping {
+			if strings.EqualFold(strings.TrimSpace(key), strings.TrimSpace(candidate)) || strings.EqualFold(strings.TrimSpace(value), strings.TrimSpace(candidate)) {
+				return true
+			}
+		}
 	}
 	for _, model := range ch.Models {
-		if strings.EqualFold(strings.TrimSpace(model), internalModel) || strings.EqualFold(strings.TrimSpace(model), requestedModel) {
-			return true
+		for _, candidate := range candidates {
+			if strings.EqualFold(strings.TrimSpace(model), strings.TrimSpace(candidate)) {
+				return true
+			}
 		}
 	}
 	return false
@@ -948,6 +1020,61 @@ func sortMarketplaceChannels(channels []shared.MarketplaceChannel) {
 		}
 		return false
 	})
+	randomizeMarketplaceChannelTiers(channels)
+}
+
+func randomizeMarketplaceChannelTiers(channels []shared.MarketplaceChannel) {
+	for start := 0; start < len(channels); {
+		end := start + 1
+		for end < len(channels) &&
+			marketplaceChannelHealthRank(channels[end]) == marketplaceChannelHealthRank(channels[start]) &&
+			channels[end].Priority == channels[start].Priority {
+			end++
+		}
+		randomizeMarketplaceChannelTier(channels[start:end])
+		start = end
+	}
+}
+
+func randomizeMarketplaceChannelTier(channels []shared.MarketplaceChannel) {
+	if len(channels) <= 1 {
+		return
+	}
+	remaining := append([]shared.MarketplaceChannel(nil), channels...)
+	for i := range channels {
+		idx := weightedMarketplaceChannelIndex(remaining)
+		channels[i] = remaining[idx]
+		remaining = append(remaining[:idx], remaining[idx+1:]...)
+	}
+}
+
+func weightedMarketplaceChannelIndex(channels []shared.MarketplaceChannel) int {
+	if len(channels) <= 1 {
+		return 0
+	}
+	total := 0
+	for _, ch := range channels {
+		weight := ch.Weight
+		if weight <= 0 {
+			weight = 1
+		}
+		total += weight + 10
+	}
+	if total <= 0 {
+		return 0
+	}
+	pick := rand.Intn(total)
+	for idx, ch := range channels {
+		weight := ch.Weight
+		if weight <= 0 {
+			weight = 1
+		}
+		pick -= weight + 10
+		if pick < 0 {
+			return idx
+		}
+	}
+	return len(channels) - 1
 }
 
 func marketplaceChannelHealthRank(ch shared.MarketplaceChannel) int {
@@ -1865,6 +1992,38 @@ func marketplaceModelsVisibleToKey(models []shared.MarketplaceModel, key shared.
 			continue
 		}
 		out = append(out, model)
+	}
+	return out
+}
+
+func marketplaceModelsRoutableToKey(models []shared.MarketplaceModel, channels []shared.MarketplaceChannel, providers []shared.MarketplaceProvider, group shared.MarketplaceUserGroup) []shared.MarketplaceModel {
+	availableChannels := availableMarketplaceChannels(channels, time.Now().UTC())
+	providerByID := map[string]shared.MarketplaceProvider{}
+	for _, provider := range providers {
+		providerByID[provider.ID] = provider
+	}
+	out := make([]shared.MarketplaceModel, 0, len(models))
+	for _, model := range models {
+		resolved := marketplaceModelMappingResolution{
+			RequestedModel: model.Name,
+			InternalModel:  model.Name,
+			DisplayModel:   model.DisplayName,
+			UpstreamModel:  firstNonEmpty(model.UpstreamModelName, model.Name),
+		}
+		for _, ch := range availableChannels {
+			if !marketplaceChannelServesModel(ch, model.Name, model.Name) {
+				continue
+			}
+			if err := marketplaceUserGroupAllows(group, resolved, ch.ID); err != nil {
+				continue
+			}
+			out = append(out, model)
+			goto nextModel
+		}
+		if provider, ok := providerByID[model.ProviderID]; ok && provider.Enabled && strings.TrimSpace(provider.BaseURL) != "" && marketplaceUserGroupAllowsProviderFallback(group) {
+			out = append(out, model)
+		}
+	nextModel:
 	}
 	return out
 }

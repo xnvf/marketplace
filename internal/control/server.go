@@ -5625,6 +5625,10 @@ func (s *Server) handleMarketplaceChannels(w http.ResponseWriter, r *http.Reques
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if _, err := s.store.CreateMissingMarketplaceModels(r.Context(), buildMarketplaceModelsFromChannelSync(c, c.Models)); err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to create marketplace model assets: "+err.Error())
+			return
+		}
 		created, err := s.store.CreateMarketplaceChannel(r.Context(), c)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
@@ -5687,6 +5691,10 @@ func (s *Server) handleMarketplaceChannelByID(w http.ResponseWriter, r *http.Req
 		c, err = normalizeMarketplaceChannelPayload(c, false)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if _, err := s.store.CreateMissingMarketplaceModels(r.Context(), buildMarketplaceModelsFromChannelSync(c, c.Models)); err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to create marketplace model assets: "+err.Error())
 			return
 		}
 		if err := s.store.UpdateMarketplaceChannel(r.Context(), c); err != nil {
@@ -5824,7 +5832,12 @@ func (s *Server) handleMarketplaceChannelSyncModels(w http.ResponseWriter, r *ht
 			results = append(results, map[string]any{"id": full.ID, "name": full.Name, "ok": false, "error": err.Error()})
 			continue
 		}
-		results = append(results, map[string]any{"id": full.ID, "name": full.Name, "ok": true, "models": models, "total": len(models), "source": source, "url": urlText})
+		createdModels, err := s.store.CreateMissingMarketplaceModels(r.Context(), buildMarketplaceModelsFromChannelSync(full, models))
+		if err != nil {
+			results = append(results, map[string]any{"id": full.ID, "name": full.Name, "ok": false, "error": "models synced to channel but failed to create marketplace assets: " + err.Error()})
+			continue
+		}
+		results = append(results, map[string]any{"id": full.ID, "name": full.Name, "ok": true, "models": models, "total": len(models), "created_models": createdModels, "created_total": len(createdModels), "source": source, "url": urlText})
 	}
 	writeJSON(w, map[string]any{"results": results})
 }
@@ -5845,15 +5858,14 @@ func (s *Server) checkMarketplaceChannel(ctx context.Context, ch shared.Marketpl
 		result["error"] = "base_url required"
 		return result
 	}
-	checkReq, err := http.NewRequestWithContext(ctx, http.MethodGet, marketplaceModelsEndpoint(ch.BaseURL), nil)
+	checkReq, err := buildMarketplaceChannelCheckRequest(ch)
 	if err != nil {
 		result["status"] = "unreachable"
 		result["error"] = err.Error()
 		return result
 	}
-	if key := marketplaceChannelAPIKey(ch); key != "" {
-		checkReq.Header.Set("Authorization", "Bearer "+key)
-	}
+	checkReq = checkReq.WithContext(ctx)
+	result["url"] = checkReq.URL.String()
 	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(checkReq)
 	latency := time.Since(started).Milliseconds()
 	result["latency_ms"] = latency
@@ -5897,9 +5909,10 @@ func (s *Server) handleMarketplaceChannelCheck(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var req struct {
-		ID      string `json:"id"`
-		BaseURL string `json:"base_url"`
-		APIKey  string `json:"api_key"`
+		ID           string `json:"id"`
+		BaseURL      string `json:"base_url"`
+		APIKey       string `json:"api_key"`
+		ProviderType string `json:"provider_type"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -5914,13 +5927,18 @@ func (s *Server) handleMarketplaceChannelCheck(w http.ResponseWriter, r *http.Re
 		if strings.TrimSpace(req.BaseURL) != "" {
 			ch.BaseURL = strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
 		}
+		if strings.TrimSpace(req.ProviderType) != "" {
+			ch.ProviderType = strings.TrimSpace(req.ProviderType)
+		}
 		if strings.TrimSpace(req.APIKey) != "" {
 			ch.APIKey = strings.TrimSpace(req.APIKey)
+			ch.APIKeys = nil
+			ch.APIKeyStates = nil
 		}
 		writeJSON(w, s.checkMarketplaceChannel(r.Context(), ch))
 		return
 	}
-	ch := shared.MarketplaceChannel{BaseURL: req.BaseURL, APIKey: req.APIKey, Enabled: true}
+	ch := shared.MarketplaceChannel{BaseURL: req.BaseURL, APIKey: req.APIKey, ProviderType: req.ProviderType, Enabled: true}
 	writeJSON(w, s.checkMarketplaceChannel(r.Context(), ch))
 }
 

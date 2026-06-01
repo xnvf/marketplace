@@ -244,14 +244,17 @@ func TestMarketplaceChannelJSONDoesNotExposeMultiKeys(t *testing.T) {
 	}
 }
 
-func TestNormalizeMarketplaceChannelCreateRejectsNoModels(t *testing.T) {
-	_, err := normalizeMarketplaceChannelPayload(shared.MarketplaceChannel{
+func TestNormalizeMarketplaceChannelCreateAllowsModelSyncLater(t *testing.T) {
+	got, err := normalizeMarketplaceChannelPayload(shared.MarketplaceChannel{
 		Name:         "empty",
 		ProviderType: "openai",
 		BaseURL:      "https://api.example/v1",
 	}, true)
-	if err == nil {
-		t.Fatalf("expected missing models validation error")
+	if err != nil {
+		t.Fatalf("empty model channel should be allowed for later sync: %v", err)
+	}
+	if got.Models == nil || len(got.Models) != 0 {
+		t.Fatalf("models = %#v, want empty normalized list", got.Models)
 	}
 }
 
@@ -722,6 +725,42 @@ func TestMarketplaceModelCatalogFiltersUserGroupAllowlist(t *testing.T) {
 	}
 }
 
+func TestMarketplaceModelCatalogFiltersUnroutableModels(t *testing.T) {
+	models := []shared.MarketplaceModel{
+		{Name: "gpt-4o", DisplayName: "GPT-4o", Enabled: true},
+		{Name: "orphan", DisplayName: "Orphan", Enabled: true},
+	}
+	channels := []shared.MarketplaceChannel{{
+		ID:           "ch-openai",
+		ProviderType: "openai",
+		BaseURL:      "https://api.example.com/v1",
+		Enabled:      true,
+		Models:       []string{"gpt-4o"},
+	}}
+	visible := marketplaceModelsRoutableToKey(marketplaceModelsVisibleToKey(models, shared.MarketplaceKey{}, shared.MarketplaceUserGroup{}), channels, nil, shared.MarketplaceUserGroup{})
+	if len(visible) != 1 || visible[0].Name != "gpt-4o" {
+		t.Fatalf("visible models = %#v", visible)
+	}
+}
+
+func TestMarketplaceModelCatalogKeepsProviderFallbackModel(t *testing.T) {
+	models := []shared.MarketplaceModel{{
+		Name:       "gpt-4o",
+		ProviderID: "mktp-openai",
+		Enabled:    true,
+	}}
+	providers := []shared.MarketplaceProvider{{
+		ID:      "mktp-openai",
+		Type:    "openai",
+		BaseURL: "https://api.openai.com/v1",
+		Enabled: true,
+	}}
+	visible := marketplaceModelsRoutableToKey(marketplaceModelsVisibleToKey(models, shared.MarketplaceKey{}, shared.MarketplaceUserGroup{}), nil, providers, shared.MarketplaceUserGroup{})
+	if len(visible) != 1 || visible[0].Name != "gpt-4o" {
+		t.Fatalf("visible models = %#v", visible)
+	}
+}
+
 func TestMarketplaceBillDetailsCSV(t *testing.T) {
 	items := []shared.MarketplaceBillDetail{{
 		Date: "2026-05-28", UserID: "u-1", Username: "alice", KeyID: "k-1", Model: "gpt-4o", ChannelID: "ch-1",
@@ -887,6 +926,67 @@ func TestMarketplaceModelsEndpointDoesNotDuplicateV1(t *testing.T) {
 	}
 }
 
+func TestMarketplaceChannelCheckRequestUsesProviderAdapter(t *testing.T) {
+	tests := []struct {
+		name       string
+		channel    shared.MarketplaceChannel
+		wantURL    string
+		wantHeader string
+	}{
+		{
+			name:       "openai-compatible base ending in v1",
+			channel:    shared.MarketplaceChannel{ProviderType: "openai", BaseURL: "https://api.example.com/v1", APIKey: "sk-openai"},
+			wantURL:    "https://api.example.com/v1/models",
+			wantHeader: "Authorization",
+		},
+		{
+			name:       "anthropic uses x-api-key",
+			channel:    shared.MarketplaceChannel{ProviderType: "anthropic", BaseURL: "https://api.anthropic.com", APIKey: "sk-claude"},
+			wantURL:    "https://api.anthropic.com/v1/models",
+			wantHeader: "x-api-key",
+		},
+		{
+			name:    "gemini uses models endpoint with key query",
+			channel: shared.MarketplaceChannel{ProviderType: "gemini", BaseURL: "https://generativelanguage.googleapis.com", APIKey: "gemini-key"},
+			wantURL: "https://generativelanguage.googleapis.com/v1beta/models?key=gemini-key",
+		},
+		{
+			name:    "ollama uses tag endpoint",
+			channel: shared.MarketplaceChannel{ProviderType: "ollama", BaseURL: "http://node:11434", APIKey: "local-key"},
+			wantURL: "http://node:11434/api/tags",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := buildMarketplaceChannelCheckRequest(tt.channel)
+			if err != nil {
+				t.Fatalf("buildMarketplaceChannelCheckRequest: %v", err)
+			}
+			if req.URL.String() != tt.wantURL {
+				t.Fatalf("url = %s, want %s", req.URL.String(), tt.wantURL)
+			}
+			if tt.wantHeader != "" && req.Header.Get(tt.wantHeader) == "" {
+				t.Fatalf("missing header %s", tt.wantHeader)
+			}
+		})
+	}
+}
+
+func TestMarketplaceChannelServesModelRequiresExplicitModelOrMapping(t *testing.T) {
+	if marketplaceChannelServesModel(shared.MarketplaceChannel{}, "gpt-4o", "gpt-4o") {
+		t.Fatalf("empty channel model list must not route every model")
+	}
+	if !marketplaceChannelServesModel(shared.MarketplaceChannel{Models: []string{"gpt-4o"}}, "gpt-4o", "chat") {
+		t.Fatalf("direct channel model should serve internal model")
+	}
+	if !marketplaceChannelServesModel(shared.MarketplaceChannel{Models: []string{"gpt-4o"}, ModelMapping: map[string]string{"chat": "gpt-4o"}}, "chat", "chat") {
+		t.Fatalf("channel mapping value should serve internal alias")
+	}
+	if !marketplaceChannelServesModel(shared.MarketplaceChannel{Models: []string{"chat"}, ModelMapping: map[string]string{"chat": "gpt-4o"}}, "chat", "chat") {
+		t.Fatalf("channel mapping key should serve public alias")
+	}
+}
+
 func TestParseMarketplaceFetchedModelsByProvider(t *testing.T) {
 	openAI, err := parseMarketplaceFetchedModels("openai", strings.NewReader(`{"data":[{"id":"gpt-4o"},{"id":""},{"id":"gpt-4o-mini"}]}`))
 	if err != nil || !reflect.DeepEqual(openAI, []string{"gpt-4o", "gpt-4o-mini"}) {
@@ -931,6 +1031,29 @@ func TestResolveMarketplaceModelMappingUsesAliasDisplayAndChannelOverride(t *tes
 	resolved, ok = resolveMarketplaceModelMapping("GPT-4 商业版", models, channels, "")
 	if !ok || resolved.MatchSource != "display_name" || resolved.InternalModel != "gpt-4" {
 		t.Fatalf("display name resolved = %#v ok=%v", resolved, ok)
+	}
+}
+
+func TestResolveMarketplaceModelMappingFollowsChannelMappingChain(t *testing.T) {
+	models := []shared.MarketplaceModel{{Name: "public-qwen"}}
+	channels := []shared.MarketplaceChannel{{
+		ID:           "channel-chain",
+		ProviderType: "openai",
+		Models:       []string{"qwen-upstream"},
+		ModelMapping: map[string]string{"public-qwen": "qwen-alias", "qwen-alias": "qwen-upstream"},
+	}}
+	resolved, ok := resolveMarketplaceModelMapping("public-qwen", models, channels, "")
+	if !ok {
+		t.Fatalf("expected model to resolve")
+	}
+	if resolved.UpstreamModel != "qwen-upstream" || resolved.UpstreamSource != "channel_mapping" {
+		t.Fatalf("resolved = %#v", resolved)
+	}
+}
+
+func TestMarketplaceResolveModelMappingChainRejectsCycle(t *testing.T) {
+	if got, ok := resolveMarketplaceModelMappingChain("a", map[string]string{"a": "b", "b": "a"}); ok || got != "a" {
+		t.Fatalf("cycle should keep original model and report false, got %q ok=%v", got, ok)
 	}
 }
 
@@ -1375,6 +1498,18 @@ func TestMarketplaceRelayCandidatesBuildsChannelsAndProviderFallback(t *testing.
 	unscoped := marketplaceRelayCandidates(resolved, "public-qwen", channels[:1], shared.MarketplaceModel{ProviderID: "provider"}, provider, true, shared.MarketplaceUserGroup{ID: "grp", Enabled: true})
 	if len(unscoped) != 2 || unscoped[1].ProviderID != "provider" || unscoped[1].ChannelID != "" {
 		t.Fatalf("provider fallback candidates = %#v", unscoped)
+	}
+}
+
+func TestSortMarketplaceChannelsKeepsPriorityBeforeWeight(t *testing.T) {
+	channels := []shared.MarketplaceChannel{
+		{ID: "weight-heavy", Priority: 1, Weight: 100, HealthStatus: marketplaceChannelStatusHealthy},
+		{ID: "priority-high", Priority: 2, Weight: 1, HealthStatus: marketplaceChannelStatusHealthy},
+		{ID: "priority-high-b", Priority: 2, Weight: 5, HealthStatus: marketplaceChannelStatusHealthy},
+	}
+	sortMarketplaceChannels(channels)
+	if channels[0].Priority != 2 || channels[1].Priority != 2 || channels[2].ID != "weight-heavy" {
+		t.Fatalf("priority should define the first routing tier: %#v", channels)
 	}
 }
 
