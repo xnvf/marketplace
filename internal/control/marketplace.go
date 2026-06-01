@@ -99,6 +99,20 @@ func sanitizeMarketplaceKeyForList(k shared.MarketplaceKey) shared.MarketplaceKe
 	return k
 }
 
+func marketplaceKeyUpdatePayload(existing, submitted shared.MarketplaceKey) shared.MarketplaceKey {
+	submitted.ID = existing.ID
+	submitted.UserID = existing.UserID
+	submitted.KeyValue = existing.KeyValue
+	submitted.TokenUsed = existing.TokenUsed
+	submitted.LastUsedAt = existing.LastUsedAt
+	submitted.LastUsedIP = existing.LastUsedIP
+	submitted.CreatedAt = existing.CreatedAt
+	if strings.TrimSpace(submitted.Name) == "" {
+		submitted.Name = existing.Name
+	}
+	return submitted
+}
+
 func sanitizeMarketplaceKeysForList(items []shared.MarketplaceKey) []shared.MarketplaceKey {
 	out := make([]shared.MarketplaceKey, 0, len(items))
 	for _, item := range items {

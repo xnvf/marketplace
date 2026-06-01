@@ -460,6 +460,18 @@ func TestMarketplaceKeyListSanitizationHidesFullSecret(t *testing.T) {
 	}
 }
 
+func TestMarketplaceKeyUpdatePreservesExistingOwner(t *testing.T) {
+	existing := shared.MarketplaceKey{ID: "mktk-1", UserID: "mktu-owner", Name: "old", Enabled: true, TokenQuota: 100}
+	submitted := shared.MarketplaceKey{Name: "new", Enabled: false, TokenQuota: 200}
+	got := marketplaceKeyUpdatePayload(existing, submitted)
+	if got.ID != existing.ID || got.UserID != existing.UserID {
+		t.Fatalf("owner/id changed: %#v", got)
+	}
+	if got.Name != "new" || got.Enabled || got.TokenQuota != 200 {
+		t.Fatalf("submitted fields not preserved: %#v", got)
+	}
+}
+
 func TestMarketplaceAuditEventRedactsSensitiveDetails(t *testing.T) {
 	event := marketplaceAuditEvent("marketplace.channel.update", "marketplace_channel", "ch-1", map[string]any{
 		"api_key":       "sk-live-secret",

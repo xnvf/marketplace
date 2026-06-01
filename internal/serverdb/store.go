@@ -5193,6 +5193,10 @@ func (s *Store) CreateMarketplaceKey(ctx context.Context, userID, name string) (
 }
 
 func (s *Store) DeleteMarketplaceKey(ctx context.Context, id, userID string) error {
+	if strings.TrimSpace(userID) == "" {
+		_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE id=$1`, id)
+		return err
+	}
 	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE id=$1 AND user_id=$2`, id, userID)
 	return err
 }

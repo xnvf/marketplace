@@ -4835,14 +4835,20 @@ func (s *Server) handleMarketplaceKeyByID(w http.ResponseWriter, r *http.Request
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		k.ID = id
-		if k.UserID == "" {
-			k.UserID = ses.UserID
+		ownerID := ses.UserID
+		if ses.IsAdmin {
+			ownerID = ""
 		}
-		if !ses.IsAdmin && k.UserID != "" && k.UserID != ses.UserID {
+		existing, err := s.store.GetMarketplaceKey(r.Context(), id, ownerID)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "key not found")
+			return
+		}
+		if !ses.IsAdmin && existing.UserID != ses.UserID {
 			writeErr(w, http.StatusForbidden, "cannot modify another user's key")
 			return
 		}
+		k = marketplaceKeyUpdatePayload(existing, k)
 		if err := s.store.UpdateMarketplaceKey(r.Context(), k); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -4850,7 +4856,11 @@ func (s *Server) handleMarketplaceKeyByID(w http.ResponseWriter, r *http.Request
 		s.logMarketplaceAudit(r.Context(), r, "marketplace.key.update", "marketplace_key", id, map[string]any{"enabled": k.Enabled, "user_id": k.UserID})
 		writeJSON(w, map[string]any{"ok": true})
 	case http.MethodDelete:
-		if err := s.store.DeleteMarketplaceKey(r.Context(), id, ses.UserID); err != nil {
+		ownerID := ses.UserID
+		if ses.IsAdmin {
+			ownerID = ""
+		}
+		if err := s.store.DeleteMarketplaceKey(r.Context(), id, ownerID); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
