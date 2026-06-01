@@ -5845,7 +5845,7 @@ func (s *Server) checkMarketplaceChannel(ctx context.Context, ch shared.Marketpl
 		result["error"] = "base_url required"
 		return result
 	}
-	checkReq, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(ch.BaseURL, "/")+"/v1/models", nil)
+	checkReq, err := http.NewRequestWithContext(ctx, http.MethodGet, marketplaceModelsEndpoint(ch.BaseURL), nil)
 	if err != nil {
 		result["status"] = "unreachable"
 		result["error"] = err.Error()
@@ -5868,14 +5868,23 @@ func (s *Server) checkMarketplaceChannel(ctx context.Context, ch shared.Marketpl
 	defer resp.Body.Close()
 	result["reachable"] = resp.StatusCode < 500
 	result["http_status"] = resp.StatusCode
-	result["status"] = "healthy"
-	if resp.StatusCode >= 500 {
-		result["status"] = "error"
-		_ = s.store.RecordMarketplaceChannelCall(ctx, ch.ID, latency, false, fmt.Sprintf("health check returned %d", resp.StatusCode))
-		failed := nextMarketplaceChannelFailureState(ch, fmt.Sprintf("health check returned %d", resp.StatusCode), time.Now().UTC(), failureThreshold, cooldown)
+	if resp.StatusCode >= 400 {
+		errText := fmt.Sprintf("health check returned %d", resp.StatusCode)
+		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+			result["status"] = marketplaceChannelStatusAuthFailed
+			errText = fmt.Sprintf("authentication failed with status %d", resp.StatusCode)
+		} else if resp.StatusCode >= 500 {
+			result["status"] = "error"
+		} else {
+			result["status"] = "unreachable"
+		}
+		result["error"] = errText
+		_ = s.store.RecordMarketplaceChannelCall(ctx, ch.ID, latency, false, errText)
+		failed := nextMarketplaceChannelFailureState(ch, errText, time.Now().UTC(), failureThreshold, cooldown)
 		_ = s.store.UpdateMarketplaceChannelRuntimeState(ctx, failed)
 		return result
 	}
+	result["status"] = "healthy"
 	_ = s.store.RecordMarketplaceChannelCall(ctx, ch.ID, latency, true, "")
 	healthy := nextMarketplaceChannelSuccessState(ch, time.Now().UTC())
 	_ = s.store.UpdateMarketplaceChannelRuntimeState(ctx, healthy)
@@ -5911,7 +5920,7 @@ func (s *Server) handleMarketplaceChannelCheck(w http.ResponseWriter, r *http.Re
 		writeJSON(w, s.checkMarketplaceChannel(r.Context(), ch))
 		return
 	}
-	ch := shared.MarketplaceChannel{BaseURL: req.BaseURL, APIKey: req.APIKey}
+	ch := shared.MarketplaceChannel{BaseURL: req.BaseURL, APIKey: req.APIKey, Enabled: true}
 	writeJSON(w, s.checkMarketplaceChannel(r.Context(), ch))
 }
 

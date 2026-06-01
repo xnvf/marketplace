@@ -691,6 +691,10 @@ func buildMarketplaceModelsFetchRequest(providerType, baseURL, apiKey string) (*
 	return marketplaceAdapterForProvider(providerType).BuildModelsFetchRequest(baseURL, apiKey)
 }
 
+func marketplaceModelsEndpoint(baseURL string) string {
+	return appendMarketplacePath(strings.TrimRight(strings.TrimSpace(baseURL), "/"), "/v1/models")
+}
+
 func appendMarketplacePath(base, suffix string) string {
 	if strings.HasSuffix(base, suffix) {
 		return base
@@ -1233,7 +1237,7 @@ func (a marketplaceAdapter) BuildModelsFetchRequest(baseURL, apiKey string) (*ht
 			endpoint = u.String()
 		}
 	default:
-		endpoint = appendMarketplacePath(base, "/v1/models")
+		endpoint = marketplaceModelsEndpoint(base)
 	}
 	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {

@@ -873,6 +873,20 @@ func TestMarketplaceModelsRequestForProvider(t *testing.T) {
 	}
 }
 
+func TestMarketplaceModelsEndpointDoesNotDuplicateV1(t *testing.T) {
+	tests := map[string]string{
+		"http://140.245.56.25:28080":           "http://140.245.56.25:28080/v1/models",
+		"http://140.245.56.25:28080/":          "http://140.245.56.25:28080/v1/models",
+		"http://140.245.56.25:28080/v1":        "http://140.245.56.25:28080/v1/models",
+		"http://140.245.56.25:28080/v1/models": "http://140.245.56.25:28080/v1/models",
+	}
+	for input, want := range tests {
+		if got := marketplaceModelsEndpoint(input); got != want {
+			t.Fatalf("endpoint for %s = %s, want %s", input, got, want)
+		}
+	}
+}
+
 func TestParseMarketplaceFetchedModelsByProvider(t *testing.T) {
 	openAI, err := parseMarketplaceFetchedModels("openai", strings.NewReader(`{"data":[{"id":"gpt-4o"},{"id":""},{"id":"gpt-4o-mini"}]}`))
 	if err != nil || !reflect.DeepEqual(openAI, []string{"gpt-4o", "gpt-4o-mini"}) {
