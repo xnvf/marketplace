@@ -615,6 +615,21 @@ func TestMarketplaceRechargeCommercialContracts(t *testing.T) {
 	}
 }
 
+func TestMarketplaceRechargeCallbackRequiresIntegrationToken(t *testing.T) {
+	s := &Server{}
+	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/recharge/callback", strings.NewReader(`{"order_id":"mktro-1"}`))
+	rec := httptest.NewRecorder()
+
+	s.handleMarketplaceRechargeCallback(rec, req)
+
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want forbidden", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "integration token") {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
 func TestDecodeMarketplaceModelCreateRequestDefaultsUsableModel(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/models", strings.NewReader(`{"name":" qwen2.5 ","aliases":[" qwen ","qwen"]}`))
 	model, err := decodeMarketplaceModelCreateRequest(req)
