@@ -846,6 +846,26 @@ func TestMarketplaceModelCatalogKeepsProviderFallbackModel(t *testing.T) {
 	}
 }
 
+func TestMarketplaceUserCatalogMatchesRoutableGroupScope(t *testing.T) {
+	models := []shared.MarketplaceModel{
+		{Name: "allowed", Enabled: true},
+		{Name: "blocked-by-group", Enabled: true},
+		{Name: "orphan", Enabled: true},
+		{Name: "disabled", Enabled: false},
+	}
+	channels := []shared.MarketplaceChannel{
+		{ID: "ch-allowed", BaseURL: "https://api.example.com/v1", Enabled: true, Models: []string{"allowed"}},
+		{ID: "ch-blocked", BaseURL: "https://api.example.com/v1", Enabled: true, Models: []string{"blocked-by-group"}},
+	}
+	group := shared.MarketplaceUserGroup{ID: "grp", Enabled: true, ModelAllowlist: []string{"allowed"}, ChannelAllowlist: []string{"ch-allowed"}}
+
+	visible := marketplaceUserCatalogModels(models, shared.MarketplaceKey{}, group, channels, nil)
+
+	if len(visible) != 1 || visible[0].Name != "allowed" {
+		t.Fatalf("visible models = %#v", visible)
+	}
+}
+
 func TestMarketplaceBillDetailsCSV(t *testing.T) {
 	items := []shared.MarketplaceBillDetail{{
 		Date: "2026-05-28", UserID: "u-1", Username: "alice", KeyID: "k-1", Model: "gpt-4o", ChannelID: "ch-1",
