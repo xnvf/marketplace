@@ -9,6 +9,9 @@ upstream_key="${MARKETPLACE_UPSTREAM_API_KEY:-}"
 model_name="${MARKETPLACE_TEST_MODEL:-qwen3-4b}"
 cookie_file="$(mktemp)"
 user_cookie_file="$(mktemp)"
+mock_server_file="$(mktemp)"
+mock_server_log="$(mktemp)"
+mock_server_pid=""
 tmp_key_id=""
 tmp_quota_id=""
 tmp_refund_key_id=""
@@ -16,6 +19,9 @@ tmp_refund_channel_id=""
 tmp_refund_model_id=""
 tmp_refund_user_id=""
 tmp_refund_credited=""
+tmp_multikey_key_id=""
+tmp_multikey_channel_id=""
+tmp_multikey_model_id=""
 tmp_user_id=""
 
 cleanup() {
@@ -39,11 +45,25 @@ cleanup() {
       -d '{"amount":-1,"kind":"conformance_cleanup","description":"conformance refund smoke cleanup"}' \
       "${base_url}/api/marketplace/users/${tmp_refund_user_id}/balance" >/dev/null || true
   fi
+  if [[ -n "${tmp_multikey_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_multikey_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_multikey_channel_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${tmp_multikey_channel_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_multikey_model_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${tmp_multikey_model_id}" >/dev/null || true
+  fi
   if [[ -n "${tmp_user_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/users/${tmp_user_id}" >/dev/null || true
   fi
+  if [[ -n "${mock_server_pid}" ]]; then
+    kill "${mock_server_pid}" >/dev/null 2>&1 || true
+  fi
   rm -f "${cookie_file}"
   rm -f "${user_cookie_file}"
+  rm -f "${mock_server_file}"
+  rm -f "${mock_server_log}"
 }
 trap cleanup EXIT
 
@@ -201,5 +221,79 @@ after=float(sys.argv[2])
 if abs(after-before) > 0.000001:
     raise SystemExit(f"FAIL precharge refund: balance before={before} after={after}")
 PY
+
+cat > "${mock_server_file}" <<'PY'
+import json
+import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        return
+
+    def _json(self, status, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.rstrip("/") == "/v1/models":
+            self._json(200, {"object":"list","data":[{"id":"conformance-multikey","object":"model"}]})
+            return
+        self._json(404, {"error":{"message":"not found"}})
+
+    def do_POST(self):
+        auth = self.headers.get("Authorization", "")
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        self.rfile.read(length)
+        if auth == "Bearer sk-bad":
+            self._json(401, {"error":{"message":"invalid api key","type":"invalid_request_error"}})
+            return
+        if auth == "Bearer sk-good":
+            self._json(200, {"id":"chatcmpl-mock","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
+            return
+        self._json(403, {"error":{"message":"unexpected key","type":"invalid_request_error"}})
+
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+print(server.server_port, flush=True)
+server.serve_forever()
+PY
+python3 "${mock_server_file}" > "${mock_server_log}" 2>&1 &
+mock_server_pid=$!
+mock_port=""
+for _ in $(seq 1 50); do
+  if [[ -s "${mock_server_log}" ]]; then
+    mock_port="$(cat "${mock_server_log}")"
+    break
+  fi
+  sleep 0.1
+done
+if [[ -z "${mock_port}" ]]; then
+  echo "FAIL mock upstream did not start" >&2
+  exit 1
+fi
+multikey_model="conformance-multikey-$(date +%s)"
+multikey_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-multikey\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_keys\":[\"sk-bad\",\"sk-good\"],\"api_key_mode\":\"polling\",\"models\":[\"${multikey_model}\"],\"weight\":1,\"priority\":210,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+tmp_multikey_channel_id="$(printf '%s' "${multikey_channel_json}" | json_field '["id"]')"
+tmp_multikey_model_id="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/models" | MULTIKEY_MODEL="${multikey_model}" python3 -c 'import json,os,sys; name=os.environ["MULTIKEY_MODEL"]; data=json.load(sys.stdin); print(next(x["id"] for x in data if x["name"] == name))')"
+multikey_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-multikey-key\",\"model_allowlist\":[\"${multikey_model}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
+  "${base_url}/api/marketplace/keys")"
+tmp_multikey_key_id="$(printf '%s' "${multikey_key_json}" | json_field '["id"]')"
+multikey_key="$(printf '%s' "${multikey_key_json}" | json_field '["key_value"]')"
+multikey_first_status="$(curl -sS -o /tmp/mkt-multikey-first.json -w '%{http_code}' -H "Authorization: Bearer ${multikey_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${multikey_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"first should disable bad key\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+require_status "502" "${multikey_first_status}" "multi-key first auth failure"
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/channels" | CHANNEL_ID="${tmp_multikey_channel_id}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); ch=next(x for x in data if x["id"]==os.environ["CHANNEL_ID"]); states=ch.get("api_key_states") or []; assert states and states[0]["enabled"] is False and states[1]["enabled"] is True, ch'
+multikey_second_json="$(curl -fsS -H "Authorization: Bearer ${multikey_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${multikey_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"second should use good key\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+echo "${multikey_second_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"] and data["choices"][0]["message"]["content"] == "ok", data'
 
 echo "marketplace conformance smoke passed: ${base_url} model=${model_name}"

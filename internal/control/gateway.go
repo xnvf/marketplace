@@ -1094,6 +1094,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 
 		var resp *http.Response
 		var doErr error
+		var respCancel context.CancelFunc
 		callStarted := time.Now()
 		for attempt := 0; attempt <= policy.MaxRetries; attempt++ {
 			if attempt > 0 {
@@ -1111,8 +1112,8 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			applyMarketplaceChannelHeaderOverride(upstreamReq.Header, try.HeaderOverride)
 			adapter.ApplyAuth(upstreamReq.Header, apiKey)
 			resp, doErr = client.Do(upstreamReq)
-			cancel()
 			if doErr != nil {
+				cancel()
 				upstreamErr = doErr
 				if attempt < policy.MaxRetries {
 					continue
@@ -1122,10 +1123,15 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			if marketplaceShouldRetryStatus(resp.StatusCode, policy) && attempt < policy.MaxRetries {
 				io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 				resp.Body.Close()
+				cancel()
 				upstreamErr = fmt.Errorf("upstream returned %d", marketplaceMappedStatusCode(try.StatusMap, resp.StatusCode))
 				continue
 			}
+			respCancel = cancel
 			break
+		}
+		if respCancel != nil {
+			defer respCancel()
 		}
 		if doErr != nil {
 			if try.ChannelID != "" {
@@ -1149,6 +1155,10 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			if marketplaceShouldTryNextChannelStatus(mappedStatus) {
 				body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 				resp.Body.Close()
+				if respCancel != nil {
+					respCancel()
+					respCancel = nil
+				}
 				msg := fmt.Sprintf("upstream returned %d", mappedStatus)
 				if trimmed := strings.TrimSpace(string(body)); trimmed != "" {
 					msg += ": " + trimmed
@@ -1164,6 +1174,11 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 				continue
 			}
 			defer resp.Body.Close()
+			defer func() {
+				if respCancel != nil {
+					respCancel()
+				}
+			}()
 			if try.ChannelID != "" {
 				latencyMs := time.Since(callStarted).Milliseconds()
 				_ = s.store.RecordMarketplaceChannelKeyCall(r.Context(), try.ChannelID, apiKey, latencyMs, false, fmt.Sprintf("upstream returned %d", mappedStatus))
@@ -1177,6 +1192,11 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		}
 
 		defer resp.Body.Close()
+		defer func() {
+			if respCancel != nil {
+				respCancel()
+			}
+		}()
 		if try.ChannelID != "" {
 			latencyMs := time.Since(callStarted).Milliseconds()
 			_ = s.store.RecordMarketplaceChannelKeyCall(r.Context(), try.ChannelID, apiKey, latencyMs, true, "")
