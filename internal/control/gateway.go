@@ -1208,7 +1208,14 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			}
 		}
 		s.store.MarkMarketplaceKeyUsed(r.Context(), key.ID, totalTk, clientIP)
-		s.store.CheckAndDeductQuota(r.Context(), key.UserID, resolved.InternalModel, totalTk)
+		quotaLogMessage := ""
+		if quotaOK, quotaErr := s.store.CheckAndDeductQuota(r.Context(), key.UserID, resolved.InternalModel, totalTk); quotaErr != nil {
+			quotaLogMessage = "quota deduction failed: " + quotaErr.Error()
+			logSettlementStatus = "quota_failed"
+		} else if !quotaOK {
+			quotaLogMessage = "quota exceeded after upstream success"
+			logSettlementStatus = "quota_exceeded"
+		}
 		now := time.Now().UTC()
 		bill, _ := s.store.GetMarketplaceBill(r.Context(), key.UserID, now.Year(), int(now.Month()))
 		bill.UserID = key.UserID
@@ -1218,7 +1225,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		bill.TotalTokens += int64(totalTk)
 		bill.TotalCost += charge.TotalRevenue
 		s.store.UpsertMarketplaceBill(r.Context(), bill)
-		logRequest(mappedStatus, "")
+		logRequest(mappedStatus, quotaLogMessage)
 		return
 	}
 
