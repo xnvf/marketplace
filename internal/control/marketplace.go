@@ -346,6 +346,32 @@ func marketplaceChannelAPIKeyStates(c shared.MarketplaceChannel) []shared.Market
 	return states
 }
 
+func marketplaceChannelWithRecoveredAPIKeys(ch shared.MarketplaceChannel, now time.Time, cooldown time.Duration) shared.MarketplaceChannel {
+	if len(ch.APIKeys) == 0 {
+		return ch
+	}
+	if cooldown <= 0 {
+		cooldown = 5 * time.Minute
+	}
+	ch.APIKeyStates = marketplaceChannelAPIKeyStates(ch)
+	changed := false
+	for idx, state := range ch.APIKeyStates {
+		if state.Enabled || state.DisabledAt.IsZero() || now.Sub(state.DisabledAt) < cooldown {
+			continue
+		}
+		state.Enabled = true
+		state.FailureCount = 0
+		state.DisabledReason = ""
+		state.DisabledAt = time.Time{}
+		ch.APIKeyStates[idx] = state
+		changed = true
+	}
+	if changed {
+		refreshMarketplaceChannelAPIKeyInfo(&ch)
+	}
+	return ch
+}
+
 func marketplaceChannelHasAvailableAPIKey(ch shared.MarketplaceChannel) bool {
 	if len(ch.APIKeys) == 0 {
 		return strings.TrimSpace(ch.APIKey) != ""
@@ -1004,9 +1030,14 @@ func enabledMarketplaceChannels(channels []shared.MarketplaceChannel) []shared.M
 }
 
 func availableMarketplaceChannels(channels []shared.MarketplaceChannel, now time.Time) []shared.MarketplaceChannel {
+	return availableMarketplaceChannelsWithCooldown(channels, now, 5*time.Minute)
+}
+
+func availableMarketplaceChannelsWithCooldown(channels []shared.MarketplaceChannel, now time.Time, cooldown time.Duration) []shared.MarketplaceChannel {
 	channels = enabledMarketplaceChannels(channels)
 	out := make([]shared.MarketplaceChannel, 0, len(channels))
 	for _, ch := range channels {
+		ch = marketplaceChannelWithRecoveredAPIKeys(ch, now, cooldown)
 		if !ch.CircuitOpenUntil.IsZero() && ch.CircuitOpenUntil.After(now) {
 			continue
 		}

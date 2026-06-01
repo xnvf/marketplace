@@ -963,8 +963,10 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
 		return
 	}
+	systemSettings, _ := s.store.GetMarketplaceSystemSettings(r.Context())
+	channelCooldown := marketplaceChannelCooldown(systemSettings)
 	channels, _ := s.store.ListMarketplaceChannels(r.Context())
-	channels = availableMarketplaceChannels(channels, time.Now().UTC())
+	channels = availableMarketplaceChannelsWithCooldown(channels, time.Now().UTC(), channelCooldown)
 	resolved, ok := resolveMarketplaceModelMapping(modelName, models, channels, "")
 	if !ok {
 		logRequest(http.StatusNotFound, "model not found: "+modelName)
@@ -982,7 +984,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if abilityChannels, abilityErr := s.store.ListMarketplaceAbilityChannels(r.Context(), resolved.InternalModel, userGroup.ID); abilityErr == nil && len(abilityChannels) > 0 {
-		channels = availableMarketplaceChannels(abilityChannels, time.Now().UTC())
+		channels = availableMarketplaceChannelsWithCooldown(abilityChannels, time.Now().UTC(), channelCooldown)
 		if abilityResolved, abilityOK := resolveMarketplaceModelMapping(modelName, models, channels, ""); abilityOK {
 			resolved = abilityResolved
 		}
@@ -1039,10 +1041,8 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	systemSettings, _ := s.store.GetMarketplaceSystemSettings(r.Context())
 	policy := marketplaceRetryPolicyFromSystemSettings(systemSettings)
 	channelFailureThreshold := marketplaceChannelFailureThreshold(systemSettings)
-	channelCooldown := marketplaceChannelCooldown(systemSettings)
 	client := &http.Client{Timeout: policy.RequestTimeout}
 
 	// Try each upstream until one succeeds
