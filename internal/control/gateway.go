@@ -1010,6 +1010,13 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		return
 	}
 	precharged := 0.0
+	refundPrecharge := func(reason string) {
+		if precharged <= 0 || logSettlementStatus == "refunded" {
+			return
+		}
+		_, _ = s.store.AdjustMarketplaceUserBalance(r.Context(), key.UserID, precharged, "refund", "marketplace failed refund: "+resolved.InternalModel+" ("+reason+")", "system")
+		logSettlementStatus = "refunded"
+	}
 	if marketplaceModelRequiresPositiveBalance(mktModel) {
 		logPrechargeStatus = "estimated"
 		logSettlementStatus = "pending"
@@ -1036,6 +1043,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 	tries := marketplaceRelayCandidates(resolved, modelName, channels, mktModel, provider, pErr == nil, userGroup)
 
 	if len(tries) == 0 {
+		refundPrecharge("no available upstream")
 		logRequest(http.StatusBadGateway, "no available upstream for model: "+modelName)
 		writeOpenAIError(w, http.StatusBadGateway, "no available upstream for model: "+modelName, "api_error")
 		return
@@ -1064,6 +1072,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		targetPath := marketplaceProxyTargetPath(r.URL.Path)
 		capability := marketplaceCapabilityFromPath(r.URL.Path)
 		if targetPath == "" {
+			refundPrecharge("unsupported capability")
 			logRequest(http.StatusNotImplemented, "unsupported marketplace capability: "+capability)
 			writeMarketplaceUnsupportedCapability(w, r.URL.Path)
 			return
@@ -1160,7 +1169,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 				_ = s.store.RecordMarketplaceChannelKeyCall(r.Context(), try.ChannelID, apiKey, latencyMs, false, fmt.Sprintf("upstream returned %d", mappedStatus))
 			}
 			if precharged > 0 {
-				logSettlementStatus = "upstream_failed"
+				refundPrecharge("upstream returned non-success")
 			}
 			logRequest(mappedStatus, fmt.Sprintf("upstream returned %d", mappedStatus))
 			writeGatewayProxyResponseWithStatus(w, resp, mappedStatus)
@@ -1248,8 +1257,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		upstreamErr = fmt.Errorf("no upstream response")
 	}
 	if precharged > 0 {
-		_, _ = s.store.AdjustMarketplaceUserBalance(r.Context(), key.UserID, precharged, "refund", "marketplace failed refund: "+resolved.InternalModel, "system")
-		logSettlementStatus = "refunded"
+		refundPrecharge("all upstreams failed")
 	} else if marketplaceModelRequiresPositiveBalance(mktModel) {
 		logSettlementStatus = "not_settled"
 	}

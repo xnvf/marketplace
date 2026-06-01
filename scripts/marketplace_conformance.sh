@@ -10,6 +10,11 @@ model_name="${MARKETPLACE_TEST_MODEL:-qwen3-4b}"
 cookie_file="$(mktemp)"
 tmp_key_id=""
 tmp_quota_id=""
+tmp_refund_key_id=""
+tmp_refund_channel_id=""
+tmp_refund_model_id=""
+tmp_refund_user_id=""
+tmp_refund_credited=""
 
 cleanup() {
   if [[ -n "${tmp_quota_id}" ]]; then
@@ -17,6 +22,20 @@ cleanup() {
   fi
   if [[ -n "${tmp_key_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_refund_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_refund_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_refund_channel_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${tmp_refund_channel_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_refund_model_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${tmp_refund_model_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_refund_user_id}" && -n "${tmp_refund_credited}" ]]; then
+    curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+      -d '{"amount":-1,"kind":"conformance_cleanup","description":"conformance refund smoke cleanup"}' \
+      "${base_url}/api/marketplace/users/${tmp_refund_user_id}/balance" >/dev/null || true
   fi
   rm -f "${cookie_file}"
 }
@@ -113,5 +132,39 @@ require_status "429" "${model_quota_status}" "model token quota"
 grep -q 'model quota exceeded' /tmp/mkt-model-quota.json
 curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/quotas/${tmp_quota_id}" >/dev/null || true
 tmp_quota_id=""
+
+refund_model="conformance-refund-$(date +%s)"
+refund_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-refund\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:9/v1\",\"api_key\":\"sk-bad\",\"models\":[\"${refund_model}\"],\"weight\":1,\"priority\":200,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+tmp_refund_channel_id="$(printf '%s' "${refund_channel_json}" | json_field '["id"]')"
+tmp_refund_model_id="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/models" | REFUND_MODEL="${refund_model}" python3 -c 'import json,os,sys; name=os.environ["REFUND_MODEL"]; data=json.load(sys.stdin); print(next(x["id"] for x in data if x["name"] == name))')"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${tmp_refund_model_id}\",\"name\":\"${refund_model}\",\"display_name\":\"${refund_model}\",\"upstream_model_name\":\"${refund_model}\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0.01,\"output_price_per_1k\":0.01,\"supports_stream\":true,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+refund_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-refund-key\",\"model_allowlist\":[\"${refund_model}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
+  "${base_url}/api/marketplace/keys")"
+tmp_refund_key_id="$(printf '%s' "${refund_key_json}" | json_field '["id"]')"
+refund_key="$(printf '%s' "${refund_key_json}" | json_field '["key_value"]')"
+refund_user_id="$(printf '%s' "${refund_key_json}" | json_field '["user_id"]')"
+tmp_refund_user_id="${refund_user_id}"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d '{"amount":1,"kind":"conformance_credit","description":"conformance refund smoke"}' \
+  "${base_url}/api/marketplace/users/${refund_user_id}/balance" >/dev/null
+tmp_refund_credited="1"
+before_balance="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/auth/session" | json_field '["balance"]')"
+refund_status="$(curl -sS -o /tmp/mkt-precharge-refund.json -w '%{http_code}' -H "Authorization: Bearer ${refund_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${refund_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"this upstream should fail after precharge\"}],\"max_tokens\":128}" \
+  "${base_url}/v1/chat/completions")"
+require_status "502" "${refund_status}" "precharge refund upstream failure"
+after_balance="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/auth/session" | json_field '["balance"]')"
+python3 - "$before_balance" "$after_balance" <<'PY'
+import sys
+before=float(sys.argv[1])
+after=float(sys.argv[2])
+if abs(after-before) > 0.000001:
+    raise SystemExit(f"FAIL precharge refund: balance before={before} after={after}")
+PY
 
 echo "marketplace conformance smoke passed: ${base_url} model=${model_name}"
