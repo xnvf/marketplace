@@ -4616,13 +4616,15 @@ func (s *Server) handleMarketplaceModels(w http.ResponseWriter, r *http.Request)
 		}
 		ss := r.Context().Value(mktSessionKey).(marketplaceSession)
 		if !ss.IsAdmin {
-			enabled := make([]shared.MarketplaceModel, 0, len(items))
-			for _, item := range items {
-				if item.Enabled {
-					enabled = append(enabled, item)
+			var userGroup shared.MarketplaceUserGroup
+			if user, userErr := s.store.GetMarketplaceUser(r.Context(), ss.UserID); userErr == nil && strings.TrimSpace(user.GroupID) != "" {
+				if group, groupErr := s.store.GetMarketplaceUserGroup(r.Context(), user.GroupID); groupErr == nil {
+					userGroup = group
 				}
 			}
-			items = enabled
+			channels, _ := s.store.ListMarketplaceChannels(r.Context())
+			providers, _ := s.store.ListMarketplaceProviders(r.Context())
+			items = marketplaceUserCatalogModels(items, shared.MarketplaceKey{}, userGroup, channels, providers)
 		}
 		if items == nil {
 			items = []shared.MarketplaceModel{}

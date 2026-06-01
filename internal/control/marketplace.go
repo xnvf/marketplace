@@ -2076,6 +2076,10 @@ func marketplaceModelsRoutableToKey(models []shared.MarketplaceModel, channels [
 	return out
 }
 
+func marketplaceUserCatalogModels(models []shared.MarketplaceModel, key shared.MarketplaceKey, group shared.MarketplaceUserGroup, channels []shared.MarketplaceChannel, providers []shared.MarketplaceProvider) []shared.MarketplaceModel {
+	return marketplaceModelsRoutableToKey(marketplaceModelsVisibleToKey(models, key, group), channels, providers, group)
+}
+
 func marketplaceUserGroupAllows(group shared.MarketplaceUserGroup, resolved marketplaceModelMappingResolution, channelID string) error {
 	if group.ID == "" || !group.Enabled {
 		return nil
