@@ -8,6 +8,7 @@ upstream_base="${MARKETPLACE_UPSTREAM_BASE_URL:-http://140.245.56.25:28080/v1}"
 upstream_key="${MARKETPLACE_UPSTREAM_API_KEY:-}"
 model_name="${MARKETPLACE_TEST_MODEL:-qwen3-4b}"
 cookie_file="$(mktemp)"
+user_cookie_file="$(mktemp)"
 tmp_key_id=""
 tmp_quota_id=""
 tmp_refund_key_id=""
@@ -15,6 +16,7 @@ tmp_refund_channel_id=""
 tmp_refund_model_id=""
 tmp_refund_user_id=""
 tmp_refund_credited=""
+tmp_user_id=""
 
 cleanup() {
   if [[ -n "${tmp_quota_id}" ]]; then
@@ -37,7 +39,11 @@ cleanup() {
       -d '{"amount":-1,"kind":"conformance_cleanup","description":"conformance refund smoke cleanup"}' \
       "${base_url}/api/marketplace/users/${tmp_refund_user_id}/balance" >/dev/null || true
   fi
+  if [[ -n "${tmp_user_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/users/${tmp_user_id}" >/dev/null || true
+  fi
   rm -f "${cookie_file}"
+  rm -f "${user_cookie_file}"
 }
 trap cleanup EXIT
 
@@ -66,6 +72,35 @@ curl -fsS -c "${cookie_file}" \
   -H 'Content-Type: application/json' \
   -d "{\"username\":\"${admin_user}\",\"password\":\"${admin_pass}\"}" \
   "${base_url}/api/marketplace/auth/login" >/dev/null
+
+normal_user="conformance-user-$(date +%s)"
+normal_pass="conformance-pass-$(date +%s)"
+normal_user_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${normal_user}\",\"password\":\"${normal_pass}\",\"display_name\":\"Conformance User\"}" \
+  "${base_url}/api/marketplace/users")"
+tmp_user_id="$(printf '%s' "${normal_user_json}" | json_field '["id"]')"
+curl -fsS -c "${user_cookie_file}" \
+  -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${normal_user}\",\"password\":\"${normal_pass}\"}" \
+  "${base_url}/api/marketplace/auth/login" >/dev/null
+for path in \
+  "/api/marketplace/channels" \
+  "/api/marketplace/request-logs" \
+  "/api/marketplace/system-settings" \
+  "/api/marketplace/risk-settings" \
+  "/api/marketplace/users" \
+  "/api/marketplace/providers" \
+  "/api/marketplace/stats" \
+  "/api/marketplace/user-groups" \
+  "/api/marketplace/rate-groups" \
+  "/api/marketplace/quotas"; do
+  status="$(curl -sS -o /tmp/mkt-user-forbidden.json -w '%{http_code}' -b "${user_cookie_file}" "${base_url}${path}")"
+  require_status "403" "${status}" "normal user forbidden ${path}"
+done
+for path in "/api/marketplace/models" "/api/marketplace/keys" "/api/marketplace/usage" "/api/marketplace/bills" "/api/marketplace/recharge/plans" "/api/marketplace/recharge/orders"; do
+  status="$(curl -sS -o /tmp/mkt-user-allowed.json -w '%{http_code}' -b "${user_cookie_file}" "${base_url}${path}")"
+  require_status "200" "${status}" "normal user allowed ${path}"
+done
 
 fetch_payload="{\"base_url\":\"${upstream_base}\",\"api_key\":\"${upstream_key}\",\"provider_type\":\"openai\"}"
 fetch_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -d "${fetch_payload}" "${base_url}/api/marketplace/channels/fetch-models")"
