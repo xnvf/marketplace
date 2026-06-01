@@ -929,13 +929,16 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	// Check token quota
-	if key.TokenQuota > 0 && key.TokenUsed >= key.TokenQuota {
-		logRequest(http.StatusTooManyRequests, "quota exceeded")
-		writeOpenAIError(w, http.StatusTooManyRequests, "quota exceeded", "invalid_request_error")
+	requestTokenEstimate := estimateOpenAIRequestTokens(r.URL.Path, body)
+	if err := marketplaceKeyCanStartRequest(key, clientIP, 0, requestTokenEstimate, time.Now().UTC()); err != nil {
+		status := http.StatusForbidden
+		if strings.Contains(err.Error(), "quota") {
+			status = http.StatusTooManyRequests
+		}
+		logRequest(status, err.Error())
+		writeOpenAIError(w, status, err.Error(), "invalid_request_error")
 		return
 	}
-	requestTokenEstimate := estimateOpenAIRequestTokens(r.URL.Path, body)
 	effectiveTPM := key.TPM
 	if userGroup.TPM > 0 && (effectiveTPM == 0 || userGroup.TPM < effectiveTPM) {
 		effectiveTPM = userGroup.TPM
@@ -985,6 +988,15 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		logRequest(http.StatusNotFound, "model not found: "+resolved.InternalModel)
 		writeOpenAIError(w, http.StatusNotFound, "model not found: "+resolved.InternalModel, "invalid_request_error")
+		return
+	}
+	if quotaOK, quotaErr := s.store.CheckMarketplaceQuotaAvailable(r.Context(), key.UserID, resolved.InternalModel, int(requestTokenEstimate)); quotaErr != nil {
+		logRequest(http.StatusBadGateway, "quota check failed: "+quotaErr.Error())
+		writeOpenAIError(w, http.StatusBadGateway, "quota check failed", "api_error")
+		return
+	} else if !quotaOK {
+		logRequest(http.StatusTooManyRequests, "model quota exceeded")
+		writeOpenAIError(w, http.StatusTooManyRequests, "model quota exceeded", "insufficient_quota")
 		return
 	}
 	if marketplaceModelRequiresPositiveBalance(mktModel) && user.Balance <= 0 {

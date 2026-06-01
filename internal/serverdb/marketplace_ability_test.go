@@ -31,11 +31,14 @@ func TestMarketplaceChannelServesStoreModel(t *testing.T) {
 	if !marketplaceChannelServesStoreModel(`["gpt-4-turbo"]`, `{}`, model) {
 		t.Fatalf("expected direct upstream model match")
 	}
-	if !marketplaceChannelServesStoreModel(`[]`, `{"gpt-4":"upstream-real"}`, model) {
-		t.Fatalf("expected mapping key match")
+	if marketplaceChannelServesStoreModel(`[]`, `{"gpt-4":"upstream-real"}`, model) {
+		t.Fatalf("empty channel model list should not build ability only from mapping key")
 	}
 	if !marketplaceChannelServesStoreModel(`["chat-pro"]`, `{}`, model) {
 		t.Fatalf("expected alias match")
+	}
+	if !marketplaceChannelServesStoreModel(`["upstream-real"]`, `{"gpt-4":"mapped-alias","mapped-alias":"upstream-real"}`, model) {
+		t.Fatalf("expected chained mapping match")
 	}
 	if marketplaceChannelServesStoreModel(`["claude"]`, `{}`, model) {
 		t.Fatalf("unexpected unrelated model match")

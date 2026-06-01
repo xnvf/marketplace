@@ -1931,6 +1931,9 @@ func marketplaceKeyCanStartRequest(key shared.MarketplaceKey, clientIP string, r
 			return fmt.Errorf("ip not allowed")
 		}
 	}
+	if key.TokenQuota > 0 && key.TokenUsed+requestTokens > key.TokenQuota {
+		return fmt.Errorf("quota exceeded")
+	}
 	if key.TPM > 0 && recentTokens+requestTokens > key.TPM {
 		return fmt.Errorf("token rate limit exceeded")
 	}

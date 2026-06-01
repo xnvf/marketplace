@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+base_url="${MARKETPLACE_BASE_URL:-http://127.0.0.1:28083}"
+admin_user="${MARKETPLACE_ADMIN_USER:-admin}"
+admin_pass="${MARKETPLACE_ADMIN_PASSWORD:-cqyd2026!}"
+upstream_base="${MARKETPLACE_UPSTREAM_BASE_URL:-http://140.245.56.25:28080/v1}"
+upstream_key="${MARKETPLACE_UPSTREAM_API_KEY:-}"
+model_name="${MARKETPLACE_TEST_MODEL:-qwen3-4b}"
+cookie_file="$(mktemp)"
+tmp_key_id=""
+tmp_quota_id=""
+
+cleanup() {
+  if [[ -n "${tmp_quota_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/quotas/${tmp_quota_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_key_id}" >/dev/null || true
+  fi
+  rm -f "${cookie_file}"
+}
+trap cleanup EXIT
+
+json_field() {
+  python3 -c 'import json,sys; data=json.load(sys.stdin); print(data'"$1"')'
+}
+
+require_status() {
+  local want="$1"
+  local got="$2"
+  local label="$3"
+  if [[ "${got}" != "${want}" ]]; then
+    echo "FAIL ${label}: status ${got}, want ${want}" >&2
+    exit 1
+  fi
+}
+
+if [[ -z "${upstream_key}" ]]; then
+  echo "MARKETPLACE_UPSTREAM_API_KEY is required" >&2
+  exit 2
+fi
+
+curl -fsS "${base_url}/api/health" >/dev/null
+
+curl -fsS -c "${cookie_file}" \
+  -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${admin_user}\",\"password\":\"${admin_pass}\"}" \
+  "${base_url}/api/marketplace/auth/login" >/dev/null
+
+fetch_payload="{\"base_url\":\"${upstream_base}\",\"api_key\":\"${upstream_key}\",\"provider_type\":\"openai\"}"
+fetch_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -d "${fetch_payload}" "${base_url}/api/marketplace/channels/fetch-models")"
+echo "${fetch_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["total"] >= 1 and data["url"].endswith("/v1/models"), data'
+echo "${fetch_json}" | grep -q "\"${model_name}\""
+
+check_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -d "${fetch_payload}" "${base_url}/api/marketplace/channels/check")"
+echo "${check_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["status"] == "healthy" and data["http_status"] == 200, data'
+
+channels_json="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/channels")"
+if ! echo "${channels_json}" | grep -q "\"${model_name}\""; then
+  curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+    -d "{\"name\":\"CQYD conformance\",\"provider_type\":\"openai\",\"base_url\":\"${upstream_base}\",\"api_key\":\"${upstream_key}\",\"models\":[\"${model_name}\"],\"weight\":1,\"priority\":20,\"enabled\":true}" \
+    "${base_url}/api/marketplace/channels" >/dev/null
+fi
+
+key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d '{"name":"conformance-temp","token_quota":1000000,"rate_limit_per_min":60,"tpm":60000}' \
+  "${base_url}/api/marketplace/keys")"
+tmp_key_id="$(printf '%s' "${key_json}" | json_field '["id"]')"
+tmp_key="$(printf '%s' "${key_json}" | json_field '["key_value"]')"
+
+models_json="$(curl -fsS -H "Authorization: Bearer ${tmp_key}" "${base_url}/v1/models")"
+echo "${models_json}" | grep -q "\"${model_name}\""
+model_id="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/models" | MODEL_NAME="${model_name}" python3 -c 'import json,os,sys; name=os.environ["MODEL_NAME"]; data=json.load(sys.stdin); print(next(x["id"] for x in data if x["name"] == name or x.get("display_name") == name))')"
+
+chat_json="$(curl -fsS -H "Authorization: Bearer ${tmp_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"你好，回复ok\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+echo "${chat_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"] and data["usage"]["total_tokens"] > 0, data'
+
+missing_status="$(curl -sS -o /tmp/mkt-missing-bearer.json -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}" \
+  "${base_url}/v1/chat/completions")"
+require_status "401" "${missing_status}" "missing bearer"
+grep -q 'missing bearer token' /tmp/mkt-missing-bearer.json
+
+not_found_status="$(curl -sS -o /tmp/mkt-model-not-found.json -w '%{http_code}' -H "Authorization: Bearer ${tmp_key}" -H 'Content-Type: application/json' \
+  -d '{"model":"definitely-missing-model","messages":[{"role":"user","content":"x"}]}' \
+  "${base_url}/v1/chat/completions")"
+require_status "404" "${not_found_status}" "model not found"
+grep -q 'model not found' /tmp/mkt-model-not-found.json
+
+small_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d '{"name":"conformance-small-quota","token_quota":1,"rate_limit_per_min":60,"tpm":60000}' \
+  "${base_url}/api/marketplace/keys")"
+small_key_id="$(printf '%s' "${small_key_json}" | json_field '["id"]')"
+small_key="$(printf '%s' "${small_key_json}" | json_field '["key_value"]')"
+quota_status="$(curl -sS -o /tmp/mkt-quota.json -w '%{http_code}' -H "Authorization: Bearer ${small_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"this should exceed one token\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${small_key_id}" >/dev/null || true
+require_status "429" "${quota_status}" "key token quota"
+grep -q 'quota exceeded' /tmp/mkt-quota.json
+
+quota_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"user_id\":\"$(printf '%s' "${key_json}" | json_field '["user_id"]')\",\"model_id\":\"${model_id}\",\"token_limit\":1,\"enabled\":true}" \
+  "${base_url}/api/marketplace/quotas")"
+tmp_quota_id="$(printf '%s' "${quota_json}" | json_field '["id"]')"
+model_quota_status="$(curl -sS -o /tmp/mkt-model-quota.json -w '%{http_code}' -H "Authorization: Bearer ${tmp_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"this should exceed the model quota before upstream\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+require_status "429" "${model_quota_status}" "model token quota"
+grep -q 'model quota exceeded' /tmp/mkt-model-quota.json
+curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/quotas/${tmp_quota_id}" >/dev/null || true
+tmp_quota_id=""
+
+echo "marketplace conformance smoke passed: ${base_url} model=${model_name}"

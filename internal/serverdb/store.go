@@ -4957,6 +4957,10 @@ func scanMarketplaceModelAndChannelAbility(row interface{ Scan(dest ...any) erro
 func marketplaceChannelServesStoreModel(modelsJSON, mappingJSON string, m shared.MarketplaceModel) bool {
 	var models []string
 	_ = json.Unmarshal([]byte(modelsJSON), &models)
+	models = normalizeMarketplaceStringList(models)
+	if len(models) == 0 {
+		return false
+	}
 	var mapping map[string]string
 	_ = json.Unmarshal([]byte(mappingJSON), &mapping)
 	candidates := []string{m.Name, m.DisplayName, m.UpstreamModelName}
@@ -4965,13 +4969,46 @@ func marketplaceChannelServesStoreModel(modelsJSON, mappingJSON string, m shared
 		if stringListContainsFold(models, candidate) {
 			return true
 		}
-		for key, value := range mapping {
-			if strings.EqualFold(strings.TrimSpace(key), strings.TrimSpace(candidate)) || strings.EqualFold(strings.TrimSpace(value), strings.TrimSpace(candidate)) {
+		if mapped, ok := resolveMarketplaceStoreModelMappingChain(candidate, mapping); ok && stringListContainsFold(models, mapped) {
+			return true
+		}
+		for _, value := range mapping {
+			if strings.EqualFold(strings.TrimSpace(value), strings.TrimSpace(candidate)) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func resolveMarketplaceStoreModelMappingChain(model string, mapping map[string]string) (string, bool) {
+	model = strings.TrimSpace(model)
+	if model == "" || len(mapping) == 0 {
+		return model, true
+	}
+	current := model
+	visited := map[string]struct{}{strings.ToLower(current): {}}
+	for {
+		next := ""
+		for key, value := range mapping {
+			if strings.EqualFold(strings.TrimSpace(key), current) {
+				next = strings.TrimSpace(value)
+				break
+			}
+		}
+		if next == "" {
+			return current, true
+		}
+		nextKey := strings.ToLower(next)
+		if _, ok := visited[nextKey]; ok {
+			if strings.EqualFold(next, current) {
+				return current, true
+			}
+			return model, false
+		}
+		visited[nextKey] = struct{}{}
+		current = next
+	}
 }
 
 func (s *Store) ListMarketplaceModels(ctx context.Context) ([]shared.MarketplaceModel, error) {
@@ -6224,6 +6261,37 @@ func (s *Store) UpsertMarketplaceQuota(ctx context.Context, q shared.Marketplace
 func (s *Store) DeleteMarketplaceQuota(ctx context.Context, id string) error {
 	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_quotas WHERE id=$1`, id)
 	return err
+}
+
+func marketplaceQuotaAllows(tokenLimit, tokenUsed int64, enabled bool, tokens int) bool {
+	if !enabled {
+		return false
+	}
+	if tokenLimit <= 0 {
+		return true
+	}
+	return tokenUsed+int64(tokens) <= tokenLimit
+}
+
+func (s *Store) CheckMarketplaceQuotaAvailable(ctx context.Context, userID, modelName string, tokens int) (bool, error) {
+	var modelID string
+	err := s.pg.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 AND enabled=true`, modelName).Scan(&modelID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return false, fmt.Errorf("model not found: %s", modelName)
+		}
+		return false, err
+	}
+	var tokenLimit, tokenUsed int64
+	var enabled bool
+	err = s.pg.QueryRowContext(ctx, `SELECT token_limit,token_used,enabled FROM marketplace_quotas WHERE user_id=$1 AND model_id=$2`, userID, modelID).Scan(&tokenLimit, &tokenUsed, &enabled)
+	if err == sql.ErrNoRows {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return marketplaceQuotaAllows(tokenLimit, tokenUsed, enabled, tokens), nil
 }
 
 func (s *Store) CheckAndDeductQuota(ctx context.Context, userID, modelName string, tokens int) (bool, error) {
