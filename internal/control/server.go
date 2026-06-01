@@ -5216,6 +5216,9 @@ func (s *Server) handleMarketplaceRechargeCallback(w http.ResponseWriter, r *htt
 		writeErr(w, http.StatusMethodNotAllowed, "POST only")
 		return
 	}
+	if !s.requireMarketplaceIntegration(w, r) {
+		return
+	}
 	var req map[string]any
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
