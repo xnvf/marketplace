@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"net/url"
 	"strings"
@@ -145,6 +147,15 @@ func openAIUsageFromJSON(data []byte) (openAIUsage, bool) {
 }
 
 func openAIModelFromRequest(data []byte) string {
+	return openAIModelFromRequestBody("application/json", data)
+}
+
+func openAIModelFromRequestBody(contentType string, data []byte) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "multipart/form-data") {
+		if model := openAIModelFromMultipart(contentType, data); model != "" {
+			return model
+		}
+	}
 	var payload struct {
 		Model string `json:"model"`
 	}
@@ -152,6 +163,27 @@ func openAIModelFromRequest(data []byte) string {
 		return ""
 	}
 	return strings.TrimSpace(payload.Model)
+}
+
+func openAIModelFromMultipart(contentType string, data []byte) string {
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return ""
+	}
+	boundary := strings.TrimSpace(params["boundary"])
+	if boundary == "" {
+		return ""
+	}
+	reader := multipart.NewReader(bytes.NewReader(data), boundary)
+	form, err := reader.ReadForm(1 << 20)
+	if err != nil {
+		return ""
+	}
+	defer form.RemoveAll()
+	if values := form.Value["model"]; len(values) > 0 {
+		return strings.TrimSpace(values[0])
+	}
+	return ""
 }
 
 func openAIModelsResponse(service shared.AIServiceInstance) openAIModelList {
@@ -571,6 +603,20 @@ func copyGatewayHeaders(dst, src http.Header) {
 	}
 }
 
+func buildMarketplaceUpstreamRequest(ctx context.Context, method, requestURL, contentType string, sourceHeaders http.Header, body []byte) (*http.Request, error) {
+	req, err := http.NewRequestWithContext(ctx, method, requestURL, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	copyGatewayHeaders(req.Header, sourceHeaders)
+	contentType = strings.TrimSpace(contentType)
+	if contentType == "" {
+		contentType = "application/json"
+	}
+	req.Header.Set("Content-Type", contentType)
+	return req, nil
+}
+
 func copyAndCapture(w http.ResponseWriter, body io.Reader, limit int) []byte {
 	flusher, _ := w.(http.Flusher)
 	if limit <= 0 {
@@ -924,7 +970,8 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	modelName := openAIModelFromRequest(body)
+	contentType := r.Header.Get("Content-Type")
+	modelName := openAIModelFromRequestBody(contentType, body)
 	logModel = modelName
 	if modelName == "" {
 		logRequest(http.StatusBadRequest, "model is required")
@@ -932,7 +979,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	requestTokenEstimate := estimateOpenAIRequestTokens(r.URL.Path, body)
+	requestTokenEstimate := estimateOpenAIRequestTokensForContent(r.URL.Path, contentType, body)
 	if err := marketplaceKeyCanStartRequest(key, clientIP, 0, requestTokenEstimate, time.Now().UTC()); err != nil {
 		status := http.StatusForbidden
 		if strings.Contains(err.Error(), "quota") {
@@ -1102,13 +1149,12 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), policy.RequestTimeout)
 			requestURL := adapter.RequestURL(upstreamURL, targetPath, apiKey)
-			upstreamReq, reqErr := http.NewRequestWithContext(ctx, http.MethodPost, requestURL, bytes.NewReader(reqBody))
+			upstreamReq, reqErr := buildMarketplaceUpstreamRequest(ctx, http.MethodPost, requestURL, contentType, r.Header, reqBody)
 			if reqErr != nil {
 				cancel()
 				upstreamErr = reqErr
 				break
 			}
-			upstreamReq.Header.Set("Content-Type", "application/json")
 			applyMarketplaceChannelHeaderOverride(upstreamReq.Header, try.HeaderOverride)
 			adapter.ApplyAuth(upstreamReq.Header, apiKey)
 			resp, doErr = client.Do(upstreamReq)
@@ -1447,6 +1493,17 @@ func openAIRequestWantsStream(body []byte) bool {
 }
 
 func estimateOpenAIRequestTokens(path string, body []byte) int64 {
+	return estimateOpenAIRequestTokensForContent(path, "application/json", body)
+}
+
+func estimateOpenAIRequestTokensForContent(path, contentType string, body []byte) int64 {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "multipart/form-data") {
+		tokens := int64(len(body) / 1024)
+		if tokens < 1 && len(body) > 0 {
+			tokens = 1
+		}
+		return tokens
+	}
 	var payload struct {
 		Messages []struct {
 			Content any `json:"content"`
