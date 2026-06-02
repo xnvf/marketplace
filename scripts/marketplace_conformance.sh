@@ -878,13 +878,13 @@ curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
   -d "{\"id\":\"${matrix_embedding_id}\",\"name\":\"${matrix_embedding}\",\"display_name\":\"${matrix_embedding}\",\"upstream_model_name\":\"conformance-embedding\",\"type\":\"embedding\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"enabled\":true}" \
   "${base_url}/api/marketplace/models/update" >/dev/null
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
-  -d "{\"id\":\"${matrix_image_id}\",\"name\":\"${matrix_image}\",\"display_name\":\"${matrix_image}\",\"upstream_model_name\":\"conformance-image\",\"type\":\"image\",\"billing_unit\":\"image\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
+  -d "{\"id\":\"${matrix_image_id}\",\"name\":\"${matrix_image}\",\"display_name\":\"${matrix_image}\",\"upstream_model_name\":\"conformance-image\",\"type\":\"image\",\"billing_unit\":\"image\",\"unit_price\":0.03,\"unit_cost\":0.01,\"enabled\":true}" \
   "${base_url}/api/marketplace/models/update" >/dev/null
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
-  -d "{\"id\":\"${matrix_audio_id}\",\"name\":\"${matrix_audio}\",\"display_name\":\"${matrix_audio}\",\"upstream_model_name\":\"conformance-audio\",\"type\":\"audio\",\"billing_unit\":\"second\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
+  -d "{\"id\":\"${matrix_audio_id}\",\"name\":\"${matrix_audio}\",\"display_name\":\"${matrix_audio}\",\"upstream_model_name\":\"conformance-audio\",\"type\":\"audio\",\"billing_unit\":\"second\",\"unit_price\":0.02,\"unit_cost\":0.005,\"enabled\":true}" \
   "${base_url}/api/marketplace/models/update" >/dev/null
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
-  -d "{\"id\":\"${matrix_rerank_id}\",\"name\":\"${matrix_rerank}\",\"display_name\":\"${matrix_rerank}\",\"upstream_model_name\":\"conformance-rerank\",\"type\":\"rerank\",\"billing_unit\":\"request\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
+  -d "{\"id\":\"${matrix_rerank_id}\",\"name\":\"${matrix_rerank}\",\"display_name\":\"${matrix_rerank}\",\"upstream_model_name\":\"conformance-rerank\",\"type\":\"rerank\",\"billing_unit\":\"request\",\"unit_price\":0.006,\"unit_cost\":0.002,\"enabled\":true}" \
   "${base_url}/api/marketplace/models/update" >/dev/null
 matrix_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
   -d "{\"name\":\"conformance-endpoint-matrix-key\",\"model_allowlist\":[\"${matrix_completion}\",\"${matrix_response}\",\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
@@ -928,6 +928,28 @@ rerank_json="$(curl -fsS -H "Authorization: Bearer ${matrix_key}" -H 'Content-Ty
   -d "{\"model\":\"${matrix_rerank}\",\"query\":\"hello\",\"documents\":[\"hello world\",\"other\"]}" \
   "${base_url}/v1/rerank")"
 echo "${rerank_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert len(data["results"]) == 2 and data["usage"]["total_tokens"] == 5, data'
+
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/usage" | MATRIX_IMAGE="${matrix_image}" MATRIX_AUDIO="${matrix_audio}" MATRIX_RERANK="${matrix_rerank}" python3 -c '
+import json, os, sys
+rows=json.load(sys.stdin)
+def row(model):
+    hit=next((x for x in rows if x.get("model")==model), None)
+    assert hit, {"missing": model, "rows": rows[:8]}
+    return hit
+def close(a,b):
+    return abs(float(a)-float(b)) < 0.000001
+image=row(os.environ["MATRIX_IMAGE"])
+assert image.get("billing_unit") == "image" and close(image.get("billable_units",0), 1), image
+assert close(image.get("unit_revenue",0), 0.03) and close(image.get("total_revenue",0), 0.03), image
+assert close(image.get("unit_cost",0), 0.01) and close(image.get("profit",0), 0.02), image
+audio=next((x for x in rows if x.get("model")==os.environ["MATRIX_AUDIO"] and close(x.get("billable_units",0), 2.5)), None)
+assert audio, {"missing": os.environ["MATRIX_AUDIO"], "want_units": 2.5, "rows": rows[:8]}
+assert audio.get("billing_unit") == "second", audio
+assert close(audio.get("total_revenue",0), 0.05) and close(audio.get("total_cost",0), 0.0125), audio
+rerank=row(os.environ["MATRIX_RERANK"])
+assert rerank.get("billing_unit") == "request" and close(rerank.get("billable_units",0), 1), rerank
+assert close(rerank.get("total_revenue",0), 0.006) and close(rerank.get("total_cost",0), 0.002), rerank
+'
 
 curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/request-logs?model=${matrix_audio}&limit=10" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert any(x.get("status_code")==200 and x.get("model") for x in data), data'
 

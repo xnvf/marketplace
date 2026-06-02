@@ -37,10 +37,10 @@
 - [x] Ollama fake model fetch/chat。
 - [x] `/v1/completions` fake endpoint matrix。
 - [x] `/v1/embeddings` fake endpoint matrix。
-- [x] `/v1/images/generations` fake endpoint matrix。
-- [x] `/v1/audio/speech` fake endpoint matrix。
+- [x] `/v1/images/generations` fake endpoint matrix，覆盖 image 单位计费、成本收入落账。
+- [x] `/v1/audio/speech` fake endpoint matrix，覆盖 second 单位计费、成本收入落账。
 - [x] `/v1/audio/transcriptions` multipart fake endpoint matrix。
-- [x] `/v1/rerank` fake endpoint matrix。
+- [x] `/v1/rerank` fake endpoint matrix，覆盖 request 单位计费、成本收入落账。
 - [ ] Anthropic/Gemini/Ollama real key live tests 暂不要求。
 - [ ] OpenRouter/DeepSeek/Moonshot/通义/智谱/火山/Cohere fake/provider-specific tests 待补。
 
@@ -84,7 +84,7 @@
 - [x] unlimited model quota deduct consistency 单元测试。
 - [x] usage/bill 基础写入。
 - [ ] 并发余额/配额一致性测试待补。
-- [ ] 图片/音频/rerank 非 token 单位扣费待补。
+- [x] 图片/音频/rerank 非 token 单位扣费 conformance。
 - [ ] 账单 CSV 脱敏和利润一致性待补。
 - [ ] 充值/兑换码端到端待补。
 
@@ -115,5 +115,4 @@ Batch D：端点矩阵和 Adapter。
 
 下一步：
 
-- 图片/音频非 token 单位计费。
 - Gemini safety/stream 兼容策略。

@@ -62,8 +62,8 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T12 | `/v1/chat/completions` | OpenAI 兼容、stream、usage、错误格式、日志、计费 | pass | 补 stream usage 结算与 chunk 测试 |
 | T13 | `/v1/completions` | legacy completion 转发与 usage | pass | 保持 fake upstream completion 端到端 conformance |
 | T14 | `/v1/embeddings` | embedding 转发、usage、计费、日志 | pass | 保持 endpoint matrix smoke |
-| T15 | `/v1/images/generations` | 图片生成转发、非 token 计费、日志 | partial | 补单位计费和余额扣减测试 |
-| T16 | `/v1/audio/speech` | TTS 转发、字符/秒计费、multipart/二进制响应 | partial | 补响应类型、计费单位和日志测试 |
+| T15 | `/v1/images/generations` | 图片生成转发、非 token 计费、日志 | pass | 保持 fake endpoint matrix、image 单位计费、成本收入落账 conformance |
+| T16 | `/v1/audio/speech` | TTS 转发、字符/秒计费、multipart/二进制响应 | pass | 保持 fake speech 响应、second 单位计费、成本收入落账 conformance |
 | T17 | `/v1/audio/transcriptions` | multipart 保留、model 字段改写、usage/单位计费 | pass | 保持 multipart model rewrite conformance |
 | T18 | `/v1/rerank` | rerank 转发、usage 估算、错误归一 | pass | 保持 endpoint matrix smoke |
 | T19 | Responses API | `/v1/responses` / compaction 等 | pass | 保持 fake upstream responses 路由、OpenAI-style 响应和 input/output token usage conformance |
@@ -71,7 +71,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T21 | Gemini adapter | generateContent 模型/鉴权/请求响应转换 | partial | fake 已覆盖请求/响应转换与 error 归一；下一步补 safety/stream 兼容策略测试 |
 | T22 | Ollama adapter | `/api/tags`、`/api/chat` 与 OpenAI chat 转换 | pass | 保持 fake conformance |
 | T23 | 其他供应商 | OpenRouter、DeepSeek、Moonshot、通义、智谱、火山、Cohere | todo | 先做 OpenAI-compatible 类型能力测试与品牌/模型拉取逻辑 |
-| T24 | 预扣 / 结算 / 退款 | 成功按实际结算，失败回补，免费模型不要求余额 | partial | 补并发余额、stream usage、非 token 单位扣费测试 |
+| T24 | 预扣 / 结算 / 退款 | 成功按实际结算，失败回补，免费模型不要求余额 | partial | 已覆盖失败退款与非 token 单位扣费；下一步补并发余额、stream usage 测试 |
 | T25 | 模型 quota | 请求前估算拦截，成功后扣减，不足回滚 | partial | 当前成功后扣减，需补预占/退款模型或明确事务测试 |
 | T26 | RPM / TPM / 风控 | key/user/model/IP 限速、失败封禁、敏感词 | pass | 保持 key/user-group RPM/TPM、IP 黑名单、敏感词、失败次数封禁 conformance |
 | T27 | 请求日志 | request id、attempt/final、上游 id、渠道、provider、group、stream、重试、预扣、错误归因 | pass | 保持 attempt/final conformance；补时间范围筛选 |
