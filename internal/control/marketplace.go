@@ -178,6 +178,19 @@ func redactMarketplaceSecretPatterns(value string) string {
 	return clean
 }
 
+func sanitizeMarketplaceCSVIdentifier(value string) string {
+	clean := redactMarketplaceSecretPatterns(strings.TrimSpace(value))
+	if clean == "" || clean == "[REDACTED]" {
+		return clean
+	}
+	for _, prefix := range []string{"mktu-", "mktc-", "mktk-", "mktm-", "mktp-", "mktq-"} {
+		if strings.HasPrefix(clean, prefix) && len(clean) > len(prefix)+6 {
+			return maskMarketplaceSecret(clean)
+		}
+	}
+	return clean
+}
+
 func isMarketplaceSensitiveField(field string) bool {
 	name := strings.ToLower(strings.TrimSpace(field))
 	name = strings.ReplaceAll(name, "-", "_")
@@ -1859,11 +1872,11 @@ func marketplaceBillDetailsCSV(items []shared.MarketplaceBillDetail) (string, er
 	for _, item := range items {
 		if err := w.Write([]string{
 			item.Date,
-			redactMarketplaceSecretPatterns(item.UserID),
+			sanitizeMarketplaceCSVIdentifier(item.UserID),
 			redactMarketplaceSecretPatterns(item.Username),
-			redactMarketplaceSecretPatterns(item.KeyID),
+			sanitizeMarketplaceCSVIdentifier(item.KeyID),
 			redactMarketplaceSecretPatterns(item.Model),
-			redactMarketplaceSecretPatterns(item.ChannelID),
+			sanitizeMarketplaceCSVIdentifier(item.ChannelID),
 			fmt.Sprintf("%d", item.Requests),
 			fmt.Sprintf("%d", item.TotalTokens),
 			fmt.Sprintf("%.6f", item.TotalCost),

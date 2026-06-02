@@ -76,7 +76,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T26 | RPM / TPM / 风控 | key/user/model/IP 限速、失败封禁、敏感词 | pass | 保持 key/user-group RPM/TPM、IP 黑名单、敏感词、失败次数封禁 conformance |
 | T27 | 请求日志 | request id、attempt/final、上游 id、渠道、provider、group、stream、重试、预扣、错误归因 | pass | 保持 attempt/final conformance；补时间范围筛选 |
 | T28 | 审计日志 | 管理操作、敏感字段脱敏、IP/user agent | partial | 补渠道 key、header override、param override 审计脱敏测试 |
-| T29 | 使用记录 / 账单 | 按用户/key/model/channel/date 聚合，CSV，利润 | partial | 补账单明细、CSV 脱敏、利润一致性测试 |
+| T29 | 使用记录 / 账单 | 按用户/key/model/channel/date 聚合，CSV，利润 | pass | 保持账单明细聚合、CSV secret/内部 ID 脱敏、利润按收入减成本计算测试 |
 | T30 | 充值 / 兑换码 | 套餐、订单、确认、兑换码、回调 token | partial | 补普通用户下单、管理员确认、兑换码次数/过期测试 |
 | T31 | Playground | 首屏对话走同一网关，错误中文化，保留 request id | partial | 补 UI/API 一致性、stream、工具调用测试 |
 | T32 | 前端 IA / UI | 一级/二级层级、列表主视图 + 抽屉、筛选分页、按钮不换行、长 ID 不撑开 | partial | 用浏览器抽查 channels/models/playground/logs/account/billing/settings，并修明显问题 |
@@ -128,4 +128,4 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 
 ## 下一步领取
 
-Batch E 已完成余额并发预扣、模型 quota 预占/释放/结算与并发上游穿透防护。下一步继续 Batch E：账单 CSV 脱敏、充值/兑换码端到端。
+Batch E 已完成余额并发预扣、模型 quota 预占/释放/结算、账单 CSV 脱敏和利润一致性。下一步继续 Batch E：充值/兑换码端到端。

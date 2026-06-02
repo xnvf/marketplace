@@ -6553,8 +6553,12 @@ func (s *Store) ListMarketplaceBills(ctx context.Context, userID string, year, m
 	return out, rows.Err()
 }
 
+func marketplaceBillDetailsSelectSQL() string {
+	return `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),u.key_id,u.model,u.channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`
+}
+
 func (s *Store) ListMarketplaceBillDetails(ctx context.Context, userID string, year, month int) ([]shared.MarketplaceBillDetail, error) {
-	q := `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),u.key_id,u.model,u.channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.profit),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`
+	q := marketplaceBillDetailsSelectSQL()
 	var args []any
 	var conds []string
 	if strings.TrimSpace(userID) != "" {
