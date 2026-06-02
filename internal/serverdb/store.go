@@ -6277,6 +6277,10 @@ func marketplaceQuotaAllows(tokenLimit, tokenUsed int64, enabled bool, tokens in
 	return tokenUsed+int64(tokens) <= tokenLimit
 }
 
+func marketplaceQuotaDeductConditionSQL() string {
+	return `enabled=true AND (token_limit<=0 OR token_used+$1<=token_limit)`
+}
+
 func (s *Store) CheckMarketplaceQuotaAvailable(ctx context.Context, userID, modelName string, tokens int) (bool, error) {
 	var modelID string
 	err := s.pg.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 AND enabled=true`, modelName).Scan(&modelID)
@@ -6315,7 +6319,7 @@ func (s *Store) CheckAndDeductQuota(ctx context.Context, userID, modelName strin
 	if !exists {
 		return true, nil
 	}
-	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_quotas SET token_used=token_used+$1 WHERE user_id=$2 AND model_id=$3 AND token_used+$1<=token_limit AND enabled=true`, tokens, userID, modelID)
+	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_quotas SET token_used=token_used+$1 WHERE user_id=$2 AND model_id=$3 AND `+marketplaceQuotaDeductConditionSQL(), tokens, userID, modelID)
 	if err != nil {
 		return false, err
 	}
