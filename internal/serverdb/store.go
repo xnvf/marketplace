@@ -5565,13 +5565,23 @@ func (s *Store) CountMarketplaceRequestLogsSince(ctx context.Context, userID, ke
 }
 
 func (s *Store) ListMarketplaceUsage(ctx context.Context, userID string) ([]shared.MarketplaceUsage, error) {
+	return s.ListMarketplaceUsagePaged(ctx, userID, 200, 0)
+}
+
+func (s *Store) ListMarketplaceUsagePaged(ctx context.Context, userID string, limit, offset int) ([]shared.MarketplaceUsage, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	q := `SELECT u.id,u.user_id,u.key_id,u.model,u.provider_id,u.channel_id,u.prompt_tokens,u.completion_tokens,u.total_tokens,u.billing_unit,u.billable_units,u.unit_cost,u.unit_revenue,u.cached_tokens,u.input_cost,u.output_cost,u.total_cost,u.input_revenue,u.output_revenue,u.total_revenue,u.profit,u.is_cached,u.created_at,COALESCE(mu.username,'') FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`
 	var rows *sql.Rows
 	var err error
 	if userID != "" {
-		rows, err = s.pg.QueryContext(ctx, q+` WHERE u.user_id=$1 ORDER BY u.created_at DESC LIMIT 200`, userID)
+		rows, err = s.pg.QueryContext(ctx, q+` WHERE u.user_id=$1 ORDER BY u.created_at DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
 	} else {
-		rows, err = s.pg.QueryContext(ctx, q+` ORDER BY u.created_at DESC LIMIT 200`)
+		rows, err = s.pg.QueryContext(ctx, q+` ORDER BY u.created_at DESC LIMIT $1 OFFSET $2`, limit, offset)
 	}
 	if err != nil {
 		return nil, err
@@ -6646,6 +6656,16 @@ func (s *Store) UpsertMarketplaceBill(ctx context.Context, b shared.MarketplaceB
 }
 
 func (s *Store) ListMarketplaceBills(ctx context.Context, userID string, year, month int) ([]shared.MarketplaceBill, error) {
+	return s.ListMarketplaceBillsPaged(ctx, userID, year, month, 200, 0)
+}
+
+func (s *Store) ListMarketplaceBillsPaged(ctx context.Context, userID string, year, month, limit, offset int) ([]shared.MarketplaceBill, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	q := `SELECT b.id,b.user_id,b.year,b.month,b.total_requests,b.total_tokens,b.total_cost,b.detail_json,b.created_at,b.updated_at,COALESCE(mu.username,'') FROM marketplace_bills b LEFT JOIN marketplace_users mu ON b.user_id=mu.id`
 	var args []any
 	var conds []string
@@ -6664,7 +6684,8 @@ func (s *Store) ListMarketplaceBills(ctx context.Context, userID string, year, m
 	if len(conds) > 0 {
 		q += " WHERE " + strings.Join(conds, " AND ")
 	}
-	q += " ORDER BY b.year DESC, b.month DESC"
+	args = append(args, limit, offset)
+	q += fmt.Sprintf(" ORDER BY b.year DESC, b.month DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	rows, err := s.pg.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -6681,12 +6702,36 @@ func (s *Store) ListMarketplaceBills(ctx context.Context, userID string, year, m
 	return out, rows.Err()
 }
 
-func marketplaceBillDetailsSelectSQL() string {
-	return `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),u.key_id,u.model,u.channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`
+func marketplaceBillDetailsSelectSQL(groupBy string) (string, string) {
+	switch strings.TrimSpace(strings.ToLower(groupBy)) {
+	case "key":
+		return `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),u.key_id,'' AS model,'' AS channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`, `usage_date,u.user_id,mu.username,u.key_id`
+	case "model":
+		return `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),'' AS key_id,u.model,'' AS channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`, `usage_date,u.user_id,mu.username,u.model`
+	default:
+		return `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),u.key_id,u.model,u.channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`, `usage_date,u.user_id,mu.username,u.key_id,u.model,u.channel_id`
+	}
 }
 
 func (s *Store) ListMarketplaceBillDetails(ctx context.Context, userID string, year, month int) ([]shared.MarketplaceBillDetail, error) {
-	q := marketplaceBillDetailsSelectSQL()
+	return s.ListMarketplaceBillDetailsPaged(ctx, userID, year, month, "", 200, 0)
+}
+
+func (s *Store) ListMarketplaceBillDetailsPaged(ctx context.Context, userID string, year, month int, groupBy string, limit, offset int) ([]shared.MarketplaceBillDetail, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 200
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	q, groupExpr := marketplaceBillDetailsSelectSQL(groupBy)
+	orderExpr := `usage_date DESC,u.user_id,u.model,u.channel_id,u.key_id`
+	switch strings.TrimSpace(strings.ToLower(groupBy)) {
+	case "key":
+		orderExpr = `usage_date DESC,u.user_id,u.key_id`
+	case "model":
+		orderExpr = `usage_date DESC,u.user_id,u.model`
+	}
 	var args []any
 	var conds []string
 	if strings.TrimSpace(userID) != "" {
@@ -6704,7 +6749,8 @@ func (s *Store) ListMarketplaceBillDetails(ctx context.Context, userID string, y
 	if len(conds) > 0 {
 		q += " WHERE " + strings.Join(conds, " AND ")
 	}
-	q += ` GROUP BY usage_date,u.user_id,mu.username,u.key_id,u.model,u.channel_id ORDER BY usage_date DESC,u.user_id,u.model,u.channel_id,u.key_id`
+	args = append(args, limit, offset)
+	q += fmt.Sprintf(` GROUP BY %s ORDER BY %s LIMIT $%d OFFSET $%d`, groupExpr, orderExpr, len(args)-1, len(args))
 	rows, err := s.pg.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err

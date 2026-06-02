@@ -60,6 +60,170 @@ saved_risk_json=""
 registration_cookie_file="$(mktemp)"
 group_cookie_file="$(mktemp)"
 
+cleanup_conformance_sql() {
+  local env_file="${MARKETPLACE_ENV_FILE:-/opt/marketplace/deploy/.env}"
+  if [[ -f "${env_file}" ]]; then
+    set -a
+    # shellcheck disable=SC1090
+    . "${env_file}"
+    set +a
+  fi
+
+  local sql
+  sql=$(cat <<'SQL'
+WITH conformance_users AS (
+  SELECT id FROM marketplace_users
+  WHERE username LIKE 'conformance-%' OR username LIKE 'conformance %'
+),
+conformance_channels AS (
+  SELECT id FROM marketplace_channels
+  WHERE name LIKE 'conformance-%' OR name LIKE 'conformance %' OR name LIKE 'CQYD conformance%'
+),
+conformance_models AS (
+  SELECT id, name FROM marketplace_models
+  WHERE name LIKE 'conformance-%'
+     OR display_name LIKE 'conformance-%'
+     OR upstream_model_name LIKE 'conformance-%'
+),
+conformance_keys AS (
+  SELECT id FROM marketplace_keys
+  WHERE user_id IN (SELECT id FROM conformance_users)
+     OR name LIKE 'conformance-%'
+     OR name LIKE 'conformance %'
+)
+DELETE FROM marketplace_usage
+WHERE user_id IN (SELECT id FROM conformance_users)
+   OR key_id IN (SELECT id FROM conformance_keys)
+   OR channel_id IN (SELECT id FROM conformance_channels)
+   OR model LIKE 'conformance-%';
+
+WITH conformance_users AS (
+  SELECT id FROM marketplace_users
+  WHERE username LIKE 'conformance-%' OR username LIKE 'conformance %'
+),
+conformance_channels AS (
+  SELECT id FROM marketplace_channels
+  WHERE name LIKE 'conformance-%' OR name LIKE 'conformance %' OR name LIKE 'CQYD conformance%'
+),
+conformance_keys AS (
+  SELECT id FROM marketplace_keys
+  WHERE user_id IN (SELECT id FROM conformance_users)
+     OR name LIKE 'conformance-%'
+     OR name LIKE 'conformance %'
+)
+DELETE FROM marketplace_request_logs
+WHERE user_id IN (SELECT id FROM conformance_users)
+   OR key_id IN (SELECT id FROM conformance_keys)
+   OR channel_id IN (SELECT id FROM conformance_channels)
+   OR model LIKE 'conformance-%';
+
+WITH conformance_users AS (
+  SELECT id FROM marketplace_users
+  WHERE username LIKE 'conformance-%' OR username LIKE 'conformance %'
+)
+DELETE FROM marketplace_bills WHERE user_id IN (SELECT id FROM conformance_users);
+
+WITH conformance_users AS (
+  SELECT id FROM marketplace_users
+  WHERE username LIKE 'conformance-%' OR username LIKE 'conformance %'
+)
+DELETE FROM marketplace_balance_transactions
+WHERE user_id IN (SELECT id FROM conformance_users)
+   OR kind LIKE 'conformance%';
+
+WITH conformance_users AS (
+  SELECT id FROM marketplace_users
+  WHERE username LIKE 'conformance-%' OR username LIKE 'conformance %'
+),
+conformance_models AS (
+  SELECT id FROM marketplace_models
+  WHERE name LIKE 'conformance-%'
+     OR display_name LIKE 'conformance-%'
+     OR upstream_model_name LIKE 'conformance-%'
+)
+DELETE FROM marketplace_quotas
+WHERE user_id IN (SELECT id FROM conformance_users)
+   OR model_id IN (SELECT id FROM conformance_models);
+
+WITH conformance_models AS (
+  SELECT id FROM marketplace_models
+  WHERE name LIKE 'conformance-%'
+     OR display_name LIKE 'conformance-%'
+     OR upstream_model_name LIKE 'conformance-%'
+),
+conformance_channels AS (
+  SELECT id FROM marketplace_channels
+  WHERE name LIKE 'conformance-%' OR name LIKE 'conformance %' OR name LIKE 'CQYD conformance%'
+)
+DELETE FROM marketplace_channel_models
+WHERE model_id IN (SELECT id FROM conformance_models)
+   OR provider_id IN (SELECT id FROM conformance_channels);
+
+WITH conformance_channels AS (
+  SELECT id FROM marketplace_channels
+  WHERE name LIKE 'conformance-%' OR name LIKE 'conformance %' OR name LIKE 'CQYD conformance%'
+)
+DELETE FROM marketplace_abilities
+WHERE model_name LIKE 'conformance-%'
+   OR channel_id IN (SELECT id FROM conformance_channels);
+
+WITH conformance_users AS (
+  SELECT id FROM marketplace_users
+  WHERE username LIKE 'conformance-%' OR username LIKE 'conformance %'
+)
+DELETE FROM marketplace_keys
+WHERE user_id IN (SELECT id FROM conformance_users)
+   OR name LIKE 'conformance-%'
+   OR name LIKE 'conformance %';
+
+DELETE FROM marketplace_channels
+WHERE name LIKE 'conformance-%' OR name LIKE 'conformance %' OR name LIKE 'CQYD conformance%';
+
+DELETE FROM marketplace_models
+WHERE name LIKE 'conformance-%'
+   OR display_name LIKE 'conformance-%'
+   OR upstream_model_name LIKE 'conformance-%';
+
+DELETE FROM marketplace_user_groups
+WHERE name LIKE 'conformance-%' OR name LIKE 'conformance %';
+
+DELETE FROM marketplace_users
+WHERE username LIKE 'conformance-%' OR username LIKE 'conformance %';
+
+DELETE FROM marketplace_invite_codes
+WHERE code LIKE 'CONF-%';
+
+DELETE FROM marketplace_redeem_codes
+WHERE code LIKE 'RC-%';
+
+DELETE FROM marketplace_recharge_plans
+WHERE name LIKE 'conformance-%' OR name LIKE 'conformance %';
+
+DELETE FROM audit_events
+WHERE resource_id LIKE 'mktc-%'
+  AND detail_json::text LIKE '%conformance%';
+SQL
+)
+
+  if [[ -n "${MARKETPLACE_POSTGRES_DSN:-}" ]] && command -v psql >/dev/null 2>&1; then
+    printf '%s\n' "${sql}" | psql "${MARKETPLACE_POSTGRES_DSN}" >/dev/null 2>&1 || true
+    return
+  fi
+
+  local pg_user="${MARKETPLACE_PG_USER:-}"
+  local pg_pass="${MARKETPLACE_PG_PASSWORD:-}"
+  local pg_port="${MARKETPLACE_PG_PORT:-5432}"
+  local pg_db="${MARKETPLACE_PG_DATABASE:-cqyd_marketplace}"
+  if [[ -n "${pg_user}" && -n "${pg_pass}" ]] && command -v psql >/dev/null 2>&1; then
+    printf '%s\n' "${sql}" | PGPASSWORD="${pg_pass}" psql -h 127.0.0.1 -p "${pg_port}" -U "${pg_user}" -d "${pg_db}" >/dev/null 2>&1 || true
+    return
+  fi
+
+  if [[ -n "${pg_user}" && -n "${pg_pass}" ]] && command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx 'cqyd-marketplace-postgres'; then
+    printf '%s\n' "${sql}" | docker exec -i -e PGPASSWORD="${pg_pass}" cqyd-marketplace-postgres psql -U "${pg_user}" -d "${pg_db}" >/dev/null 2>&1 || true
+  fi
+}
+
 cleanup() {
   if [[ -n "${saved_registration_json}" ]]; then
     printf '%s' "${saved_registration_json}" | curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT --data-binary @- "${base_url}/api/marketplace/registration" >/dev/null || true
@@ -220,6 +384,7 @@ cleanup() {
   if [[ -n "${mock_server_pid}" ]]; then
     kill "${mock_server_pid}" >/dev/null 2>&1 || true
   fi
+  cleanup_conformance_sql
   rm -f "${cookie_file}"
   rm -f "${user_cookie_file}"
   rm -f "${registration_cookie_file}"

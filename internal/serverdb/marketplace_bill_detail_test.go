@@ -17,17 +17,41 @@ func TestMarketplaceBillDetailContract(t *testing.T) {
 
 func TestMarketplaceBillDetailStoreMethodContract(t *testing.T) {
 	var list func(*Store, context.Context, string, int, int) ([]shared.MarketplaceBillDetail, error) = (*Store).ListMarketplaceBillDetails
-	if list == nil {
+	var listPaged func(*Store, context.Context, string, int, int, string, int, int) ([]shared.MarketplaceBillDetail, error) = (*Store).ListMarketplaceBillDetailsPaged
+	var billsPaged func(*Store, context.Context, string, int, int, int, int) ([]shared.MarketplaceBill, error) = (*Store).ListMarketplaceBillsPaged
+	if list == nil || billsPaged == nil {
 		t.Fatalf("store bill detail method missing")
+	}
+	if listPaged == nil {
+		t.Fatalf("store paged bill detail method missing")
 	}
 }
 
 func TestMarketplaceBillDetailProfitAggregationSQL(t *testing.T) {
-	query := marketplaceBillDetailsSelectSQL()
+	query, _ := marketplaceBillDetailsSelectSQL("")
 	if !strings.Contains(query, "COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0)") {
 		t.Fatalf("bill detail profit should be derived from revenue-cost, query=%s", query)
 	}
 	if strings.Contains(query, "SUM(u.profit)") {
 		t.Fatalf("bill detail profit should not trust stored profit column, query=%s", query)
+	}
+}
+
+func TestMarketplaceBillDetailGroupingSQL(t *testing.T) {
+	cases := []struct {
+		groupBy string
+		want    string
+	}{
+		{groupBy: "", want: "u.key_id,u.model"},
+		{groupBy: "key", want: "u.key_id"},
+		{groupBy: "model", want: "u.model"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.groupBy, func(t *testing.T) {
+			_, groupExpr := marketplaceBillDetailsSelectSQL(tt.groupBy)
+			if !strings.Contains(groupExpr, tt.want) {
+				t.Fatalf("group expr for %q = %s, want contains %s", tt.groupBy, groupExpr, tt.want)
+			}
+		})
 	}
 }

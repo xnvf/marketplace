@@ -4983,7 +4983,9 @@ func (s *Server) handleMarketplaceUsage(w http.ResponseWriter, r *http.Request) 
 	if ss.IsAdmin {
 		userID = r.URL.Query().Get("user_id")
 	}
-	items, err := s.store.ListMarketplaceUsage(r.Context(), userID)
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	items, err := s.store.ListMarketplaceUsagePaged(r.Context(), userID, limit, offset)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -6404,8 +6406,11 @@ func (s *Server) handleMarketplaceBills(w http.ResponseWriter, r *http.Request) 
 	}
 	year, _ := strconv.Atoi(r.URL.Query().Get("year"))
 	month, _ := strconv.Atoi(r.URL.Query().Get("month"))
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+	groupBy := r.URL.Query().Get("group_by")
 	if r.URL.Query().Get("detail") == "1" || r.URL.Query().Get("export") == "csv" {
-		items, err := s.store.ListMarketplaceBillDetails(r.Context(), userID, year, month)
+		items, err := s.store.ListMarketplaceBillDetailsPaged(r.Context(), userID, year, month, groupBy, limit, offset)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -6427,7 +6432,7 @@ func (s *Server) handleMarketplaceBills(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, items)
 		return
 	}
-	bills, err := s.store.ListMarketplaceBills(r.Context(), userID, year, month)
+	bills, err := s.store.ListMarketplaceBillsPaged(r.Context(), userID, year, month, limit, offset)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
