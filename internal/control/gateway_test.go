@@ -2,7 +2,9 @@ package control
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -404,6 +406,55 @@ func TestEstimateOpenAIRequestTokensIncludesChatInputAndMaxTokens(t *testing.T) 
 	estimated := estimateOpenAIRequestTokens("/v1/chat/completions", body)
 	if estimated < 66 {
 		t.Fatalf("estimated tokens = %d, want input estimate plus max_tokens", estimated)
+	}
+}
+
+func TestOpenAIModelFromMultipartRequest(t *testing.T) {
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if err := writer.WriteField("model", "whisper-1"); err != nil {
+		t.Fatal(err)
+	}
+	part, err := writer.CreateFormFile("file", "audio.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("RIFF....WAVE")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := openAIModelFromRequestBody(writer.FormDataContentType(), buf.Bytes()); got != "whisper-1" {
+		t.Fatalf("model = %q, want whisper-1", got)
+	}
+	if estimate := estimateOpenAIRequestTokensForContent("/v1/audio/transcriptions", writer.FormDataContentType(), buf.Bytes()); estimate < 1 {
+		t.Fatalf("estimated tokens = %d, want positive estimate", estimate)
+	}
+}
+
+func TestBuildMarketplaceUpstreamRequestPreservesMultipartContentType(t *testing.T) {
+	body := []byte("multipart payload")
+	req, err := buildMarketplaceUpstreamRequest(
+		context.Background(),
+		http.MethodPost,
+		"https://api.example.com/v1/audio/transcriptions",
+		"multipart/form-data; boundary=abc",
+		http.Header{"X-Trace": []string{"trace-1"}},
+		body,
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := req.Header.Get("Content-Type"); got != "multipart/form-data; boundary=abc" {
+		t.Fatalf("content-type = %q", got)
+	}
+	if got := req.Header.Get("X-Trace"); got != "trace-1" {
+		t.Fatalf("x-trace = %q", got)
+	}
+	if got := req.Header.Get("Authorization"); got != "" {
+		t.Fatalf("authorization should not be copied, got %q", got)
 	}
 }
 
