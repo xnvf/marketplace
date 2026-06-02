@@ -1449,11 +1449,7 @@ func TestMarketplaceShouldRetryStatus(t *testing.T) {
 }
 
 func TestMarketplaceFrontendListsCommercialProviderTypes(t *testing.T) {
-	data, err := os.ReadFile("../../web/marketplace/index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := string(data)
+	body := marketplaceFrontendBundleForTest(t)
 	for _, provider := range []string{"openrouter", "deepseek", "moonshot", "tongyi", "zhipu", "volc", "cohere"} {
 		if !strings.Contains(body, "v:'"+provider+"'") {
 			t.Fatalf("channelProviderTypes missing %s", provider)
@@ -1482,11 +1478,7 @@ func TestMarketplaceFrontendStaticAndNavigationContract(t *testing.T) {
 }
 
 func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
-	data, err := os.ReadFile("../../web/marketplace/index.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := string(data)
+	body := marketplaceFrontendBundleForTest(t)
 	if strings.Contains(body, `<div class="page"><div class="stats"><div class="stat"><div class="sv">'+money(u.balance`) {
 		t.Fatalf("account page should not use oversized legacy stat cards as the primary layout")
 	}
@@ -1499,6 +1491,24 @@ func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
 	if !strings.Contains(body, "usage-table") {
 		t.Fatalf("usage page should use explicit usage-table layout hook")
 	}
+}
+
+func marketplaceFrontendBundleForTest(t *testing.T) string {
+	t.Helper()
+	files := []string{
+		"../../web/marketplace/index.html",
+		"../../web/marketplace/marketplace-app.js",
+	}
+	var b strings.Builder
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.Write(data)
+		b.WriteByte('\n')
+	}
+	return b.String()
 }
 
 func TestMarketplaceProviderAdapterSelection(t *testing.T) {

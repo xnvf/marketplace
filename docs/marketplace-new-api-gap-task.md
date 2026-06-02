@@ -26,8 +26,7 @@
 
 ```bash
 bash -n scripts/marketplace_conformance.sh
-awk '/^<script>$/{flag=1;next} /^<\/script>$/{if(flag)exit} flag' web/marketplace/index.html > /tmp/marketplace-inline.js
-node --check /tmp/marketplace-inline.js
+scripts/marketplace_static_check.sh
 go test ./cmd/marketplace ./internal/...
 go build -buildvcs=false -o /tmp/marketplace-standalone ./cmd/marketplace
 systemctl stop marketplace
@@ -123,10 +122,10 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 ## 当前最近一次已知通过项
 
 - `go test ./cmd/marketplace ./internal/...` 通过。
-- `bash -n scripts/marketplace_conformance.sh`、Marketplace 内联 JS `node --check`、`go build -buildvcs=false -o /tmp/marketplace-standalone ./cmd/marketplace` 通过。
+- `bash -n scripts/marketplace_conformance.sh`、`scripts/marketplace_static_check.sh`、`go build -buildvcs=false -o /tmp/marketplace-standalone ./cmd/marketplace` 通过。
 - `scripts/marketplace_conformance.sh` 通过，覆盖 CQYD live qwen3-4b、注册/邀请码/默认用户组、mock provider、endpoint matrix、quota/refund、多 key、单 key 自动禁用、ability 禁用/恢复、用户组 model/channel allowlist、用户组倍率、RPM/TPM、风控 IP/敏感词/失败封禁、request log attempt/final、模型/渠道批量与导入导出。
-- Marketplace 独立服务 `28083` 已部署最新二进制和静态文件，健康检查通过；`/marketplace/`、`utility-first.css?v=20260602-batch-f`、`utility-ui.js?v=20260602-batch-f` 均返回 `Cache-Control: no-store, no-cache, must-revalidate, max-age=0`。
+- Marketplace 独立服务 `28083` 已部署最新二进制和静态文件，健康检查通过；`/marketplace/`、`utility-first.css?v=20260602-batch-g`、`utility-ui.js?v=20260602-batch-g`、`marketplace-app.js?v=20260602-batch-g` 均返回 `Cache-Control: no-store, no-cache, must-revalidate, max-age=0`。
 
 ## 下一步领取
 
-Batch F 已完成 T31、T32、T33；T35 批量导入导出 / 批量操作已完成；T28 审计日志脱敏端到端已完成；T27 请求日志时间范围筛选已完成；CSV 导出脱敏接口级 conformance 已完成。下一步继续 index.html feature 拆分。
+Batch F 已完成 T31、T32、T33；T35 批量导入导出 / 批量操作已完成；T28 审计日志脱敏端到端已完成；T27 请求日志时间范围筛选已完成；CSV 导出脱敏接口级 conformance 已完成；index.html feature 拆分已完成。下一步继续全量回归和残余缺口审查。

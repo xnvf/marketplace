@@ -9,12 +9,12 @@
 已通过：
 
 - `bash -n scripts/marketplace_conformance.sh`
-- `node --check /tmp/marketplace-inline.js`
+- `scripts/marketplace_static_check.sh`
 - `go test ./cmd/marketplace ./internal/...`
 - `go build -buildvcs=false -o /tmp/marketplace-standalone ./cmd/marketplace`
 - `curl -fsS http://127.0.0.1:28083/api/health`
 - `MARKETPLACE_ADMIN_PASSWORD='cqyd2026!' MARKETPLACE_UPSTREAM_BASE_URL='http://140.245.56.25:28080/v1' MARKETPLACE_UPSTREAM_API_KEY='<redacted>' MARKETPLACE_TEST_MODEL='qwen3-4b' ./scripts/marketplace_conformance.sh`
-- `/marketplace/` 静态文件已部署到 `28083`，`index.html`、CSS、JS 均返回 `no-store`，版本标记为 `20260602-batch-f`。
+- `/marketplace/` 静态文件已部署到 `28083`，`index.html`、CSS、JS 均返回 `no-store`，版本标记为 `20260602-batch-g`。
 
 ## 自动化覆盖摘要
 
@@ -116,7 +116,7 @@
 - [x] 静态资源不再登录前探测 `/api/marketplace/stats`，避免旧页面闪现；资源版本和 no-cache/no-store 响应头已验证。
 - [x] 账户页改为紧凑 account shell；使用记录表格补 `usage-table` layout hook 且空态 colspan 与 11 列一致。
 - [x] Chromium headless 抽查 workbench/channels/pricing/playground/request-logs/account/bills/usage/system-settings：版本 `20260602-batch-f` 生效、无旧页面文本、780px 下无文档级横向溢出；账户页和使用记录 layout hook 生效。
-- [ ] index.html feature 拆分待补。
+- [x] index.html feature 拆分：主应用脚本已迁移到 `marketplace-app.js`，入口页只保留版本标记和外部资源引用，静态检查覆盖外部 JS 语法。
 - [x] 登录后旧页面闪现静态回归：移除 `_mkt_new` 预探测脚本，部署后页面不再返回旧版本静态标记。
 
 ## 下一批执行
@@ -125,4 +125,4 @@
 
 下一步：
 
-- 继续 index.html feature 拆分。
+- 继续全量回归和残余缺口审查。
