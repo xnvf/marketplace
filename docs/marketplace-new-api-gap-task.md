@@ -66,7 +66,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T16 | `/v1/audio/speech` | TTS 转发、字符/秒计费、multipart/二进制响应 | partial | 补响应类型、计费单位和日志测试 |
 | T17 | `/v1/audio/transcriptions` | multipart 保留、model 字段改写、usage/单位计费 | pass | 保持 multipart model rewrite conformance |
 | T18 | `/v1/rerank` | rerank 转发、usage 估算、错误归一 | pass | 保持 endpoint matrix smoke |
-| T19 | Responses API | `/v1/responses` / compaction 等 | todo | 对标 New API responses_handler，补路由与 OpenAI 错误格式测试 |
+| T19 | Responses API | `/v1/responses` / compaction 等 | pass | 保持 fake upstream responses 路由、OpenAI-style 响应和 input/output token usage conformance |
 | T20 | Anthropic adapter | `/v1/messages` 模型/鉴权/请求响应转换/stream | partial | fake 已覆盖，补 stream 和错误归一测试 |
 | T21 | Gemini adapter | generateContent 模型/鉴权/请求响应转换 | partial | fake 已覆盖，补 safety/error/stream 测试 |
 | T22 | Ollama adapter | `/api/tags`、`/api/chat` 与 OpenAI chat 转换 | pass | 保持 fake conformance |

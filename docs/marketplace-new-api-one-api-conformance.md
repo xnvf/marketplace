@@ -27,7 +27,7 @@
 - [x] 请求日志包含同一 request id 下的 `attempt` 与 `final`。
 - [x] request log attempt 包含 `attempt_index`、`route_reason`、`upstream_status_code`、`api_key_index`。
 - [ ] stream usage 结算测试待补。
-- [ ] `/v1/responses` 待实现/验证。
+- [x] `/v1/responses` fake endpoint matrix，覆盖 input_tokens/output_tokens usage 记账。
 
 ### Adapter / Endpoint Matrix
 
@@ -115,6 +115,5 @@ Batch D：端点矩阵和 Adapter。
 
 下一步：
 
-- `/v1/responses` 路由和 OpenAI-style 错误。
 - Anthropic/Gemini stream 与错误归一。
 - 图片/音频非 token 单位计费。
