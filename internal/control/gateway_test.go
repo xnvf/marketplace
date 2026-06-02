@@ -458,6 +458,39 @@ func TestBuildMarketplaceUpstreamRequestPreservesMultipartContentType(t *testing
 	}
 }
 
+func TestRewriteOpenAIRequestModelNameSupportsMultipart(t *testing.T) {
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if err := writer.WriteField("model", "public-audio"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.WriteField("language", "zh"); err != nil {
+		t.Fatal(err)
+	}
+	part, err := writer.CreateFormFile("file", "audio.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("RIFF....WAVE")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	contentType := writer.FormDataContentType()
+	out, outContentType := rewriteOpenAIRequestModelNameForContent(contentType, buf.Bytes(), "public-audio", "upstream-audio")
+	if !strings.HasPrefix(outContentType, "multipart/form-data; boundary=") {
+		t.Fatalf("content type = %q", outContentType)
+	}
+	if got := openAIModelFromRequestBody(outContentType, out); got != "upstream-audio" {
+		t.Fatalf("rewritten model = %q", got)
+	}
+	if strings.Contains(string(out), "public-audio") {
+		t.Fatalf("old model leaked in multipart body: %s", string(out))
+	}
+}
+
 func TestConvertOpenAIChatRequestToGeminiGenerateContent(t *testing.T) {
 	body := []byte(`{"messages":[{"role":"system","content":"系统"},{"role":"user","content":"你好"}],"temperature":0.3,"max_tokens":64}`)
 	out, err := openAIChatRequestToGeminiGenerateContent(body)
