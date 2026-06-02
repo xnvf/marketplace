@@ -85,6 +85,10 @@ json_field() {
   python3 -c 'import json,sys; data=json.load(sys.stdin); print(data'"$1"')'
 }
 
+json_model_id() {
+  MODEL_NAME="$1" python3 -c 'import json,os,sys; data=json.load(sys.stdin); name=os.environ["MODEL_NAME"]; print(next(x["id"] for x in data.get("items", []) if x["name"] == name))'
+}
+
 require_status() {
   local want="$1"
   local got="$2"
@@ -350,14 +354,21 @@ matrix_models_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: applicatio
   -d "{\"models\":[\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"type\":\"text\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"unit_price\":0}" \
   "${base_url}/api/marketplace/models/import")"
 tmp_matrix_model_ids="$(printf '%s' "${matrix_models_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(" ".join(x["id"] for x in data.get("items", [])))')"
+matrix_embedding_id="$(printf '%s' "${matrix_models_json}" | json_model_id "${matrix_embedding}")"
+matrix_image_id="$(printf '%s' "${matrix_models_json}" | json_model_id "${matrix_image}")"
+matrix_audio_id="$(printf '%s' "${matrix_models_json}" | json_model_id "${matrix_audio}")"
+matrix_rerank_id="$(printf '%s' "${matrix_models_json}" | json_model_id "${matrix_rerank}")"
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
-  -d "{\"id\":\"$(printf '%s' "${matrix_models_json}" | MODEL_NAME="${matrix_image}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); print(next(x[\"id\"] for x in data.get(\"items\", []) if x[\"name\"]==os.environ[\"MODEL_NAME\"]))')\",\"name\":\"${matrix_image}\",\"display_name\":\"${matrix_image}\",\"upstream_model_name\":\"conformance-image\",\"type\":\"image\",\"billing_unit\":\"image\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
+  -d "{\"id\":\"${matrix_embedding_id}\",\"name\":\"${matrix_embedding}\",\"display_name\":\"${matrix_embedding}\",\"upstream_model_name\":\"conformance-embedding\",\"type\":\"embedding\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"enabled\":true}" \
   "${base_url}/api/marketplace/models/update" >/dev/null
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
-  -d "{\"id\":\"$(printf '%s' "${matrix_models_json}" | MODEL_NAME="${matrix_audio}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); print(next(x[\"id\"] for x in data.get(\"items\", []) if x[\"name\"]==os.environ[\"MODEL_NAME\"]))')\",\"name\":\"${matrix_audio}\",\"display_name\":\"${matrix_audio}\",\"upstream_model_name\":\"conformance-audio\",\"type\":\"audio\",\"billing_unit\":\"second\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
+  -d "{\"id\":\"${matrix_image_id}\",\"name\":\"${matrix_image}\",\"display_name\":\"${matrix_image}\",\"upstream_model_name\":\"conformance-image\",\"type\":\"image\",\"billing_unit\":\"image\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
   "${base_url}/api/marketplace/models/update" >/dev/null
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
-  -d "{\"id\":\"$(printf '%s' "${matrix_models_json}" | MODEL_NAME="${matrix_rerank}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); print(next(x[\"id\"] for x in data.get(\"items\", []) if x[\"name\"]==os.environ[\"MODEL_NAME\"]))')\",\"name\":\"${matrix_rerank}\",\"display_name\":\"${matrix_rerank}\",\"upstream_model_name\":\"conformance-rerank\",\"type\":\"rerank\",\"billing_unit\":\"request\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
+  -d "{\"id\":\"${matrix_audio_id}\",\"name\":\"${matrix_audio}\",\"display_name\":\"${matrix_audio}\",\"upstream_model_name\":\"conformance-audio\",\"type\":\"audio\",\"billing_unit\":\"second\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${matrix_rerank_id}\",\"name\":\"${matrix_rerank}\",\"display_name\":\"${matrix_rerank}\",\"upstream_model_name\":\"conformance-rerank\",\"type\":\"rerank\",\"billing_unit\":\"request\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
   "${base_url}/api/marketplace/models/update" >/dev/null
 matrix_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
   -d "{\"name\":\"conformance-endpoint-matrix-key\",\"model_allowlist\":[\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
