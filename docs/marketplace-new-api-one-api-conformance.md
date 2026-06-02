@@ -50,6 +50,7 @@
 - [x] 渠道 fetch-models 使用 provider adapter。
 - [x] 渠道 check 使用 provider adapter。
 - [x] 模型导入不覆盖已有价格。
+- [x] 模型资产治理覆盖：同名/展示名/别名冲突拒绝、`visibility_scope` 参与普通用户目录过滤、重复导入保留已有价格/成本/可见范围。
 - [x] 模型映射支持 alias/display/internal/upstream。
 - [x] mapping chain 和 cycle protection 单元测试。
 - [x] ability 表存在并参与候选渠道查询。

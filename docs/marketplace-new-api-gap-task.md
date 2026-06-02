@@ -55,7 +55,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T06 | 渠道检测 / 获取模型 | provider-specific model endpoint、auth、错误归一 | pass | 保持 OpenAI/Anthropic/Gemini/Ollama fake + CQYD live fetch/check |
 | T07 | 渠道状态 / 自动禁用 | unknown、enabled、manual、auto_disabled、circuit_open、cooldown | pass | 保持单 key 401 自动禁用、不可路由 404、多 key key-level 隔离、circuit cooldown 单元测试 |
 | T08 | Ability 能力索引 | group + model + channel + priority + weight 路由 | pass | 保持 ability 禁用/恢复端到端、group channel/model allowlist、priority/weight 单元测试 |
-| T09 | 模型资产治理 | 内部名、展示名、上游名、别名、能力、价格、可见范围 | partial | 补同名/别名冲突、可见范围、批量导入保留价格测试 |
+| T09 | 模型资产治理 | 内部名、展示名、上游名、别名、能力、价格、可见范围 | pass | 保持同名/展示名/别名冲突校验、可见范围过滤、重复导入保留价格/成本/可见范围 conformance |
 | T10 | 模型映射 | public model -> internal -> upstream，链式映射与环检测 | pass | 保持模型映射单元测试与 conformance |
 | T11 | `/v1/models` | 只返回 key/user group 可见且可路由模型 | pass | 保持普通 key 模型可见范围测试 |
 | T12 | `/v1/chat/completions` | OpenAI 兼容、stream、usage、错误格式、日志、计费 | pass | 保持非流式和 Anthropic/Gemini stream usage 结算 conformance |
