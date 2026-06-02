@@ -402,6 +402,30 @@ func TestNormalizeMarketplaceModelOperatingFields(t *testing.T) {
 	}
 }
 
+func TestValidateMarketplaceModelIdentityRejectsNameAndAliasConflicts(t *testing.T) {
+	existing := []shared.MarketplaceModel{
+		{ID: "m1", Name: "qwen", DisplayName: "Qwen", Aliases: []string{"chat-free"}},
+		{ID: "m2", Name: "gpt-4o", DisplayName: "GPT-4o", Aliases: []string{"chat-pro"}},
+	}
+	cases := []shared.MarketplaceModel{
+		{ID: "new", Name: "qwen"},
+		{ID: "new", Name: "chat-free"},
+		{ID: "new", Name: "new-model", Aliases: []string{"GPT-4o"}},
+		{ID: "new", Name: "new-model", Aliases: []string{"chat-pro"}},
+	}
+	for _, item := range cases {
+		if err := validateMarketplaceModelIdentity(existing, item); err == nil {
+			t.Fatalf("expected conflict for %#v", item)
+		}
+	}
+	if err := validateMarketplaceModelIdentity(existing, shared.MarketplaceModel{ID: "m1", Name: "qwen", DisplayName: "Qwen", Aliases: []string{"chat-free", "chat-qwen"}}); err != nil {
+		t.Fatalf("same model update should be allowed: %v", err)
+	}
+	if err := validateMarketplaceModelIdentity(existing, shared.MarketplaceModel{ID: "new", Name: "glm", DisplayName: "GLM", Aliases: []string{"chat-glm"}}); err != nil {
+		t.Fatalf("non-conflicting model rejected: %v", err)
+	}
+}
+
 func TestMarketplaceModelBatchRequestContract(t *testing.T) {
 	inputPrice := 0.01
 	outputPrice := 0.03
