@@ -576,6 +576,9 @@ class Handler(BaseHTTPRequestHandler):
             self._json(401, {"error":{"message":"invalid api key","type":"invalid_request_error"}})
             return
         if auth == "Bearer sk-good":
+            if self.path.rstrip("/") == "/v1/responses":
+                self._json(200, {"id":"resp-mock","object":"response","model":"conformance-response","output":[{"type":"message","content":[{"type":"output_text","text":"responses ok"}]}],"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}})
+                return
             if self.path.rstrip("/") == "/v1/completions":
                 self._json(200, {"id":"cmpl-mock","object":"text_completion","choices":[{"index":0,"text":"completion ok","finish_reason":"stop"}],"model":"conformance-completion","usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}})
                 return
@@ -819,25 +822,30 @@ echo "${ability_reenabled_json}" | python3 -c 'import json,sys; data=json.load(s
 
 matrix_suffix="$(date +%s)"
 matrix_completion="conformance-completion-${matrix_suffix}"
+matrix_response="conformance-response-${matrix_suffix}"
 matrix_embedding="conformance-embedding-${matrix_suffix}"
 matrix_image="conformance-image-${matrix_suffix}"
 matrix_audio="conformance-audio-${matrix_suffix}"
 matrix_rerank="conformance-rerank-${matrix_suffix}"
 matrix_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
-  -d "{\"name\":\"conformance-endpoint-matrix\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-good\",\"models\":[\"${matrix_completion}\",\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"model_mapping\":{\"${matrix_completion}\":\"conformance-completion\",\"${matrix_embedding}\":\"conformance-embedding\",\"${matrix_image}\":\"conformance-image\",\"${matrix_audio}\":\"conformance-audio\",\"${matrix_rerank}\":\"conformance-rerank\"},\"weight\":1,\"priority\":220,\"enabled\":true}" \
+  -d "{\"name\":\"conformance-endpoint-matrix\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-good\",\"models\":[\"${matrix_completion}\",\"${matrix_response}\",\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"model_mapping\":{\"${matrix_completion}\":\"conformance-completion\",\"${matrix_response}\":\"conformance-response\",\"${matrix_embedding}\":\"conformance-embedding\",\"${matrix_image}\":\"conformance-image\",\"${matrix_audio}\":\"conformance-audio\",\"${matrix_rerank}\":\"conformance-rerank\"},\"weight\":1,\"priority\":220,\"enabled\":true}" \
   "${base_url}/api/marketplace/channels")"
 tmp_matrix_channel_id="$(printf '%s' "${matrix_channel_json}" | json_field '["id"]')"
 matrix_models_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
-  -d "{\"models\":[\"${matrix_completion}\",\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"type\":\"text\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"unit_price\":0}" \
+  -d "{\"models\":[\"${matrix_completion}\",\"${matrix_response}\",\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"type\":\"text\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"unit_price\":0}" \
   "${base_url}/api/marketplace/models/import")"
 tmp_matrix_model_ids="$(printf '%s' "${matrix_models_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(" ".join(x["id"] for x in data.get("items", [])))')"
 matrix_completion_id="$(printf '%s' "${matrix_models_json}" | json_model_id "${matrix_completion}")"
+matrix_response_id="$(printf '%s' "${matrix_models_json}" | json_model_id "${matrix_response}")"
 matrix_embedding_id="$(printf '%s' "${matrix_models_json}" | json_model_id "${matrix_embedding}")"
 matrix_image_id="$(printf '%s' "${matrix_models_json}" | json_model_id "${matrix_image}")"
 matrix_audio_id="$(printf '%s' "${matrix_models_json}" | json_model_id "${matrix_audio}")"
 matrix_rerank_id="$(printf '%s' "${matrix_models_json}" | json_model_id "${matrix_rerank}")"
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
   -d "{\"id\":\"${matrix_completion_id}\",\"name\":\"${matrix_completion}\",\"display_name\":\"${matrix_completion}\",\"upstream_model_name\":\"conformance-completion\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${matrix_response_id}\",\"name\":\"${matrix_response}\",\"display_name\":\"${matrix_response}\",\"upstream_model_name\":\"conformance-response\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"enabled\":true}" \
   "${base_url}/api/marketplace/models/update" >/dev/null
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
   -d "{\"id\":\"${matrix_embedding_id}\",\"name\":\"${matrix_embedding}\",\"display_name\":\"${matrix_embedding}\",\"upstream_model_name\":\"conformance-embedding\",\"type\":\"embedding\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"enabled\":true}" \
@@ -852,7 +860,7 @@ curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
   -d "{\"id\":\"${matrix_rerank_id}\",\"name\":\"${matrix_rerank}\",\"display_name\":\"${matrix_rerank}\",\"upstream_model_name\":\"conformance-rerank\",\"type\":\"rerank\",\"billing_unit\":\"request\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
   "${base_url}/api/marketplace/models/update" >/dev/null
 matrix_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
-  -d "{\"name\":\"conformance-endpoint-matrix-key\",\"model_allowlist\":[\"${matrix_completion}\",\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
+  -d "{\"name\":\"conformance-endpoint-matrix-key\",\"model_allowlist\":[\"${matrix_completion}\",\"${matrix_response}\",\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
   "${base_url}/api/marketplace/keys")"
 tmp_matrix_key_id="$(printf '%s' "${matrix_key_json}" | json_field '["id"]')"
 matrix_key="$(printf '%s' "${matrix_key_json}" | json_field '["key_value"]')"
@@ -861,6 +869,12 @@ completion_json="$(curl -fsS -H "Authorization: Bearer ${matrix_key}" -H 'Conten
   -d "{\"model\":\"${matrix_completion}\",\"prompt\":\"complete this\",\"max_tokens\":8}" \
   "${base_url}/v1/completions")"
 echo "${completion_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"][0]["text"] == "completion ok" and data["usage"]["total_tokens"] == 5, data'
+
+response_json="$(curl -fsS -H "Authorization: Bearer ${matrix_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${matrix_response}\",\"input\":\"answer with responses api\"}" \
+  "${base_url}/v1/responses")"
+echo "${response_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["output"][0]["content"][0]["text"] == "responses ok" and data["usage"]["total_tokens"] == 7, data'
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/usage" | MATRIX_RESPONSE="${matrix_response}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); row=next((x for x in data if x.get("model")==os.environ["MATRIX_RESPONSE"]), None); assert row and row.get("prompt_tokens") == 3 and row.get("completion_tokens") == 4 and row.get("total_tokens") == 7, row or data[:5]'
 
 embedding_json="$(curl -fsS -H "Authorization: Bearer ${matrix_key}" -H 'Content-Type: application/json' \
   -d "{\"model\":\"${matrix_embedding}\",\"input\":\"hello\"}" \
