@@ -217,19 +217,21 @@ type marketplaceRechargeOrderCreateRequest struct {
 }
 
 type marketplacePlaygroundResult struct {
-	Model            string  `json:"model"`
-	Content          string  `json:"content"`
-	ChannelID        string  `json:"channel_id"`
-	ProviderID       string  `json:"provider_id"`
-	ElapsedMs        int64   `json:"elapsed_ms"`
-	PromptTokens     int     `json:"prompt_tokens"`
-	CompletionTokens int     `json:"completion_tokens"`
-	TotalTokens      int     `json:"total_tokens"`
-	TotalCost        float64 `json:"total_cost"`
-	TotalRevenue     float64 `json:"total_revenue"`
-	Stream           bool    `json:"stream"`
-	ToolTest         bool    `json:"tool_test"`
-	Raw              any     `json:"raw,omitempty"`
+	Model             string  `json:"model"`
+	Content           string  `json:"content"`
+	RequestID         string  `json:"request_id,omitempty"`
+	UpstreamRequestID string  `json:"upstream_request_id,omitempty"`
+	ChannelID         string  `json:"channel_id"`
+	ProviderID        string  `json:"provider_id"`
+	ElapsedMs         int64   `json:"elapsed_ms"`
+	PromptTokens      int     `json:"prompt_tokens"`
+	CompletionTokens  int     `json:"completion_tokens"`
+	TotalTokens       int     `json:"total_tokens"`
+	TotalCost         float64 `json:"total_cost"`
+	TotalRevenue      float64 `json:"total_revenue"`
+	Stream            bool    `json:"stream"`
+	ToolTest          bool    `json:"tool_test"`
+	Raw               any     `json:"raw,omitempty"`
 }
 
 type marketplacePlaygroundError struct {

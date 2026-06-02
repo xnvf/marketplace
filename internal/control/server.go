@@ -5486,15 +5486,17 @@ func (s *Server) handleMarketplacePlaygroundRun(w http.ResponseWriter, r *http.R
 		content = marketplacePlaygroundStreamContent(raw)
 	}
 	result := marketplacePlaygroundResult{
-		Model:            req.Model,
-		Content:          content,
-		ElapsedMs:        elapsed,
-		PromptTokens:     int(usage.PromptTokens),
-		CompletionTokens: int(usage.CompletionTokens),
-		TotalTokens:      int(usage.PromptTokens + usage.CompletionTokens),
-		Stream:           req.Stream,
-		ToolTest:         req.ToolTest,
-		Raw:              parsed,
+		Model:             req.Model,
+		Content:           content,
+		RequestID:         rec.Header().Get("X-Request-Id"),
+		UpstreamRequestID: firstNonEmpty(rec.Header().Get("X-Cqyd-Upstream-Request-Id"), proxyReq.Header.Get("X-Cqyd-Upstream-Request-Id")),
+		ElapsedMs:         elapsed,
+		PromptTokens:      int(usage.PromptTokens),
+		CompletionTokens:  int(usage.CompletionTokens),
+		TotalTokens:       int(usage.PromptTokens + usage.CompletionTokens),
+		Stream:            req.Stream,
+		ToolTest:          req.ToolTest,
+		Raw:               parsed,
 	}
 	usageRows, _ := s.store.ListMarketplaceUsage(r.Context(), ss.UserID)
 	for _, row := range usageRows {
