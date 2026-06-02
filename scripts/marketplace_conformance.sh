@@ -896,6 +896,18 @@ for row in hits:
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
   -d "{\"ids\":[\"${import_export_model_a_id}\",\"${import_export_model_b_id}\"],\"enabled\":true}" \
   "${base_url}/api/marketplace/models/batch" >/dev/null
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"models\":[\"${import_export_model_a}\"],\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":9.99,\"output_price_per_1k\":8.88,\"input_cost_per_1k\":7.77,\"output_cost_per_1k\":6.66,\"visibility_scope\":\"private\"}" \
+  "${base_url}/api/marketplace/models/import" >/dev/null
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/models" | MODEL_A="${import_export_model_a}" python3 -c '
+import json, os, sys
+row=next(x for x in json.load(sys.stdin) if x.get("name")==os.environ["MODEL_A"])
+assert abs(float(row.get("input_price_per_1k",0))-0.12)<1e-9, row
+assert abs(float(row.get("output_price_per_1k",0))-0.34)<1e-9, row
+assert abs(float(row.get("input_cost_per_1k",0))-0.003)<1e-9, row
+assert abs(float(row.get("output_cost_per_1k",0))-0.006)<1e-9, row
+assert row.get("visibility_scope")=="public", row
+'
 override_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
   -d "{\"name\":\"conformance-channel-overrides\",\"model_allowlist\":[\"${import_export_model_a}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
   "${base_url}/api/marketplace/keys")"
