@@ -395,6 +395,7 @@ func (s *Server) registerMarketplaceAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/marketplace/auth/register", s.handleMarketplaceRegister)
 	mux.HandleFunc("/api/marketplace/auth/password", s.authMktAPI(s.handleMarketplacePassword))
 	mux.HandleFunc("/api/marketplace/models", s.authMktAPI(s.handleMarketplaceModels))
+	mux.HandleFunc("/api/marketplace/models/export", s.authMktAdmin(s.handleMarketplaceModelExport))
 	mux.HandleFunc("/api/marketplace/models/import", s.authMktAdmin(s.handleMarketplaceModelImport))
 	mux.HandleFunc("/api/marketplace/models/mapping-test", s.authMktAdmin(s.handleMarketplaceModelMappingTest))
 	mux.HandleFunc("/api/marketplace/models/batch", s.authMktAdmin(s.handleMarketplaceModelBatch))
@@ -414,6 +415,8 @@ func (s *Server) registerMarketplaceAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/marketplace/stats", s.authMktAdmin(s.handleMarketplaceStats))
 	mux.HandleFunc("/api/marketplace/playground/run", s.authMktAPI(s.handleMarketplacePlaygroundRun))
 	mux.HandleFunc("/api/marketplace/channels", s.authMktAdmin(s.handleMarketplaceChannels))
+	mux.HandleFunc("/api/marketplace/channels/export", s.authMktAdmin(s.handleMarketplaceChannelExport))
+	mux.HandleFunc("/api/marketplace/channels/import", s.authMktAdmin(s.handleMarketplaceChannelImport))
 	mux.HandleFunc("/api/marketplace/channels/batch", s.authMktAdmin(s.handleMarketplaceChannelBatch))
 	mux.HandleFunc("/api/marketplace/channels/batch-check", s.authMktAdmin(s.handleMarketplaceChannelBatchCheck))
 	mux.HandleFunc("/api/marketplace/channels/sync-models", s.authMktAdmin(s.handleMarketplaceChannelSyncModels))
@@ -4716,6 +4719,40 @@ func (s *Server) handleMarketplaceModelBatch(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, map[string]any{"ok": true, "count": len(req.IDs)})
 }
 
+func marketplaceExportIDsFromRequest(r *http.Request) ([]string, error) {
+	ids := normalizeStringList(strings.Split(r.URL.Query().Get("ids"), ","))
+	if r.Method == http.MethodPost {
+		var req struct {
+			IDs []string `json:"ids"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && err != io.EOF {
+			return nil, err
+		}
+		if len(req.IDs) > 0 {
+			ids = normalizeStringList(req.IDs)
+		}
+	}
+	return ids, nil
+}
+
+func (s *Server) handleMarketplaceModelExport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "GET/POST only")
+		return
+	}
+	ids, err := marketplaceExportIDsFromRequest(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	items, err := s.store.ListMarketplaceModels(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, marketplaceModelExportPayload(items, ids))
+}
+
 func (s *Server) handleMarketplaceModelMappingTest(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "POST only")
@@ -5762,6 +5799,71 @@ func (s *Server) handleMarketplaceChannelCopy(w http.ResponseWriter, r *http.Req
 	}
 	cloned.APIKey = ""
 	writeJSON(w, cloned)
+}
+
+func (s *Server) handleMarketplaceChannelExport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "GET/POST only")
+		return
+	}
+	ids, err := marketplaceExportIDsFromRequest(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	list, err := s.store.ListMarketplaceChannels(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	full := make([]shared.MarketplaceChannel, 0, len(list))
+	for _, ch := range list {
+		item, err := s.store.GetMarketplaceChannel(r.Context(), ch.ID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		full = append(full, item)
+	}
+	writeJSON(w, marketplaceChannelExportPayload(full, ids))
+}
+
+func (s *Server) handleMarketplaceChannelImport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, "POST only")
+		return
+	}
+	var req marketplaceChannelImportRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	channels, err := buildMarketplaceChannelsForImport(req)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if len(channels) == 0 {
+		writeErr(w, http.StatusBadRequest, "channels is required")
+		return
+	}
+	imported := make([]shared.MarketplaceChannel, 0, len(channels))
+	for _, ch := range channels {
+		if _, err := s.store.CreateMissingMarketplaceModels(r.Context(), buildMarketplaceModelsFromChannelSync(ch, ch.Models)); err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to create marketplace model assets: "+err.Error())
+			return
+		}
+		created, err := s.store.CreateMarketplaceChannel(r.Context(), ch)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		created.APIKey = ""
+		created.APIKeys = nil
+		imported = append(imported, created)
+	}
+	s.logMarketplaceAudit(r.Context(), r, "marketplace.channel.import", "marketplace_channel", "batch", map[string]any{"count": len(imported)})
+	writeJSON(w, map[string]any{"items": imported, "total": len(imported)})
 }
 
 func (s *Server) handleMarketplaceChannelBatch(w http.ResponseWriter, r *http.Request) {

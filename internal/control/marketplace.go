@@ -51,6 +51,20 @@ type marketplaceModelBatchRequest struct {
 	VisibilityScope  string   `json:"visibility_scope"`
 }
 
+type marketplaceModelExportResponse struct {
+	Items []shared.MarketplaceModel `json:"items"`
+	Total int                       `json:"total"`
+}
+
+type marketplaceChannelImportRequest struct {
+	Channels []shared.MarketplaceChannel `json:"channels"`
+}
+
+type marketplaceChannelExportResponse struct {
+	Items []shared.MarketplaceChannel `json:"items"`
+	Total int                         `json:"total"`
+}
+
 type marketplaceRequestLogFilter struct {
 	UserID     string
 	Model      string
@@ -745,6 +759,28 @@ func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared
 	return out
 }
 
+func marketplaceModelExportPayload(items []shared.MarketplaceModel, ids []string) marketplaceModelExportResponse {
+	want := normalizeMarketplaceIDSet(ids)
+	out := make([]shared.MarketplaceModel, 0, len(items))
+	for _, item := range items {
+		if len(want) > 0 && !want[item.ID] && !want[item.Name] {
+			continue
+		}
+		item.ID = ""
+		item.ProviderID = ""
+		item.RateGroupID = ""
+		item.Provider = ""
+		item.RateGroup = ""
+		item.CreatedAt = ""
+		item.UpdatedAt = ""
+		item.AliasesJSON = ""
+		item.CapabilityTagsJSON = ""
+		item.DefaultParamsJSON = ""
+		out = append(out, item)
+	}
+	return marketplaceModelExportResponse{Items: out, Total: len(out)}
+}
+
 func buildMarketplaceModelsFromChannelSync(ch shared.MarketplaceChannel, names []string) []shared.MarketplaceModel {
 	names = normalizeStringList(names)
 	providerType := strings.ToLower(strings.TrimSpace(ch.ProviderType))
@@ -767,6 +803,86 @@ func buildMarketplaceModelsFromChannelSync(ch shared.MarketplaceChannel, names [
 		})
 	}
 	return out
+}
+
+func normalizeMarketplaceIDSet(ids []string) map[string]bool {
+	out := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+func buildMarketplaceChannelsForImport(req marketplaceChannelImportRequest) ([]shared.MarketplaceChannel, error) {
+	out := make([]shared.MarketplaceChannel, 0, len(req.Channels))
+	for _, ch := range req.Channels {
+		ch.ID = ""
+		ch.HealthStatus = ""
+		ch.ConsecutiveFailures = 0
+		ch.CircuitOpenUntil = time.Time{}
+		ch.LastError = ""
+		ch.LastHealthCheck = time.Time{}
+		ch.LastLatencyMs = 0
+		ch.SuccessCount = 0
+		ch.FailureCount = 0
+		ch.SuccessRate = 0
+		ch.FailureRate = 0
+		ch.LastBalance = 0
+		ch.LastBalanceCheckedAt = time.Time{}
+		ch.CreatedAt = time.Time{}
+		ch.UpdatedAt = time.Time{}
+		normalized, err := normalizeMarketplaceChannelPayload(ch, true)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, normalized)
+	}
+	return out, nil
+}
+
+func marketplaceChannelExportPayload(items []shared.MarketplaceChannel, ids []string) marketplaceChannelExportResponse {
+	want := normalizeMarketplaceIDSet(ids)
+	out := make([]shared.MarketplaceChannel, 0, len(items))
+	for _, item := range items {
+		if len(want) > 0 && !want[item.ID] && !want[item.Name] {
+			continue
+		}
+		item.ID = ""
+		item.APIKey = ""
+		item.APIKeys = nil
+		item.APIKeyStates = nil
+		item.APIKeySet = marketplaceChannelHasConfiguredSecret(item)
+		item.ModelsJSON = ""
+		item.ModelMappingJSON = ""
+		item.StatusCodeMappingJSON = ""
+		item.ParamOverrideJSON = ""
+		item.HeaderOverrideJSON = ""
+		item.TagsJSON = ""
+		item.ChannelInfo = shared.MarketplaceChannelInfo{}
+		item.HealthStatus = ""
+		item.ConsecutiveFailures = 0
+		item.CircuitOpenUntil = time.Time{}
+		item.LastError = ""
+		item.LastHealthCheck = time.Time{}
+		item.LastLatencyMs = 0
+		item.SuccessCount = 0
+		item.FailureCount = 0
+		item.SuccessRate = 0
+		item.FailureRate = 0
+		item.LastBalance = 0
+		item.LastBalanceCheckedAt = time.Time{}
+		item.CreatedAt = time.Time{}
+		item.UpdatedAt = time.Time{}
+		out = append(out, item)
+	}
+	return marketplaceChannelExportResponse{Items: out, Total: len(out)}
+}
+
+func marketplaceChannelHasConfiguredSecret(ch shared.MarketplaceChannel) bool {
+	return strings.TrimSpace(ch.APIKey) != "" || len(ch.APIKeys) > 0 || ch.APIKeySet
 }
 
 func buildMarketplaceModelsFetchRequest(providerType, baseURL, apiKey string) (*http.Request, error) {
