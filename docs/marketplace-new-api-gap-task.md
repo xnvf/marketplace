@@ -77,7 +77,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T27 | 请求日志 | request id、attempt/final、上游 id、渠道、provider、group、stream、重试、预扣、错误归因 | pass | 保持 attempt/final conformance；补时间范围筛选 |
 | T28 | 审计日志 | 管理操作、敏感字段脱敏、IP/user agent | partial | 补渠道 key、header override、param override 审计脱敏测试 |
 | T29 | 使用记录 / 账单 | 按用户/key/model/channel/date 聚合，CSV，利润 | pass | 保持账单明细聚合、CSV secret/内部 ID 脱敏、利润按收入减成本计算测试 |
-| T30 | 充值 / 兑换码 | 套餐、订单、确认、兑换码、回调 token | partial | 补普通用户下单、管理员确认、兑换码次数/过期测试 |
+| T30 | 充值 / 兑换码 | 套餐、订单、确认、兑换码、回调 token | pass | 保持普通用户下单、管理员确认入账且二次确认拒绝、兑换码次数/过期 conformance；回调 token 缺失拒绝单元测试 |
 | T31 | Playground | 首屏对话走同一网关，错误中文化，保留 request id | partial | 补 UI/API 一致性、stream、工具调用测试 |
 | T32 | 前端 IA / UI | 一级/二级层级、列表主视图 + 抽屉、筛选分页、按钮不换行、长 ID 不撑开 | partial | 用浏览器抽查 channels/models/playground/logs/account/billing/settings，并修明显问题 |
 | T33 | 前端静态资源和缓存 | 登录后不闪旧页，脚本版本和 no-cache 正确 | partial | 补资源版本检查和浏览器刷新验证 |
@@ -128,4 +128,4 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 
 ## 下一步领取
 
-Batch E 已完成余额并发预扣、模型 quota 预占/释放/结算、账单 CSV 脱敏和利润一致性。下一步继续 Batch E：充值/兑换码端到端。
+Batch E 已完成余额并发预扣、模型 quota 预占/释放/结算、账单 CSV 脱敏、利润一致性、充值/兑换码端到端。下一步进入 Batch F：前端产品测试。

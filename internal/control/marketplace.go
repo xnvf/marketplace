@@ -211,6 +211,11 @@ type marketplacePlaygroundRequest struct {
 	ToolTest     bool    `json:"tool_test"`
 }
 
+type marketplaceRechargeOrderCreateRequest struct {
+	PlanID        string `json:"plan_id"`
+	PaymentMethod string `json:"payment_method"`
+}
+
 type marketplacePlaygroundResult struct {
 	Model            string  `json:"model"`
 	Content          string  `json:"content"`

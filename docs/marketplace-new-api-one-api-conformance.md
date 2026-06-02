@@ -88,7 +88,7 @@
 - [x] 图片/音频/rerank 非 token 单位扣费 conformance。
 - [x] Anthropic/Gemini stream usage 结算 conformance。
 - [x] 账单 CSV secret/内部 ID 脱敏和利润一致性：CSV 不原样导出长内部 ID，账单明细 profit 按 total_revenue-total_cost 聚合。
-- [ ] 充值/兑换码端到端待补。
+- [x] 充值/兑换码端到端：普通用户下单、管理员确认入账且二次确认拒绝、兑换码次数上限和过期拒绝。
 
 ### Logs / Audit / Security
 
@@ -117,4 +117,4 @@ Batch D：端点矩阵和 Adapter。
 
 下一步：
 
-- Batch E：继续补充值/兑换码端到端。
+- Batch F：前端产品测试，覆盖 Playground、主要模块 IA/UI、登录后旧页面闪现与资源缓存。

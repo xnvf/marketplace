@@ -655,6 +655,16 @@ func TestMarketplaceRechargeCommercialContracts(t *testing.T) {
 	}
 }
 
+func TestMarketplaceRechargeOrderCreateRequestDecodesSnakeCase(t *testing.T) {
+	var req marketplaceRechargeOrderCreateRequest
+	if err := json.Unmarshal([]byte(`{"plan_id":"mktrp-1","payment_method":"manual"}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.PlanID != "mktrp-1" || req.PaymentMethod != "manual" {
+		t.Fatalf("request = %#v", req)
+	}
+}
+
 func TestMarketplaceRechargeCallbackRequiresIntegrationToken(t *testing.T) {
 	s := &Server{}
 	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/recharge/callback", strings.NewReader(`{"order_id":"mktro-1"}`))

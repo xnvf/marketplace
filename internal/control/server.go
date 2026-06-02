@@ -5187,7 +5187,7 @@ func (s *Server) handleMarketplaceRechargeOrders(w http.ResponseWriter, r *http.
 		}
 		writeJSON(w, items)
 	case http.MethodPost:
-		var req struct{ PlanID, PaymentMethod string }
+		var req marketplaceRechargeOrderCreateRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
