@@ -139,7 +139,6 @@ curl -fsS -c "${user_cookie_file}" \
   "${base_url}/api/marketplace/auth/login" >/dev/null
 for path in \
   "/api/marketplace/channels" \
-  "/api/marketplace/request-logs" \
   "/api/marketplace/system-settings" \
   "/api/marketplace/risk-settings" \
   "/api/marketplace/users" \
@@ -151,10 +150,11 @@ for path in \
   status="$(curl -sS -o /tmp/mkt-user-forbidden.json -w '%{http_code}' -b "${user_cookie_file}" "${base_url}${path}")"
   require_status "403" "${status}" "normal user forbidden ${path}"
 done
-for path in "/api/marketplace/models" "/api/marketplace/keys" "/api/marketplace/usage" "/api/marketplace/bills" "/api/marketplace/recharge/plans" "/api/marketplace/recharge/orders"; do
+for path in "/api/marketplace/models" "/api/marketplace/keys" "/api/marketplace/usage" "/api/marketplace/bills" "/api/marketplace/recharge/plans" "/api/marketplace/recharge/orders" "/api/marketplace/request-logs"; do
   status="$(curl -sS -o /tmp/mkt-user-allowed.json -w '%{http_code}' -b "${user_cookie_file}" "${base_url}${path}")"
   require_status "200" "${status}" "normal user allowed ${path}"
 done
+python3 -c 'import json; data=json.load(open("/tmp/mkt-user-allowed.json")); assert isinstance(data, list), data'
 
 fetch_payload="{\"base_url\":\"${upstream_base}\",\"api_key\":\"${upstream_key}\",\"provider_type\":\"openai\"}"
 fetch_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -d "${fetch_payload}" "${base_url}/api/marketplace/channels/fetch-models")"
