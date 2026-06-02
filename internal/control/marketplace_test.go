@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -1435,12 +1436,29 @@ func TestMarketplaceShouldRetryStatus(t *testing.T) {
 	}
 }
 
+func TestMarketplaceFrontendListsCommercialProviderTypes(t *testing.T) {
+	data, err := os.ReadFile("../../web/marketplace/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(data)
+	for _, provider := range []string{"openrouter", "deepseek", "moonshot", "tongyi", "zhipu", "volc", "cohere"} {
+		if !strings.Contains(body, "v:'"+provider+"'") {
+			t.Fatalf("channelProviderTypes missing %s", provider)
+		}
+	}
+}
+
 func TestMarketplaceProviderAdapterSelection(t *testing.T) {
 	cases := map[string]string{
 		"openai":     "openai",
 		"openrouter": "openai",
 		"deepseek":   "openai",
 		"moonshot":   "openai",
+		"tongyi":     "openai",
+		"zhipu":      "openai",
+		"volc":       "openai",
+		"cohere":     "openai",
 		"ollama":     "openai",
 		"anthropic":  "claude",
 		"claude":     "claude",
