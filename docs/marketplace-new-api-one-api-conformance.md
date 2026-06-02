@@ -55,8 +55,9 @@
 - [x] priority/weight 路由单元测试。
 - [x] 多 key 跳过 disabled key。
 - [x] 多 key auth failure isolation smoke。
-- [ ] 单 key 401 自动禁用、cooldown 后恢复的端到端 conformance 待补。
-- [ ] 渠道编辑不丢 key、多 key 状态保存待补。
+- [x] ability 禁用/恢复后 `/v1/models` 可见性和 chat 路由一致。
+- [x] 单 key 401 自动禁用、不可路由模型 404 端到端 conformance；cooldown 后恢复由 channel/key 单元测试覆盖。
+- [x] 渠道编辑不丢 key、多 key 状态保存 conformance。
 
 ### Auth / Users / Keys / Groups
 
@@ -107,12 +108,13 @@
 
 ## 下一批执行
 
-Batch C：渠道、Ability、多 Key。
+Batch D：端点矩阵和 Adapter。
 
-已完成：注册开关、邀请码必填/次数、默认用户组/余额、禁用用户、禁用 key、过期 key、IP allowlist、key model_allowlist、用户组 channel/model allowlist、用户组倍率、用户组 RPM/TPM、风控 IP 黑名单/敏感词/失败封禁。
+已完成：注册开关、邀请码必填/次数、默认用户组/余额、禁用用户、禁用 key、过期 key、IP allowlist、key model_allowlist、用户组 channel/model allowlist、用户组倍率、用户组 RPM/TPM、风控 IP 黑名单/敏感词/失败封禁、渠道编辑保密、多 key 状态保存、单 key 自动禁用、ability 禁用/恢复。
 
 下一步：
 
-- 渠道编辑不丢 key、多 key 状态保存。
-- 单 key 401 自动禁用、cooldown 恢复。
-- ability 同步、禁用后不可路由、权重路由端到端测试。
+- `/v1/completions` 端到端 conformance。
+- `/v1/responses` 路由和 OpenAI-style 错误。
+- Anthropic/Gemini stream 与错误归一。
+- 图片/音频非 token 单位计费。

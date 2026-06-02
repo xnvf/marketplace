@@ -52,10 +52,10 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T02 | 注册 / 邀请码 / 用户状态 | 注册配置、邀请码、禁用用户不可调用 | pass | 保持注册开关、邀请码、默认用户组/余额、禁用用户网关拒绝 conformance |
 | T03 | Token / API Key 生命周期 | 名称、过期、额度、RPM、TPM、IP、模型白名单、启停、最近使用 | pass | 保持禁用/过期/IP/model allowlist/quota/RPM/TPM conformance |
 | T04 | 用户组 | group 模型/渠道 allowlist、倍率、默认余额、RPM/TPM | pass | 保持用户组 model/channel allowlist、默认余额、倍率、组 RPM/TPM conformance |
-| T05 | 渠道创建 / 编辑 | 类型、BaseURL、Key、多 Key、模型、映射、状态码映射、参数/Header 覆盖 | partial | 补创建后编辑不丢 key、多 key 状态保存、覆盖参数生效测试 |
+| T05 | 渠道创建 / 编辑 | 类型、BaseURL、Key、多 Key、模型、映射、状态码映射、参数/Header 覆盖 | partial | 已覆盖渠道编辑不丢 key、多 key 状态保存；下一步补参数/Header 覆盖生效测试 |
 | T06 | 渠道检测 / 获取模型 | provider-specific model endpoint、auth、错误归一 | pass | 保持 OpenAI/Anthropic/Gemini/Ollama fake + CQYD live fetch/check |
-| T07 | 渠道状态 / 自动禁用 | unknown、enabled、manual、auto_disabled、circuit_open、cooldown | partial | 补 401/403 单 key 禁用、5xx/429 熔断、冷却恢复 conformance |
-| T08 | Ability 能力索引 | group + model + channel + priority + weight 路由 | partial | 补渠道/模型变更后 ability 同步、禁用后不可路由、权重路由测试 |
+| T07 | 渠道状态 / 自动禁用 | unknown、enabled、manual、auto_disabled、circuit_open、cooldown | pass | 保持单 key 401 自动禁用、不可路由 404、多 key key-level 隔离、circuit cooldown 单元测试 |
+| T08 | Ability 能力索引 | group + model + channel + priority + weight 路由 | pass | 保持 ability 禁用/恢复端到端、group channel/model allowlist、priority/weight 单元测试 |
 | T09 | 模型资产治理 | 内部名、展示名、上游名、别名、能力、价格、可见范围 | partial | 补同名/别名冲突、可见范围、批量导入保留价格测试 |
 | T10 | 模型映射 | public model -> internal -> upstream，链式映射与环检测 | pass | 保持模型映射单元测试与 conformance |
 | T11 | `/v1/models` | 只返回 key/user group 可见且可路由模型 | pass | 保持普通 key 模型可见范围测试 |
@@ -123,9 +123,9 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 ## 当前最近一次已知通过项
 
 - `go test ./cmd/marketplace ./internal/...` 通过。
-- `scripts/marketplace_conformance.sh` 通过，覆盖 CQYD live qwen3-4b、注册/邀请码/默认用户组、mock provider、endpoint matrix、quota/refund、多 key、用户组 model/channel allowlist、用户组倍率、RPM/TPM、风控 IP/敏感词/失败封禁、request log attempt/final。
+- `scripts/marketplace_conformance.sh` 通过，覆盖 CQYD live qwen3-4b、注册/邀请码/默认用户组、mock provider、endpoint matrix、quota/refund、多 key、单 key 自动禁用、ability 禁用/恢复、用户组 model/channel allowlist、用户组倍率、RPM/TPM、风控 IP/敏感词/失败封禁、request log attempt/final。
 - Marketplace 独立服务 `28083` 健康检查通过。
 
 ## 下一步领取
 
-进入 Batch C 渠道、Ability、多 Key：补渠道编辑不丢 key、多 Key 状态保存、单 key 401 自动禁用、cooldown 恢复、ability 同步和禁用路由测试。每补一个失败测试，先提交 RED，再修复并提交 GREEN。
+进入 Batch D 端点矩阵和 Adapter：补 completions、responses、图片/音频单位计费、Anthropic/Gemini stream/error、OpenAI-compatible 扩展 provider 测试。每补一个失败测试，先提交 RED，再修复并提交 GREEN。
