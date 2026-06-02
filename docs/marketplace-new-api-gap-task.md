@@ -74,7 +74,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T24 | 预扣 / 结算 / 退款 | 成功按实际结算，失败回补，免费模型不要求余额 | pass | 保持失败退款、非 token 单位扣费、Anthropic/Gemini stream usage 结算；余额并发 conformance 覆盖只允许一次预扣成功并进入上游 |
 | T25 | 模型 quota | 请求前估算拦截，成功后扣减，不足回滚 | pass | 已改为上游调用前原子预占 quota，上游失败释放，成功后按实际 usage 差额结算；conformance 覆盖并发请求只允许一次打到上游 |
 | T26 | RPM / TPM / 风控 | key/user/model/IP 限速、失败封禁、敏感词 | pass | 保持 key/user-group RPM/TPM、IP 黑名单、敏感词、失败次数封禁 conformance |
-| T27 | 请求日志 | request id、attempt/final、上游 id、渠道、provider、group、stream、重试、预扣、错误归因 | pass | 保持 attempt/final conformance；补时间范围筛选 |
+| T27 | 请求日志 | request id、attempt/final、上游 id、渠道、provider、group、stream、重试、预扣、错误归因 | pass | 保持 attempt/final、时间范围筛选、普通用户隔离 conformance |
 | T28 | 审计日志 | 管理操作、敏感字段脱敏、IP/user agent | pass | 已覆盖 Marketplace 独立审计接口、审计表初始化、渠道 create/update 的 key/header override/param override 脱敏端到端 |
 | T29 | 使用记录 / 账单 | 按用户/key/model/channel/date 聚合，CSV，利润 | pass | 保持账单明细聚合、CSV secret/内部 ID 脱敏、利润按收入减成本计算测试 |
 | T30 | 充值 / 兑换码 | 套餐、订单、确认、兑换码、回调 token | pass | 保持普通用户下单、管理员确认入账且二次确认拒绝、兑换码次数/过期 conformance；回调 token 缺失拒绝单元测试 |
@@ -129,4 +129,4 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 
 ## 下一步领取
 
-Batch F 已完成 T31、T32、T33；T35 批量导入导出 / 批量操作已完成；T28 审计日志脱敏端到端已完成。下一步继续 T27 请求日志时间范围筛选。
+Batch F 已完成 T31、T32、T33；T35 批量导入导出 / 批量操作已完成；T28 审计日志脱敏端到端已完成；T27 请求日志时间范围筛选已完成。下一步继续 CSV 导出脱敏和 index.html feature 拆分。
