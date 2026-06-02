@@ -483,6 +483,20 @@ PY
 )"
   curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/request-logs?request_id=${chat_request_id}&created_from=${future_from}&created_to=${future_to}&limit=10" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data == [], data'
   curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/request-logs?request_id=${chat_request_id}&created_from=${past_from}&created_to=${past_to}&limit=10" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data, data'
+  csv_channel_id="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/request-logs?request_id=${chat_request_id}&limit=10" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next((x.get("channel_id","") for x in data if x.get("phase")=="final"), ""))')"
+  csv_user_id="$(printf '%s' "${key_json}" | json_field '["user_id"]')"
+  bill_csv_file="$(mktemp)"
+  curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/bills?export=csv" > "${bill_csv_file}"
+  python3 - "${bill_csv_file}" "${csv_user_id}" "${tmp_key_id}" "${csv_channel_id}" <<'PY'
+import sys
+text=open(sys.argv[1], encoding="utf-8").read()
+if "date,user_id,username,key_id,model,channel_id,requests,total_tokens,total_cost,total_revenue,profit" not in text:
+    raise SystemExit(f"FAIL bill csv header missing: {text[:200]}")
+for leaked in sys.argv[2:]:
+    if leaked and leaked in text:
+        raise SystemExit(f"FAIL bill csv leaked identifier {leaked}: {text[:500]}")
+PY
+  rm -f "${bill_csv_file}"
 fi
 
 missing_status="$(curl -sS -o /tmp/mkt-missing-bearer.json -w '%{http_code}' -H 'Content-Type: application/json' \
