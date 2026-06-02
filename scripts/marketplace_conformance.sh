@@ -325,6 +325,69 @@ for path in "/api/marketplace/models" "/api/marketplace/keys" "/api/marketplace/
 done
 python3 -c 'import json; data=json.load(open("/tmp/mkt-user-allowed.json")); assert isinstance(data, list), data'
 
+commerce_suffix="$(date +%s)"
+recharge_plan_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance recharge ${commerce_suffix}\",\"description\":\"recharge conformance\",\"amount\":10,\"bonus_amount\":2,\"price\":9.9,\"currency\":\"CNY\",\"enabled\":true}" \
+  "${base_url}/api/marketplace/recharge/plans")"
+recharge_plan_id="$(printf '%s' "${recharge_plan_json}" | json_field '["id"]')"
+printf '%s' "${recharge_plan_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["credit_amount"] == 12 and data["status"] == "enabled", data'
+user_recharge_before="$(curl -fsS -b "${user_cookie_file}" "${base_url}/api/marketplace/auth/session" | json_field '["balance"]')"
+recharge_order_json="$(curl -fsS -b "${user_cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"plan_id\":\"${recharge_plan_id}\",\"payment_method\":\"manual\"}" \
+  "${base_url}/api/marketplace/recharge/orders")"
+recharge_order_id="$(printf '%s' "${recharge_order_json}" | json_field '["id"]')"
+printf '%s' "${recharge_order_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["status"] == "pending" and data["credit_amount"] == 12 and data["payment_method"] == "manual", data'
+curl -fsS -b "${user_cookie_file}" "${base_url}/api/marketplace/recharge/orders" | ORDER_ID="${recharge_order_id}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); assert any(x.get("id")==os.environ["ORDER_ID"] and x.get("status")=="pending" for x in data), data'
+confirmed_order_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X POST "${base_url}/api/marketplace/recharge/orders/${recharge_order_id}/confirm")"
+printf '%s' "${confirmed_order_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["status"] == "paid" and data.get("paid_at"), data'
+user_recharge_after="$(curl -fsS -b "${user_cookie_file}" "${base_url}/api/marketplace/auth/session" | json_field '["balance"]')"
+python3 - "${user_recharge_before}" "${user_recharge_after}" <<'PY'
+import sys
+before=float(sys.argv[1])
+after=float(sys.argv[2])
+if abs((after-before)-12) > 0.000001:
+    raise SystemExit(f"FAIL recharge balance delta: before={before} after={after}")
+PY
+reconfirm_status="$(curl -sS -o /tmp/mkt-recharge-reconfirm.json -w '%{http_code}' -b "${cookie_file}" -H 'Content-Type: application/json' -X POST "${base_url}/api/marketplace/recharge/orders/${recharge_order_id}/confirm")"
+require_status "400" "${reconfirm_status}" "recharge order double confirm rejected"
+
+redeem_code="RC-${commerce_suffix}"
+redeem_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"code\":\"${redeem_code}\",\"credit_amount\":3,\"max_uses\":1,\"enabled\":true}" \
+  "${base_url}/api/marketplace/redeem-codes")"
+printf '%s' "${redeem_json}" | REDEEM_CODE="${redeem_code}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); assert data["code"] == os.environ["REDEEM_CODE"] and data["max_uses"] == 1 and data["status"] == "enabled", data'
+redeem_before="$(curl -fsS -b "${user_cookie_file}" "${base_url}/api/marketplace/auth/session" | json_field '["balance"]')"
+redeem_tx_json="$(curl -fsS -b "${user_cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"code\":\"${redeem_code}\"}" \
+  "${base_url}/api/marketplace/redeem-codes")"
+printf '%s' "${redeem_tx_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["kind"] == "redeem" and data["amount"] == 3, data'
+redeem_after="$(curl -fsS -b "${user_cookie_file}" "${base_url}/api/marketplace/auth/session" | json_field '["balance"]')"
+python3 - "${redeem_before}" "${redeem_after}" <<'PY'
+import sys
+before=float(sys.argv[1])
+after=float(sys.argv[2])
+if abs((after-before)-3) > 0.000001:
+    raise SystemExit(f"FAIL redeem balance delta: before={before} after={after}")
+PY
+redeem_reuse_status="$(curl -sS -o /tmp/mkt-redeem-reuse.json -w '%{http_code}' -b "${user_cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"code\":\"${redeem_code}\"}" \
+  "${base_url}/api/marketplace/redeem-codes")"
+require_status "400" "${redeem_reuse_status}" "redeem max uses rejected"
+
+expired_redeem_code="RC-EXPIRED-${commerce_suffix}"
+expired_redeem_at="$(python3 - <<'PY'
+from datetime import datetime, timezone, timedelta
+print((datetime.now(timezone.utc)-timedelta(minutes=5)).isoformat())
+PY
+)"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"code\":\"${expired_redeem_code}\",\"credit_amount\":3,\"max_uses\":1,\"enabled\":true,\"expires_at\":\"${expired_redeem_at}\"}" \
+  "${base_url}/api/marketplace/redeem-codes" >/dev/null
+expired_redeem_status="$(curl -sS -o /tmp/mkt-redeem-expired.json -w '%{http_code}' -b "${user_cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"code\":\"${expired_redeem_code}\"}" \
+  "${base_url}/api/marketplace/redeem-codes")"
+require_status "400" "${expired_redeem_status}" "expired redeem rejected"
+
 fetch_payload="{\"base_url\":\"${upstream_base}\",\"api_key\":\"${upstream_key}\",\"provider_type\":\"openai\"}"
 fetch_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -d "${fetch_payload}" "${base_url}/api/marketplace/channels/fetch-models")"
 echo "${fetch_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["total"] >= 1 and data["url"].endswith("/v1/models"), data'
