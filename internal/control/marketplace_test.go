@@ -438,6 +438,8 @@ func TestMarketplaceModelBatchRequestContract(t *testing.T) {
 func TestMarketplacePlaygroundResultContract(t *testing.T) {
 	result := marketplacePlaygroundResult{
 		Model:             "gpt-4o",
+		KeyID:             "mktk-user",
+		KeyName:           "测试 Key",
 		RequestID:         "mktrq-play-1",
 		UpstreamRequestID: "upstream-42",
 		ChannelID:         "ch-fast",
@@ -445,21 +447,23 @@ func TestMarketplacePlaygroundResultContract(t *testing.T) {
 		PromptTokens:      11,
 		CompletionTokens:  7,
 		TotalTokens:       18,
-		TotalCost:         0.001,
-		TotalRevenue:      0.003,
+		Spend:             0.003,
 		Stream:            true,
 		ToolTest:          true,
 	}
-	if result.Model == "" || result.RequestID == "" || result.UpstreamRequestID == "" || result.ChannelID == "" || result.ElapsedMs <= 0 || result.TotalTokens != 18 || !result.Stream || !result.ToolTest {
+	if result.Model == "" || result.KeyID == "" || result.KeyName == "" || result.RequestID == "" || result.UpstreamRequestID == "" || result.ChannelID == "" || result.ElapsedMs <= 0 || result.TotalTokens != 18 || result.Spend <= 0 || !result.Stream || !result.ToolTest {
 		t.Fatalf("playground result contract = %#v", result)
 	}
 }
 
 func TestBuildMarketplacePlaygroundRequestIncludesToolsAndStream(t *testing.T) {
-	req := marketplacePlaygroundRequest{Model: "gpt-4o", SystemPrompt: "sys", Prompt: "hi", Temperature: 0.2, MaxTokens: 64, Stream: true, ToolTest: true}
+	req := marketplacePlaygroundRequest{Model: "gpt-4o", KeyID: "mktk-user", SystemPrompt: "sys", Prompt: "hi", Temperature: 0.2, MaxTokens: 64, Stream: true, ToolTest: true}
 	body := buildMarketplacePlaygroundRequestBody(req)
 	if !strings.Contains(string(body), `"stream":true`) || !strings.Contains(string(body), `"tools"`) || !strings.Contains(string(body), `"max_tokens":64`) {
 		t.Fatalf("body = %s", string(body))
+	}
+	if strings.Contains(string(body), "mktk-user") {
+		t.Fatalf("gateway request body leaked marketplace key id: %s", string(body))
 	}
 }
 
