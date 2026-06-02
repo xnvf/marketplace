@@ -1494,6 +1494,16 @@ func (a marketplaceAdapter) DefaultModels() []string {
 
 func (a marketplaceAdapter) ConvertRequest(targetPath string, body []byte, upstreamModel string) (string, []byte, error) {
 	targetPath = strings.TrimSpace(targetPath)
+	if strings.EqualFold(strings.TrimSpace(a.provider), "ollama") {
+		if targetPath != "/v1/chat/completions" {
+			return targetPath, body, nil
+		}
+		converted, err := openAIChatRequestToOllamaChat(body, upstreamModel)
+		if err != nil {
+			return targetPath, body, err
+		}
+		return "/api/chat", converted, nil
+	}
 	switch a.Name() {
 	case "claude":
 		if targetPath != "/v1/chat/completions" {
@@ -1547,6 +1557,16 @@ func (a marketplaceAdapter) RequestURL(baseURL, targetPath, apiKey string) strin
 }
 
 func (a marketplaceAdapter) ConvertResponseBody(targetPath string, body []byte, publicModel string) ([]byte, bool, error) {
+	if strings.EqualFold(strings.TrimSpace(a.provider), "ollama") {
+		if targetPath != "/api/chat" {
+			return body, false, nil
+		}
+		converted, err := ollamaChatResponseToOpenAIChat(body, publicModel)
+		if err != nil {
+			return body, false, err
+		}
+		return converted, true, nil
+	}
 	switch a.Name() {
 	case "claude":
 		if targetPath != "/v1/messages" {

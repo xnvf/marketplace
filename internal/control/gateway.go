@@ -1741,3 +1741,75 @@ func geminiFinishReason(reason string) string {
 		return "stop"
 	}
 }
+
+func openAIChatRequestToOllamaChat(body []byte, upstreamModel string) ([]byte, error) {
+	var req struct {
+		Messages    []map[string]any `json:"messages"`
+		Temperature *float64         `json:"temperature,omitempty"`
+		MaxTokens   int              `json:"max_tokens"`
+		Stream      bool             `json:"stream,omitempty"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		return nil, err
+	}
+	options := map[string]any{}
+	if req.Temperature != nil {
+		options["temperature"] = *req.Temperature
+	}
+	if req.MaxTokens > 0 {
+		options["num_predict"] = req.MaxTokens
+	}
+	out := map[string]any{
+		"model":    strings.TrimSpace(upstreamModel),
+		"messages": req.Messages,
+		"stream":   req.Stream,
+	}
+	if len(options) > 0 {
+		out["options"] = options
+	}
+	return json.Marshal(out)
+}
+
+func ollamaChatResponseToOpenAIChat(body []byte, publicModel string) ([]byte, error) {
+	var resp struct {
+		Model   string `json:"model"`
+		Message struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+		} `json:"message"`
+		Done            bool `json:"done"`
+		PromptEvalCount int  `json:"prompt_eval_count"`
+		EvalCount       int  `json:"eval_count"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, err
+	}
+	role := strings.TrimSpace(resp.Message.Role)
+	if role == "" {
+		role = "assistant"
+	}
+	finishReason := "stop"
+	if !resp.Done {
+		finishReason = "length"
+	}
+	out := map[string]any{
+		"id":      "chatcmpl-ollama",
+		"object":  "chat.completion",
+		"created": time.Now().Unix(),
+		"model":   publicModel,
+		"choices": []map[string]any{{
+			"index":         0,
+			"finish_reason": finishReason,
+			"message": map[string]any{
+				"role":    role,
+				"content": resp.Message.Content,
+			},
+		}},
+		"usage": map[string]any{
+			"prompt_tokens":     resp.PromptEvalCount,
+			"completion_tokens": resp.EvalCount,
+			"total_tokens":      resp.PromptEvalCount + resp.EvalCount,
+		},
+	}
+	return json.Marshal(out)
+}
