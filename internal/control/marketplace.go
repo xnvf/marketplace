@@ -1622,6 +1622,8 @@ func marketplaceAdapterForProvider(providerType string) marketplaceProviderAdapt
 		return newMarketplaceAdapter(provider, "gemini", "chat", "embedding")
 	case "cohere", "voyage":
 		return newMarketplaceAdapter(provider, "openai", "chat", "completion", "embedding", "rerank")
+	case "openrouter", "deepseek", "moonshot", "kimi", "tongyi", "qwen", "dashscope", "zhipu", "glm", "volc", "volcengine", "doubao":
+		return newMarketplaceAdapter(provider, "openai", "chat", "completion", "embedding", "image", "audio", "rerank", "responses")
 	case "ollama":
 		return newMarketplaceAdapter(provider, "openai", "chat", "completion", "embedding")
 	default:

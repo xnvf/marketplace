@@ -172,7 +172,7 @@ async function delProv(id){if(!confirm('删除?'))return;try{await A.d('/api/mar
 
 function selectedChannelIDs(){var boxes=document.querySelectorAll('[data-channel-select]:checked');return Array.prototype.map.call(boxes,function(b){return b.value})}
 function pct(v){return ((Number(v)||0)*100).toFixed(1)+'%'}
-function channelProviderTypes(){return[{v:'openai',l:'OpenAI'},{v:'openrouter',l:'OpenRouter'},{v:'anthropic',l:'Anthropic'},{v:'google',l:'Google / Gemini'},{v:'ollama',l:'Ollama'},{v:'custom',l:'自定义'}]}
+function channelProviderTypes(){return[{v:'openai',l:'OpenAI'},{v:'openrouter',l:'OpenRouter'},{v:'deepseek',l:'DeepSeek'},{v:'moonshot',l:'Moonshot / Kimi'},{v:'tongyi',l:'通义千问'},{v:'zhipu',l:'智谱 GLM'},{v:'volc',l:'火山 / 豆包'},{v:'cohere',l:'Cohere'},{v:'anthropic',l:'Anthropic'},{v:'google',l:'Google / Gemini'},{v:'ollama',l:'Ollama'},{v:'custom',l:'自定义'}]}
 function jsonPretty(v){if(!v||typeof v!=='object')return'';if(Array.isArray(v)&&!v.length)return'';if(!Array.isArray(v)&&!Object.keys(v).length)return'';try{return JSON.stringify(v,null,2)}catch(_){return''}}
 function channelKeyStats(c){var info=(c&&c.channel_info)||{},st=info.multi_key_status_list||{};return{total:info.multi_key_size||0,available:st.available||0,disabled:st.disabled||0}}
 function channelKeyStateSummary(c){var stats=channelKeyStats(c);if(!stats.total)return'';return'<span>Key '+stats.available+' / '+stats.total+' 可用</span>'+(stats.disabled?'<span class="warn-text">禁用 '+stats.disabled+'</span>':'')}

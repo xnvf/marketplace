@@ -972,13 +972,15 @@ provider_suffix="$(date +%s)"
 provider_claude="conformance-claude-${provider_suffix}"
 provider_gemini="conformance-gemini-${provider_suffix}"
 provider_ollama="conformance-ollama-${provider_suffix}"
+provider_commercial="conformance-commercial-${provider_suffix}"
 provider_models_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
-  -d "{\"models\":[\"${provider_claude}\",\"${provider_gemini}\",\"${provider_ollama}\"],\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"unit_price\":0}" \
+  -d "{\"models\":[\"${provider_claude}\",\"${provider_gemini}\",\"${provider_ollama}\",\"${provider_commercial}\"],\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"unit_price\":0}" \
   "${base_url}/api/marketplace/models/import")"
 tmp_provider_model_ids="$(printf '%s' "${provider_models_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(" ".join(x["id"] for x in data.get("items", [])))')"
 provider_claude_id="$(printf '%s' "${provider_models_json}" | json_model_id "${provider_claude}")"
 provider_gemini_id="$(printf '%s' "${provider_models_json}" | json_model_id "${provider_gemini}")"
 provider_ollama_id="$(printf '%s' "${provider_models_json}" | json_model_id "${provider_ollama}")"
+provider_commercial_id="$(printf '%s' "${provider_models_json}" | json_model_id "${provider_commercial}")"
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
   -d "{\"id\":\"${provider_claude_id}\",\"name\":\"${provider_claude}\",\"display_name\":\"${provider_claude}\",\"upstream_model_name\":\"conformance-claude\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"supports_stream\":true,\"enabled\":true}" \
   "${base_url}/api/marketplace/models/update" >/dev/null
@@ -987,6 +989,9 @@ curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
   "${base_url}/api/marketplace/models/update" >/dev/null
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
   -d "{\"id\":\"${provider_ollama_id}\",\"name\":\"${provider_ollama}\",\"display_name\":\"${provider_ollama}\",\"upstream_model_name\":\"conformance-ollama\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"supports_stream\":true,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${provider_commercial_id}\",\"name\":\"${provider_commercial}\",\"display_name\":\"${provider_commercial}\",\"upstream_model_name\":\"conformance-multikey\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"supports_stream\":true,\"enabled\":true}" \
   "${base_url}/api/marketplace/models/update" >/dev/null
 
 anthropic_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
@@ -998,13 +1003,17 @@ gemini_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: applicati
 ollama_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
   -d "{\"name\":\"conformance-ollama\",\"provider_type\":\"ollama\",\"base_url\":\"http://127.0.0.1:${mock_port}\",\"api_key\":\"ollama-fake-key\",\"models\":[\"${provider_ollama}\"],\"model_mapping\":{\"${provider_ollama}\":\"conformance-ollama\"},\"weight\":1,\"priority\":230,\"enabled\":true}" \
   "${base_url}/api/marketplace/channels")"
+commercial_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-deepseek-compatible\",\"provider_type\":\"deepseek\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-good\",\"models\":[\"${provider_commercial}\"],\"model_mapping\":{\"${provider_commercial}\":\"conformance-multikey\"},\"weight\":1,\"priority\":230,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
 anthropic_channel_id="$(printf '%s' "${anthropic_channel_json}" | json_field '["id"]')"
 gemini_channel_id="$(printf '%s' "${gemini_channel_json}" | json_field '["id"]')"
 ollama_channel_id="$(printf '%s' "${ollama_channel_json}" | json_field '["id"]')"
-tmp_provider_channel_ids="${anthropic_channel_id} ${gemini_channel_id} ${ollama_channel_id}"
+commercial_channel_id="$(printf '%s' "${commercial_channel_json}" | json_field '["id"]')"
+tmp_provider_channel_ids="${anthropic_channel_id} ${gemini_channel_id} ${ollama_channel_id} ${commercial_channel_id}"
 
 provider_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
-  -d "{\"name\":\"conformance-provider-key\",\"model_allowlist\":[\"${provider_claude}\",\"${provider_gemini}\",\"${provider_ollama}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
+  -d "{\"name\":\"conformance-provider-key\",\"model_allowlist\":[\"${provider_claude}\",\"${provider_gemini}\",\"${provider_ollama}\",\"${provider_commercial}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
   "${base_url}/api/marketplace/keys")"
 tmp_provider_key_id="$(printf '%s' "${provider_key_json}" | json_field '["id"]')"
 provider_key="$(printf '%s' "${provider_key_json}" | json_field '["key_value"]')"
@@ -1021,6 +1030,12 @@ ollama_fetch_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application
   -d "{\"base_url\":\"http://127.0.0.1:${mock_port}\",\"api_key\":\"ollama-fake-key\",\"provider_type\":\"ollama\"}" \
   "${base_url}/api/marketplace/channels/fetch-models")"
 echo "${ollama_fetch_json}" | grep -q 'conformance-ollama'
+for commercial_provider in openrouter deepseek moonshot tongyi zhipu volc cohere; do
+  commercial_fetch_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+    -d "{\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-good\",\"provider_type\":\"${commercial_provider}\"}" \
+    "${base_url}/api/marketplace/channels/fetch-models")"
+  echo "${commercial_fetch_json}" | grep -q 'conformance-multikey'
+done
 
 anthropic_json="$(curl -fsS -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \
   -d "{\"model\":\"${provider_claude}\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":16}" \
@@ -1034,6 +1049,10 @@ ollama_json="$(curl -fsS -H "Authorization: Bearer ${provider_key}" -H 'Content-
   -d "{\"model\":\"${provider_ollama}\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":16}" \
   "${base_url}/v1/chat/completions")"
 echo "${ollama_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"][0]["message"]["content"] == "ollama ok" and data["usage"]["total_tokens"] == 7, data'
+commercial_json="$(curl -fsS -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${provider_commercial}\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":16}" \
+  "${base_url}/v1/chat/completions")"
+echo "${commercial_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"][0]["message"]["content"] == "ok" and data["usage"]["total_tokens"] == 2, data'
 
 anthropic_stream_file="$(mktemp)"
 curl -fsS -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \

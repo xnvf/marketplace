@@ -70,7 +70,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T20 | Anthropic adapter | `/v1/messages` 模型/鉴权/请求响应转换/stream | pass | 保持 fake model fetch/chat/stream/error 归一 conformance |
 | T21 | Gemini adapter | generateContent 模型/鉴权/请求响应转换/stream/safety | pass | 保持 fake fetch/chat/error/stream/safety finish reason conformance |
 | T22 | Ollama adapter | `/api/tags`、`/api/chat` 与 OpenAI chat 转换 | pass | 保持 fake conformance |
-| T23 | 其他供应商 | OpenRouter、DeepSeek、Moonshot、通义、智谱、火山、Cohere | todo | 先做 OpenAI-compatible 类型能力测试与品牌/模型拉取逻辑 |
+| T23 | 其他供应商 | OpenRouter、DeepSeek、Moonshot、通义、智谱、火山、Cohere | pass | 保持商业 OpenAI-compatible 类型列表、模型拉取、DeepSeek-compatible fake 渠道调用 conformance |
 | T24 | 预扣 / 结算 / 退款 | 成功按实际结算，失败回补，免费模型不要求余额 | partial | 已覆盖失败退款与非 token 单位扣费；下一步补并发余额、stream usage 测试 |
 | T25 | 模型 quota | 请求前估算拦截，成功后扣减，不足回滚 | partial | 当前成功后扣减，需补预占/退款模型或明确事务测试 |
 | T26 | RPM / TPM / 风控 | key/user/model/IP 限速、失败封禁、敏感词 | pass | 保持 key/user-group RPM/TPM、IP 黑名单、敏感词、失败次数封禁 conformance |
@@ -128,4 +128,4 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 
 ## 下一步领取
 
-进入 Batch D 端点矩阵和 Adapter：补 completions、responses、图片/音频单位计费、Anthropic/Gemini stream/error、OpenAI-compatible 扩展 provider 测试。每补一个失败测试，先提交 RED，再修复并提交 GREEN。
+Batch D 端点矩阵和 Adapter 已覆盖 completions、responses、图片/音频/rerank 非 token 单位计费、Anthropic/Gemini stream/error/safety、OpenAI-compatible 扩展 provider。下一步进入 Batch E：计费、账单、充值。

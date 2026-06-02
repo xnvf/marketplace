@@ -42,7 +42,7 @@
 - [x] `/v1/audio/transcriptions` multipart fake endpoint matrix。
 - [x] `/v1/rerank` fake endpoint matrix，覆盖 request 单位计费、成本收入落账。
 - [ ] Anthropic/Gemini/Ollama real key live tests 暂不要求。
-- [ ] OpenRouter/DeepSeek/Moonshot/通义/智谱/火山/Cohere fake/provider-specific tests 待补。
+- [x] OpenRouter/DeepSeek/Moonshot/通义/智谱/火山/Cohere OpenAI-compatible fake model fetch；DeepSeek-compatible 渠道调用闭环。
 
 ### Channel / Ability / Routing
 
@@ -115,4 +115,4 @@ Batch D：端点矩阵和 Adapter。
 
 下一步：
 
-- OpenAI-compatible 扩展 provider fake/provider-specific tests。
+- Batch E：并发余额/配额一致性、stream usage 结算、账单 CSV 脱敏、充值/兑换码端到端。
