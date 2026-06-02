@@ -2250,6 +2250,19 @@ func marketplaceModelVisibleToAllowlist(resolved marketplaceModelMappingResoluti
 	return false
 }
 
+func marketplaceModelVisibleByScope(model shared.MarketplaceModel, resolved marketplaceModelMappingResolution, group shared.MarketplaceUserGroup) bool {
+	switch normalizeMarketplaceModelVisibility(model.VisibilityScope) {
+	case "public":
+		return true
+	case "group":
+		return group.ID != "" && group.Enabled && marketplaceModelVisibleToAllowlist(resolved, model.Aliases, group.ModelAllowlist)
+	case "private":
+		return false
+	default:
+		return true
+	}
+}
+
 func marketplaceModelsVisibleToKey(models []shared.MarketplaceModel, key shared.MarketplaceKey, group shared.MarketplaceUserGroup) []shared.MarketplaceModel {
 	out := make([]shared.MarketplaceModel, 0, len(models))
 	for _, model := range models {
@@ -2257,6 +2270,9 @@ func marketplaceModelsVisibleToKey(models []shared.MarketplaceModel, key shared.
 			continue
 		}
 		resolved := marketplaceModelMappingResolution{RequestedModel: model.Name, InternalModel: model.Name, DisplayModel: model.DisplayName, UpstreamModel: firstNonEmpty(model.UpstreamModelName, model.Name)}
+		if !marketplaceModelVisibleByScope(model, resolved, group) {
+			continue
+		}
 		if !marketplaceModelVisibleToAllowlist(resolved, model.Aliases, key.ModelAllowlist) {
 			continue
 		}

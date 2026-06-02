@@ -840,7 +840,7 @@ func TestMarketplaceModelCatalogRespectsVisibilityScope(t *testing.T) {
 	}
 	group := shared.MarketplaceUserGroup{ID: "grp", Enabled: true, ModelAllowlist: []string{"group-only"}}
 	groupVisible := marketplaceModelsVisibleToKey(models, shared.MarketplaceKey{}, group)
-	if len(groupVisible) != 2 || groupVisible[0].Name != "public" || groupVisible[1].Name != "group-only" {
+	if len(groupVisible) != 1 || groupVisible[0].Name != "group-only" {
 		t.Fatalf("group visible models = %#v", groupVisible)
 	}
 }
