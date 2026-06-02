@@ -402,7 +402,7 @@ func (s *Server) registerMarketplaceAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/marketplace/keys", s.authMktAPI(s.handleMarketplaceKeys))
 	mux.HandleFunc("/api/marketplace/keys/", s.authMktAPI(s.handleMarketplaceKeyByID))
 	mux.HandleFunc("/api/marketplace/usage", s.authMktAPI(s.handleMarketplaceUsage))
-	mux.HandleFunc("/api/marketplace/request-logs", s.authMktAdmin(s.handleMarketplaceRequestLogs))
+	mux.HandleFunc("/api/marketplace/request-logs", s.authMktAPI(s.handleMarketplaceRequestLogs))
 	mux.HandleFunc("/api/marketplace/risk-settings", s.authMktAdmin(s.handleMarketplaceRiskSettings))
 	mux.HandleFunc("/api/marketplace/system-settings", s.authMktAdmin(s.handleMarketplaceSystemSettings))
 	mux.HandleFunc("/api/marketplace/registration", s.authMktAdmin(s.handleMarketplaceRegistration))
@@ -4879,6 +4879,7 @@ func (s *Server) handleMarketplaceRequestLogs(w http.ResponseWriter, r *http.Req
 		writeErr(w, http.StatusMethodNotAllowed, "GET only")
 		return
 	}
+	ses := r.Context().Value(mktSessionKey).(marketplaceSession)
 	statusCode := 0
 	if v := strings.TrimSpace(r.URL.Query().Get("status_code")); v != "" {
 		statusCode = atoiSafe(v)
@@ -4890,8 +4891,12 @@ func (s *Server) handleMarketplaceRequestLogs(w http.ResponseWriter, r *http.Req
 		b := strings.EqualFold(v, "true") || v == "1" || strings.EqualFold(v, "yes")
 		stream = &b
 	}
+	userID := ses.UserID
+	if ses.IsAdmin {
+		userID = r.URL.Query().Get("user_id")
+	}
 	items, err := s.store.ListMarketplaceRequestLogs(r.Context(), shared.MarketplaceRequestLogFilter{
-		UserID: r.URL.Query().Get("user_id"), Model: r.URL.Query().Get("model"), ChannelID: r.URL.Query().Get("channel_id"), RequestID: r.URL.Query().Get("request_id"), ErrorType: r.URL.Query().Get("error_type"), Stream: stream, StatusCode: statusCode, Limit: limit, Offset: offset,
+		UserID: userID, Model: r.URL.Query().Get("model"), ChannelID: r.URL.Query().Get("channel_id"), RequestID: r.URL.Query().Get("request_id"), ErrorType: r.URL.Query().Get("error_type"), Stream: stream, StatusCode: statusCode, Limit: limit, Offset: offset,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
