@@ -51,6 +51,8 @@ tmp_group_user_ids=""
 tmp_group_ids=""
 tmp_group_channel_ids=""
 tmp_group_model_ids=""
+tmp_import_export_channel_ids=""
+tmp_import_export_model_ids=""
 tmp_registered_user_ids=""
 saved_registration_json=""
 saved_risk_json=""
@@ -198,6 +200,16 @@ cleanup() {
   fi
   if [[ -n "${tmp_group_model_ids}" ]]; then
     for model_id in ${tmp_group_model_ids}; do
+      curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${model_id}" >/dev/null || true
+    done
+  fi
+  if [[ -n "${tmp_import_export_channel_ids}" ]]; then
+    for channel_id in ${tmp_import_export_channel_ids}; do
+      curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${channel_id}" >/dev/null || true
+    done
+  fi
+  if [[ -n "${tmp_import_export_model_ids}" ]]; then
+    for model_id in ${tmp_import_export_model_ids}; do
       curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${model_id}" >/dev/null || true
     done
   fi
@@ -775,6 +787,93 @@ if [[ -z "${mock_port}" ]]; then
   echo "FAIL mock upstream did not start" >&2
   exit 1
 fi
+
+import_export_suffix="$(date +%s)"
+import_export_model_a="conformance-import-export-a-${import_export_suffix}"
+import_export_model_b="conformance-import-export-b-${import_export_suffix}"
+import_export_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-import-export\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-good\",\"api_keys\":[\"sk-good\",\"sk-backup\"],\"api_key_mode\":\"polling\",\"models\":[\"${import_export_model_a}\",\"${import_export_model_b}\"],\"model_mapping\":{\"${import_export_model_a}\":\"conformance-multikey\"},\"status_code_mapping\":{\"429\":503},\"param_override\":{\"temperature\":0.2},\"header_override\":{\"X-Conformance\":\"on\"},\"tags\":[\"conformance\",\"batch\"],\"weight\":2,\"priority\":217,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+import_export_channel_id="$(printf '%s' "${import_export_channel_json}" | json_field '["id"]')"
+tmp_import_export_channel_ids="${tmp_import_export_channel_ids} ${import_export_channel_id}"
+import_export_models_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"models\":[\"${import_export_model_a}\",\"${import_export_model_b}\"],\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0.011,\"output_price_per_1k\":0.022,\"input_cost_per_1k\":0.003,\"output_cost_per_1k\":0.006,\"capability_tags\":[\"chat\",\"batch\"],\"visibility_scope\":\"public\"}" \
+  "${base_url}/api/marketplace/models/import")"
+import_export_model_ids="$(printf '%s' "${import_export_models_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(" ".join(x["id"] for x in data.get("items", [])))')"
+tmp_import_export_model_ids="${tmp_import_export_model_ids} ${import_export_model_ids}"
+import_export_model_a_id="$(printf '%s' "${import_export_models_json}" | json_model_id "${import_export_model_a}")"
+import_export_model_b_id="$(printf '%s' "${import_export_models_json}" | json_model_id "${import_export_model_b}")"
+
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"ids\":[\"${import_export_model_a_id}\",\"${import_export_model_b_id}\"],\"enabled\":false,\"input_price_per_1k\":0.12,\"output_price_per_1k\":0.34}" \
+  "${base_url}/api/marketplace/models/batch" >/dev/null
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/models" | MODEL_A="${import_export_model_a}" MODEL_B="${import_export_model_b}" python3 -c '
+import json, os, sys
+rows=json.load(sys.stdin)
+want={os.environ["MODEL_A"], os.environ["MODEL_B"]}
+hits=[x for x in rows if x.get("name") in want]
+assert len(hits)==2, hits
+for row in hits:
+    assert row.get("enabled") is False, row
+    assert abs(float(row.get("input_price_per_1k",0))-0.12)<1e-9, row
+    assert abs(float(row.get("output_price_per_1k",0))-0.34)<1e-9, row
+'
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"ids\":[\"${import_export_model_a_id}\",\"${import_export_model_b_id}\"],\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/batch" >/dev/null
+
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"ids\":[\"${import_export_channel_id}\"],\"enabled\":false}" \
+  "${base_url}/api/marketplace/channels/batch" >/dev/null
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/channels" | CHANNEL_ID="${import_export_channel_id}" python3 -c 'import json,os,sys; rows=json.load(sys.stdin); row=next(x for x in rows if x["id"]==os.environ["CHANNEL_ID"]); assert row.get("enabled") is False and row.get("health_status")=="manually_disabled", row'
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"ids\":[\"${import_export_channel_id}\"],\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels/batch" >/dev/null
+
+models_export_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"ids\":[\"${import_export_model_a_id}\"]}" \
+  "${base_url}/api/marketplace/models/export")"
+printf '%s' "${models_export_json}" | MODEL_A="${import_export_model_a}" MODEL_B="${import_export_model_b}" python3 -c '
+import json, os, sys
+data=json.load(sys.stdin)
+assert data.get("total")==1 and len(data.get("items",[]))==1, data
+item=data["items"][0]
+assert item.get("name")==os.environ["MODEL_A"], item
+assert not item.get("id") and not item.get("provider_id") and not item.get("rate_group_id"), item
+assert os.environ["MODEL_B"] not in json.dumps(data), data
+'
+
+channels_export_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"ids\":[\"${import_export_channel_id}\"]}" \
+  "${base_url}/api/marketplace/channels/export")"
+printf '%s' "${channels_export_json}" | CHANNEL_NAME="conformance-import-export" python3 -c '
+import json, os, sys
+data=json.load(sys.stdin)
+text=json.dumps(data)
+for leaked in ("sk-good", "sk-backup"):
+    assert leaked not in text, text
+assert data.get("total")==1 and len(data.get("items",[]))==1, data
+item=data["items"][0]
+assert item.get("name")==os.environ["CHANNEL_NAME"], item
+assert not item.get("id") and not item.get("api_key") and not item.get("api_keys"), item
+assert item.get("api_key_set") is True, item
+assert item.get("model_mapping", {}).get(next(iter(item.get("model_mapping", {})), "")) == "conformance-multikey", item
+'
+
+imported_channel_name="conformance-import-export-copy-${import_export_suffix}"
+channel_import_json="$(printf '%s' "${channels_export_json}" | IMPORTED_CHANNEL_NAME="${imported_channel_name}" python3 -c '
+import json, os, sys
+data=json.load(sys.stdin)
+items=data.get("items", [])
+for item in items:
+    item["name"]=os.environ["IMPORTED_CHANNEL_NAME"]
+    item["api_key"]="sk-good"
+print(json.dumps({"channels": items}))
+' | curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' --data-binary @- "${base_url}/api/marketplace/channels/import")"
+imported_channel_id="$(printf '%s' "${channel_import_json}" | json_field '["items"][0]["id"]')"
+tmp_import_export_channel_ids="${tmp_import_export_channel_ids} ${imported_channel_id}"
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/channels" | IMPORTED_CHANNEL_ID="${imported_channel_id}" python3 -c 'import json,os,sys; rows=json.load(sys.stdin); row=next(x for x in rows if x["id"]==os.environ["IMPORTED_CHANNEL_ID"]); assert row.get("enabled") is True and row.get("api_key_set") is True and row.get("models"), row'
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/models" | MODEL_A="${import_export_model_a}" MODEL_B="${import_export_model_b}" python3 -c 'import json,os,sys; rows=json.load(sys.stdin); names={x.get("name") for x in rows}; assert os.environ["MODEL_A"] in names and os.environ["MODEL_B"] in names, names'
 
 concurrency_suffix="$(date +%s)"
 concurrency_model="conformance-concurrency-${concurrency_suffix}"

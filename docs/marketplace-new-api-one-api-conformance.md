@@ -13,7 +13,7 @@
 - `go test ./cmd/marketplace ./internal/...`
 - `go build -buildvcs=false -o /tmp/marketplace-standalone ./cmd/marketplace`
 - `curl -fsS http://127.0.0.1:28083/api/health`
-- `MARKETPLACE_ADMIN_PASSWORD='cqyd2026!' MARKETPLACE_UPSTREAM_BASE_URL='http://140.245.56.25:28080/v1' MARKETPLACE_UPSTREAM_API_KEY='cqy_svc_95d81fff6ef220915343a0a7' MARKETPLACE_TEST_MODEL='qwen3-4b' ./scripts/marketplace_conformance.sh`
+- `MARKETPLACE_ADMIN_PASSWORD='cqyd2026!' MARKETPLACE_UPSTREAM_BASE_URL='http://140.245.56.25:28080/v1' MARKETPLACE_UPSTREAM_API_KEY='<redacted>' MARKETPLACE_TEST_MODEL='qwen3-4b' ./scripts/marketplace_conformance.sh`
 - `/marketplace/` 静态文件已部署到 `28083`，`index.html`、CSS、JS 均返回 `no-store`，版本标记为 `20260602-batch-f`。
 
 ## 自动化覆盖摘要
@@ -60,6 +60,11 @@
 - [x] ability 禁用/恢复后 `/v1/models` 可见性和 chat 路由一致。
 - [x] 单 key 401 自动禁用、不可路由模型 404 端到端 conformance；cooldown 后恢复由 channel/key 单元测试覆盖。
 - [x] 渠道编辑不丢 key、多 key 状态保存 conformance。
+- [x] 模型批量启停/改价 conformance。
+- [x] 渠道批量启停 conformance。
+- [x] 模型导出支持筛选且不携带内部 provider/rate group ID。
+- [x] 渠道导出支持筛选且不泄露 API key / 多 key secret。
+- [x] 渠道导入闭环，导入后自动补缺模型资产并可继续参与路由治理。
 
 ### Auth / Users / Keys / Groups
 
@@ -115,8 +120,8 @@
 
 ## 下一批执行
 
-已完成：注册开关、邀请码必填/次数、默认用户组/余额、禁用用户、禁用 key、过期 key、IP allowlist、key model_allowlist、用户组 channel/model allowlist、用户组倍率、用户组 RPM/TPM、风控 IP 黑名单/敏感词、失败封禁、渠道编辑保密、多 key 状态保存、单 key 自动禁用、ability 禁用/恢复、Batch E 计费/账单/充值、Batch F Playground traceability 和静态缓存修复。
+已完成：注册开关、邀请码必填/次数、默认用户组/余额、禁用用户、禁用 key、过期 key、IP allowlist、key model_allowlist、用户组 channel/model allowlist、用户组倍率、用户组 RPM/TPM、风控 IP 黑名单/敏感词、失败封禁、渠道编辑保密、多 key 状态保存、单 key 自动禁用、ability 禁用/恢复、Batch E 计费/账单/充值、Batch F Playground traceability 和静态缓存修复、T35 批量导入导出 / 批量操作。
 
 下一步：
 
-- 继续 T35 批量导入导出 / 批量操作。
+- 继续 T28 审计日志脱敏端到端，或 T27 request logs 时间范围筛选。

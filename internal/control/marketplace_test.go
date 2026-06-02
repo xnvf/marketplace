@@ -1713,9 +1713,9 @@ func TestSortMarketplaceChannelsKeepsPriorityBeforeWeight(t *testing.T) {
 }
 
 func TestMarketplaceSecretRedactionCoversServiceAndBearerKeys(t *testing.T) {
-	input := "Authorization: Bearer cqyd-mkt-abcdefghijklmnopqrstuvwxyz api_key=sk-abcdefghijklmnopqrstuvwxyz token:cqy_svc_95d81fff6ef220915343a0a7"
+	input := "Authorization: Bearer cqyd-mkt-abcdefghijklmnopqrstuvwxyz api_key=sk-abcdefghijklmnopqrstuvwxyz token:cqy_svc_redactionfixture123456789"
 	redacted := redactMarketplaceSecretPatterns(input)
-	for _, leaked := range []string{"cqyd-mkt-abcdefghijklmnopqrstuvwxyz", "sk-abcdefghijklmnopqrstuvwxyz", "cqy_svc_95d81fff6ef220915343a0a7"} {
+	for _, leaked := range []string{"cqyd-mkt-abcdefghijklmnopqrstuvwxyz", "sk-abcdefghijklmnopqrstuvwxyz", "cqy_svc_redactionfixture123456789"} {
 		if strings.Contains(redacted, leaked) {
 			t.Fatalf("secret leaked in %q", redacted)
 		}
@@ -1768,14 +1768,14 @@ func TestNormalizeParamOverrideDropsSensitiveFieldsAndRedactsValues(t *testing.T
 
 func TestMarketplaceBillDetailsCSVRedactsDefensively(t *testing.T) {
 	items := []shared.MarketplaceBillDetail{{
-		Date: "2026-05-30", UserID: "mktu-95d81fff6ef2", Username: "alice", KeyID: "cqy_svc_95d81fff6ef220915343a0a7", Model: "gpt-4o", ChannelID: "mktc-95d81fff6ef2",
+		Date: "2026-05-30", UserID: "mktu-95d81fff6ef2", Username: "alice", KeyID: "cqy_svc_redactionfixture123456789", Model: "gpt-4o", ChannelID: "mktc-95d81fff6ef2",
 		Requests: 1, TotalTokens: 10,
 	}}
 	csvText, err := marketplaceBillDetailsCSV(items)
 	if err != nil {
 		t.Fatalf("csv: %v", err)
 	}
-	for _, leaked := range []string{"mktu-95d81fff6ef2", "cqy_svc_95d81fff6ef220915343a0a7", "mktc-95d81fff6ef2"} {
+	for _, leaked := range []string{"mktu-95d81fff6ef2", "cqy_svc_redactionfixture123456789", "mktc-95d81fff6ef2"} {
 		if strings.Contains(csvText, leaked) {
 			t.Fatalf("csv leaked secret in %s", csvText)
 		}

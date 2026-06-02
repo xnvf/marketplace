@@ -37,7 +37,7 @@ systemctl start marketplace
 curl -fsS http://127.0.0.1:28083/api/health
 MARKETPLACE_ADMIN_PASSWORD='cqyd2026!' \
 MARKETPLACE_UPSTREAM_BASE_URL='http://140.245.56.25:28080/v1' \
-MARKETPLACE_UPSTREAM_API_KEY='cqy_svc_95d81fff6ef220915343a0a7' \
+MARKETPLACE_UPSTREAM_API_KEY='<redacted>' \
 MARKETPLACE_TEST_MODEL='qwen3-4b' \
 ./scripts/marketplace_conformance.sh
 ```
@@ -82,7 +82,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T32 | 前端 IA / UI | 一级/二级层级、列表主视图 + 抽屉、筛选分页、按钮不换行、长 ID 不撑开 | pass | Chromium headless 已抽查 workbench/channels/pricing/playground/request-logs/account/bills/usage/system-settings：新版本生效、无旧页面文本、780px 下无文档级横向溢出；账户页和使用记录 layout hook 生效 |
 | T33 | 前端静态资源和缓存 | 登录后不闪旧页，脚本版本和 no-cache 正确 | pass | 已移除登录前 stats 探测脚本，静态版本升级到 20260602-batch-f，服务端 index/css/js 均返回 no-store |
 | T34 | 独立部署鲁棒性 | 独立 Marketplace 端口、老库迁移、服务重启、配置缺省 | pass | 保持独立启动迁移测试，避免再缺列 |
-| T35 | 数据导入导出 / 批量操作 | 批量渠道、批量模型、批量启停、导入导出 | todo | 对标 New API channel/model sync，补后端批量 API 测试 |
+| T35 | 数据导入导出 / 批量操作 | 批量渠道、批量模型、批量启停、导入导出 | pass | 已覆盖模型批量启停/改价、渠道批量启停、模型导出、渠道导出脱敏、渠道导入闭环和自动补模型资产 |
 
 ## 执行批次
 
@@ -124,9 +124,9 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 
 - `go test ./cmd/marketplace ./internal/...` 通过。
 - `bash -n scripts/marketplace_conformance.sh`、Marketplace 内联 JS `node --check`、`go build -buildvcs=false -o /tmp/marketplace-standalone ./cmd/marketplace` 通过。
-- `scripts/marketplace_conformance.sh` 通过，覆盖 CQYD live qwen3-4b、注册/邀请码/默认用户组、mock provider、endpoint matrix、quota/refund、多 key、单 key 自动禁用、ability 禁用/恢复、用户组 model/channel allowlist、用户组倍率、RPM/TPM、风控 IP/敏感词/失败封禁、request log attempt/final。
+- `scripts/marketplace_conformance.sh` 通过，覆盖 CQYD live qwen3-4b、注册/邀请码/默认用户组、mock provider、endpoint matrix、quota/refund、多 key、单 key 自动禁用、ability 禁用/恢复、用户组 model/channel allowlist、用户组倍率、RPM/TPM、风控 IP/敏感词/失败封禁、request log attempt/final、模型/渠道批量与导入导出。
 - Marketplace 独立服务 `28083` 已部署最新二进制和静态文件，健康检查通过；`/marketplace/`、`utility-first.css?v=20260602-batch-f`、`utility-ui.js?v=20260602-batch-f` 均返回 `Cache-Control: no-store, no-cache, must-revalidate, max-age=0`。
 
 ## 下一步领取
 
-Batch F 已完成 T31、T32、T33。下一步继续 T35 批量导入导出 / 批量操作。
+Batch F 已完成 T31、T32、T33；T35 批量导入导出 / 批量操作已完成。下一步继续 T28 审计日志脱敏端到端或 T27 请求日志时间范围筛选。
