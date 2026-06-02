@@ -39,8 +39,8 @@ func TestMarketplaceBalanceTotalDeltasDoNotTreatRefundAsRecharge(t *testing.T) {
 		{name: "manual recharge", kind: "recharge", amount: 100, wantRecharge: 100},
 		{name: "redeem credit", kind: "redeem", amount: 20, wantRecharge: 20},
 		{name: "admin positive adjust", kind: "adjust", amount: 5, wantRecharge: 5},
-		{name: "precharge refund", kind: "refund", amount: 0.37, wantRecharge: 0},
-		{name: "settlement refund", kind: "settle_refund", amount: 0.12, wantRecharge: 0},
+		{name: "precharge refund", kind: "refund", amount: 0.37, wantRecharge: 0, wantSpent: -0.37},
+		{name: "settlement refund", kind: "settle_refund", amount: 0.12, wantRecharge: 0, wantSpent: -0.12},
 		{name: "negative adjust is spend", kind: "adjust", amount: -1.5, wantSpent: 1.5},
 	}
 	for _, tt := range cases {
