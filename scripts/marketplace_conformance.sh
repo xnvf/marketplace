@@ -28,6 +28,10 @@ tmp_matrix_model_ids=""
 tmp_provider_key_id=""
 tmp_provider_channel_ids=""
 tmp_provider_model_ids=""
+tmp_disabled_key_id=""
+tmp_expired_key_id=""
+tmp_ip_key_id=""
+tmp_allow_key_id=""
 tmp_user_id=""
 
 cleanup() {
@@ -83,6 +87,18 @@ cleanup() {
     for model_id in ${tmp_provider_model_ids}; do
       curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${model_id}" >/dev/null || true
     done
+  fi
+  if [[ -n "${tmp_disabled_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_disabled_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_expired_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_expired_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_ip_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_ip_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_allow_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_allow_key_id}" >/dev/null || true
   fi
   if [[ -n "${tmp_user_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/users/${tmp_user_id}" >/dev/null || true
@@ -202,6 +218,76 @@ not_found_status="$(curl -sS -o /tmp/mkt-model-not-found.json -w '%{http_code}' 
   "${base_url}/v1/chat/completions")"
 require_status "404" "${not_found_status}" "model not found"
 grep -q 'model not found' /tmp/mkt-model-not-found.json
+
+disabled_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d '{"name":"conformance-disabled-key","token_quota":1000000,"rate_limit_per_min":60,"tpm":60000}' \
+  "${base_url}/api/marketplace/keys")"
+tmp_disabled_key_id="$(printf '%s' "${disabled_key_json}" | json_field '["id"]')"
+disabled_key="$(printf '%s' "${disabled_key_json}" | json_field '["key_value"]')"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d '{"name":"conformance-disabled-key","enabled":false,"token_quota":1000000,"rate_limit_per_min":60,"tpm":60000}' \
+  "${base_url}/api/marketplace/keys/${tmp_disabled_key_id}" >/dev/null
+disabled_key_status="$(curl -sS -o /tmp/mkt-disabled-key.json -w '%{http_code}' -H "Authorization: Bearer ${disabled_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+require_status "401" "${disabled_key_status}" "disabled key rejected"
+grep -q 'invalid key' /tmp/mkt-disabled-key.json
+
+expired_at="$(python3 - <<'PY'
+from datetime import datetime, timezone, timedelta
+print((datetime.now(timezone.utc)-timedelta(minutes=5)).isoformat())
+PY
+)"
+expired_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-expired-key\",\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000,\"expires_at\":\"${expired_at}\"}" \
+  "${base_url}/api/marketplace/keys")"
+tmp_expired_key_id="$(printf '%s' "${expired_key_json}" | json_field '["id"]')"
+expired_key="$(printf '%s' "${expired_key_json}" | json_field '["key_value"]')"
+expired_key_status="$(curl -sS -o /tmp/mkt-expired-key.json -w '%{http_code}' -H "Authorization: Bearer ${expired_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+require_status "403" "${expired_key_status}" "expired key rejected"
+grep -q 'key expired' /tmp/mkt-expired-key.json
+
+ip_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d '{"name":"conformance-ip-key","ip_allowlist":["203.0.113.9"],"token_quota":1000000,"rate_limit_per_min":60,"tpm":60000}' \
+  "${base_url}/api/marketplace/keys")"
+tmp_ip_key_id="$(printf '%s' "${ip_key_json}" | json_field '["id"]')"
+ip_key="$(printf '%s' "${ip_key_json}" | json_field '["key_value"]')"
+ip_key_status="$(curl -sS -o /tmp/mkt-ip-key.json -w '%{http_code}' -H "Authorization: Bearer ${ip_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+require_status "403" "${ip_key_status}" "ip allowlist rejected"
+grep -q 'ip not allowed' /tmp/mkt-ip-key.json
+
+allow_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d '{"name":"conformance-allow-key","model_allowlist":["not-the-live-model"],"token_quota":1000000,"rate_limit_per_min":60,"tpm":60000}' \
+  "${base_url}/api/marketplace/keys")"
+tmp_allow_key_id="$(printf '%s' "${allow_key_json}" | json_field '["id"]')"
+allow_key="$(printf '%s' "${allow_key_json}" | json_field '["key_value"]')"
+allow_key_status="$(curl -sS -o /tmp/mkt-allow-key.json -w '%{http_code}' -H "Authorization: Bearer ${allow_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+require_status "403" "${allow_key_status}" "model allowlist rejected"
+grep -q 'model not allowed' /tmp/mkt-allow-key.json
+
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${tmp_user_id}\",\"username\":\"${normal_user}\",\"display_name\":\"Conformance User\",\"disabled\":true}" \
+  "${base_url}/api/marketplace/users/${tmp_user_id}" >/dev/null
+disabled_user_key_json="$(curl -fsS -b "${user_cookie_file}" -H 'Content-Type: application/json' \
+  -d '{"name":"conformance-disabled-user-key","token_quota":1000000,"rate_limit_per_min":60,"tpm":60000}' \
+  "${base_url}/api/marketplace/keys")"
+disabled_user_key_id="$(printf '%s' "${disabled_user_key_json}" | json_field '["id"]')"
+disabled_user_key="$(printf '%s' "${disabled_user_key_json}" | json_field '["key_value"]')"
+disabled_user_status="$(curl -sS -o /tmp/mkt-disabled-user.json -w '%{http_code}' -H "Authorization: Bearer ${disabled_user_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+require_status "403" "${disabled_user_status}" "disabled user rejected"
+grep -q 'marketplace user disabled' /tmp/mkt-disabled-user.json
+curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${disabled_user_key_id}" >/dev/null || true
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${tmp_user_id}\",\"username\":\"${normal_user}\",\"display_name\":\"Conformance User\",\"disabled\":false}" \
+  "${base_url}/api/marketplace/users/${tmp_user_id}" >/dev/null
 
 small_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
   -d '{"name":"conformance-small-quota","token_quota":1,"rate_limit_per_min":60,"tpm":60000}' \
