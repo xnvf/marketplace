@@ -134,6 +134,22 @@ func (s *Store) initMarketplacePostgres(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_operation_logs_created ON operation_logs (created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_operation_logs_user ON operation_logs (user_id, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_operation_logs_module ON operation_logs (module, created_at DESC)`,
+		`CREATE TABLE IF NOT EXISTS audit_events (
+			id BIGSERIAL PRIMARY KEY,
+			user_id TEXT NOT NULL DEFAULT '',
+			role TEXT NOT NULL DEFAULT '',
+			action TEXT NOT NULL,
+			resource_type TEXT NOT NULL,
+			resource_id TEXT NOT NULL DEFAULT '',
+			detail_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+			source_ip TEXT NOT NULL DEFAULT '',
+			user_agent TEXT NOT NULL DEFAULT '',
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_events_resource ON audit_events (resource_type, resource_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_events_user ON audit_events (user_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_events_role ON audit_events (role, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_events_created ON audit_events (created_at DESC)`,
 		`CREATE TABLE IF NOT EXISTS marketplace_users (
 			id TEXT PRIMARY KEY,
 			username TEXT NOT NULL UNIQUE,
@@ -4177,6 +4193,29 @@ func (s *Store) ListAuditEvents(ctx context.Context, limit, offset int) ([]share
 	rows, err := s.pg.QueryContext(ctx, `
 		SELECT id, user_id, role, action, resource_type, resource_id, COALESCE(detail_json::text, '{}'), source_ip, user_agent, created_at
 		FROM audit_events ORDER BY created_at DESC LIMIT $1 OFFSET $2`, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []shared.AuditEvent
+	for rows.Next() {
+		var e shared.AuditEvent
+		if err := rows.Scan(&e.ID, &e.UserID, &e.Role, &e.Action, &e.ResourceType, &e.ResourceID, &e.DetailJSON, &e.SourceIP, &e.UserAgent, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListAuditEventsByRole(ctx context.Context, role string, limit, offset int) ([]shared.AuditEvent, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	role = strings.TrimSpace(role)
+	rows, err := s.pg.QueryContext(ctx, `
+		SELECT id, user_id, role, action, resource_type, resource_id, COALESCE(detail_json::text, '{}'), source_ip, user_agent, created_at
+		FROM audit_events WHERE role=$3 ORDER BY created_at DESC LIMIT $1 OFFSET $2`, limit, offset, role)
 	if err != nil {
 		return nil, err
 	}

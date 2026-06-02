@@ -404,6 +404,7 @@ func (s *Server) registerMarketplaceAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/marketplace/keys/", s.authMktAPI(s.handleMarketplaceKeyByID))
 	mux.HandleFunc("/api/marketplace/usage", s.authMktAPI(s.handleMarketplaceUsage))
 	mux.HandleFunc("/api/marketplace/request-logs", s.authMktAPI(s.handleMarketplaceRequestLogs))
+	mux.HandleFunc("/api/marketplace/audit-events", s.authMktAdmin(s.handleMarketplaceAuditEvents))
 	mux.HandleFunc("/api/marketplace/risk-settings", s.authMktAdmin(s.handleMarketplaceRiskSettings))
 	mux.HandleFunc("/api/marketplace/system-settings", s.authMktAdmin(s.handleMarketplaceSystemSettings))
 	mux.HandleFunc("/api/marketplace/registration", s.authMktAdmin(s.handleMarketplaceRegistration))
@@ -4950,6 +4951,24 @@ func (s *Server) handleMarketplaceRequestLogs(w http.ResponseWriter, r *http.Req
 	writeJSON(w, items)
 }
 
+func (s *Server) handleMarketplaceAuditEvents(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "GET only")
+		return
+	}
+	limit := atoiSafe(r.URL.Query().Get("limit"))
+	offset := atoiSafe(r.URL.Query().Get("offset"))
+	items, err := s.store.ListAuditEventsByRole(r.Context(), "marketplace", limit, offset)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if items == nil {
+		items = []shared.AuditEvent{}
+	}
+	writeJSON(w, items)
+}
+
 func (s *Server) handleMarketplaceUsage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		writeErr(w, http.StatusMethodNotAllowed, "GET only")
@@ -5703,6 +5722,7 @@ func (s *Server) handleMarketplaceChannels(w http.ResponseWriter, r *http.Reques
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		s.logMarketplaceAudit(r.Context(), r, "marketplace.channel.create", "marketplace_channel", created.ID, marketplaceChannelAuditDetail(c))
 		writeJSON(w, created)
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "GET/POST only")
@@ -5773,7 +5793,7 @@ func (s *Server) handleMarketplaceChannelByID(w http.ResponseWriter, r *http.Req
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.logMarketplaceAudit(r.Context(), r, "marketplace.channel.update", "marketplace_channel", id, map[string]any{"enabled": c.Enabled, "health_status": c.HealthStatus, "weight": c.Weight, "priority": c.Priority})
+		s.logMarketplaceAudit(r.Context(), r, "marketplace.channel.update", "marketplace_channel", id, marketplaceChannelAuditDetail(c))
 		writeJSON(w, map[string]any{"ok": true})
 	case http.MethodDelete:
 		if err := s.store.DeleteMarketplaceChannel(r.Context(), id); err != nil {

@@ -238,7 +238,7 @@ function pgAuditLogs(){
   var rows=items.length?items.map(function(x){var detail=String(x.detail_json||'{}');return'<tr><td class="mono">'+esc(x.created_at||'')+'</td><td>'+displayID(x.user_id,10)+'</td><td>'+bd(x.action||'--')+'</td><td>'+esc(x.resource_type||'')+'</td><td>'+displayID(x.resource_id,10)+'</td><td class="audit-detail"><code title="'+esc(detail)+'">'+esc(sh(detail,140))+'</code></td><td>'+esc(x.source_ip||'')+'</td></tr>'}).join(''):'<tr><td colspan="7">'+em('暂无 Marketplace 审计记录')+'</td></tr>';
   return'<div class="page"><div class="card"><div class="card-hd"><h3>审计日志</h3><button class="btn btn-p btn-xs" onclick="loadAuditLogs(S.auditOffset||0)">刷新</button></div><div class="card-bd np"><div class="tw"><table class="ops-table"><thead><tr><th>时间</th><th>操作人</th><th>动作</th><th>资源</th><th>资源 ID</th><th>详情</th><th>IP</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="pager"><div class="pager-info">第 '+(Math.floor((S.auditOffset||0)/100)+1)+' 页</div><div class="pager-actions"><button class="btn btn-xs" onclick="loadAuditLogs(Math.max((S.auditOffset||0)-100,0))">上一页</button><button class="btn btn-xs" onclick="loadAuditLogs((S.auditOffset||0)+100)">下一页</button></div></div></div></div></div>'
 }
-async function loadAuditLogs(offset){try{S.auditOffset=offset||0;S.auditLogs=await A.g('/api/admin/audit-events?limit=100&offset='+S.auditOffset)||[];r()}catch(er){msg(er.message,'e')}}
+async function loadAuditLogs(offset){try{S.auditOffset=offset||0;S.auditLogs=await A.g('/api/marketplace/audit-events?limit=100&offset='+S.auditOffset)||[];r()}catch(er){msg(er.message,'e')}}
 
 function pgRecharge(){
   var plans=S.rechargePlans||[], orders=S.rechargeOrders||[], codes=S.redeemCodes||[];

@@ -89,6 +89,28 @@ func marketplaceAuditEvent(action, resourceType, resourceID string, detail map[s
 	return shared.AuditEvent{Action: strings.TrimSpace(action), ResourceType: strings.TrimSpace(resourceType), ResourceID: strings.TrimSpace(resourceID), DetailJSON: string(body)}
 }
 
+func marketplaceChannelAuditDetail(c shared.MarketplaceChannel) map[string]any {
+	return map[string]any{
+		"name":                c.Name,
+		"provider_type":       c.ProviderType,
+		"base_url":            c.BaseURL,
+		"api_key":             c.APIKey,
+		"api_keys":            c.APIKeys,
+		"api_key_set":         marketplaceChannelHasConfiguredSecret(c),
+		"api_key_mode":        c.APIKeyMode,
+		"models":              c.Models,
+		"model_mapping":       c.ModelMapping,
+		"status_code_mapping": c.StatusCodeMapping,
+		"param_override":      c.ParamOverride,
+		"header_override":     c.HeaderOverride,
+		"tags":                c.Tags,
+		"enabled":             c.Enabled,
+		"health_status":       c.HealthStatus,
+		"weight":              c.Weight,
+		"priority":            c.Priority,
+	}
+}
+
 func maskMarketplaceSecret(value string) string {
 	value = strings.TrimSpace(value)
 	if value == "" {
@@ -147,10 +169,26 @@ func sanitizeMarketplaceAuditDetail(value any) any {
 			out[key] = sanitizeMarketplaceAuditDetail(val)
 		}
 		return out
+	case map[string]string:
+		out := make(map[string]any, len(v))
+		for key, val := range v {
+			if isMarketplaceSensitiveField(key) {
+				out[key] = "[REDACTED]"
+				continue
+			}
+			out[key] = sanitizeMarketplaceAuditDetail(val)
+		}
+		return out
 	case []any:
 		out := make([]any, 0, len(v))
 		for _, item := range v {
 			out = append(out, sanitizeMarketplaceAuditDetail(item))
+		}
+		return out
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			out = append(out, redactMarketplaceSecretPatterns(item))
 		}
 		return out
 	case []map[string]any:
@@ -209,7 +247,7 @@ func isMarketplaceSensitiveField(field string) bool {
 	name := strings.ToLower(strings.TrimSpace(field))
 	name = strings.ReplaceAll(name, "-", "_")
 	switch name {
-	case "api_key", "apikey", "authorization", "auth", "password", "secret", "key", "key_value", "token", "access_token", "refresh_token":
+	case "api_key", "api_keys", "apikey", "authorization", "auth", "password", "secret", "key", "key_value", "token", "access_token", "refresh_token":
 		return true
 	}
 	return strings.HasSuffix(name, "_api_key") || strings.HasSuffix(name, "_secret") || strings.HasSuffix(name, "_token")
