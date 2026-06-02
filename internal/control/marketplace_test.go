@@ -724,6 +724,48 @@ func TestDecodeMarketplaceModelCreateRequestDefaultsUsableModel(t *testing.T) {
 	}
 }
 
+func TestDecodeMarketplaceModelCreateRequestAcceptsPerMillionPrices(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/models", strings.NewReader(`{"name":"qwen3-4b","input_price_per_million":2,"output_price_per_million":4,"input_cost_per_million":1,"output_cost_per_million":2}`))
+	model, err := decodeMarketplaceModelCreateRequest(req)
+	if err != nil {
+		t.Fatalf("decodeMarketplaceModelCreateRequest: %v", err)
+	}
+	if !almostEqual(model.InputPricePer1K, 0.002) || !almostEqual(model.OutputPricePer1K, 0.004) || !almostEqual(model.InputCostPer1K, 0.001) || !almostEqual(model.OutputCostPer1K, 0.002) {
+		t.Fatalf("per-million prices were not converted to per-1k storage units: %#v", model)
+	}
+}
+
+func TestBuildMarketplaceModelsForImportAcceptsPerMillionPrices(t *testing.T) {
+	models := buildMarketplaceModelsForImport(marketplaceModelImportRequest{
+		Models:                 []string{"qwen3-4b"},
+		InputPricePerMillion:   2,
+		OutputPricePerMillion:  4,
+		InputCostPerMillion:    1,
+		OutputCostPerMillion:   2,
+	})
+	if len(models) != 1 {
+		t.Fatalf("models = %#v", models)
+	}
+	model := models[0]
+	if !almostEqual(model.InputPricePer1K, 0.002) || !almostEqual(model.OutputPricePer1K, 0.004) || !almostEqual(model.InputCostPer1K, 0.001) || !almostEqual(model.OutputCostPer1K, 0.002) {
+		t.Fatalf("import per-million prices were not converted: %#v", model)
+	}
+}
+
+func TestMarketplaceModelBatchRequestAcceptsPerMillionPrices(t *testing.T) {
+	var req marketplaceModelBatchRequest
+	if err := json.Unmarshal([]byte(`{"ids":["m1"],"input_price_per_million":2,"output_price_per_million":4,"input_cost_per_million":1,"output_cost_per_million":2}`), &req); err != nil {
+		t.Fatalf("unmarshal batch: %v", err)
+	}
+	patch := marketplaceModelBatchPatch(req)
+	if patch.InputPricePer1K == nil || patch.OutputPricePer1K == nil || patch.InputCostPer1K == nil || patch.OutputCostPer1K == nil {
+		t.Fatalf("patch missing converted fields: %#v", patch)
+	}
+	if !almostEqual(*patch.InputPricePer1K, 0.002) || !almostEqual(*patch.OutputPricePer1K, 0.004) || !almostEqual(*patch.InputCostPer1K, 0.001) || !almostEqual(*patch.OutputCostPer1K, 0.002) {
+		t.Fatalf("batch per-million prices were not converted: %#v", patch)
+	}
+}
+
 func TestMarketplaceModelRequiresPositiveBalanceOnlyForPricedModels(t *testing.T) {
 	if marketplaceModelRequiresPositiveBalance(shared.MarketplaceModel{Name: "free"}) {
 		t.Fatalf("free model should not require positive balance")
