@@ -763,24 +763,89 @@ func (s *Server) handleMarketplaceOpenAIModelDetail(w http.ResponseWriter, r *ht
 }
 
 func rewriteOpenAIRequestModelName(body []byte, requestedModel, upstreamModel string) []byte {
+	out, _ := rewriteOpenAIRequestModelNameForContent("application/json", body, requestedModel, upstreamModel)
+	return out
+}
+
+func rewriteOpenAIRequestModelNameForContent(contentType string, body []byte, requestedModel, upstreamModel string) ([]byte, string) {
 	requestedModel = strings.TrimSpace(requestedModel)
 	upstreamModel = strings.TrimSpace(upstreamModel)
 	if requestedModel == "" || upstreamModel == "" || requestedModel == upstreamModel {
-		return body
+		return body, contentType
+	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "multipart/form-data") {
+		if out, outContentType, ok := rewriteOpenAIMultipartModelName(contentType, body, requestedModel, upstreamModel); ok {
+			return out, outContentType
+		}
+		return body, contentType
 	}
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
-		return body
+		return body, contentType
 	}
 	if _, ok := payload["model"]; !ok {
-		return body
+		return body, contentType
 	}
 	payload["model"] = upstreamModel
 	out, err := json.Marshal(payload)
 	if err != nil {
-		return body
+		return body, contentType
 	}
-	return out
+	return out, contentType
+}
+
+func rewriteOpenAIMultipartModelName(contentType string, body []byte, requestedModel, upstreamModel string) ([]byte, string, bool) {
+	_, params, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return body, contentType, false
+	}
+	boundary := strings.TrimSpace(params["boundary"])
+	if boundary == "" {
+		return body, contentType, false
+	}
+	reader := multipart.NewReader(bytes.NewReader(body), boundary)
+	form, err := reader.ReadForm(32 << 20)
+	if err != nil {
+		return body, contentType, false
+	}
+	defer form.RemoveAll()
+	if values := form.Value["model"]; len(values) == 0 || strings.TrimSpace(values[0]) != requestedModel {
+		return body, contentType, false
+	}
+	var out bytes.Buffer
+	writer := multipart.NewWriter(&out)
+	for key, values := range form.Value {
+		for _, value := range values {
+			if key == "model" && strings.TrimSpace(value) == requestedModel {
+				value = upstreamModel
+			}
+			if err := writer.WriteField(key, value); err != nil {
+				return body, contentType, false
+			}
+		}
+	}
+	for key, files := range form.File {
+		for _, fileHeader := range files {
+			src, err := fileHeader.Open()
+			if err != nil {
+				return body, contentType, false
+			}
+			part, err := writer.CreateFormFile(key, fileHeader.Filename)
+			if err != nil {
+				src.Close()
+				return body, contentType, false
+			}
+			if _, err := io.Copy(part, src); err != nil {
+				src.Close()
+				return body, contentType, false
+			}
+			src.Close()
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return body, contentType, false
+	}
+	return out.Bytes(), writer.FormDataContentType(), true
 }
 
 func marketplaceChannelAPIKey(ch shared.MarketplaceChannel) string {
@@ -1124,7 +1189,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			writeMarketplaceUnsupportedCapability(w, r.URL.Path)
 			return
 		}
-		reqBody := rewriteOpenAIRequestModelName(body, modelName, upstreamModel)
+		reqBody, upstreamContentType := rewriteOpenAIRequestModelNameForContent(contentType, body, modelName, upstreamModel)
 		reqBody = applyMarketplaceChannelParamOverride(reqBody, try.ParamOverride)
 		adapter := marketplaceAdapterForProvider(try.ProviderType)
 		if !adapter.Supports(capability) {
@@ -1149,7 +1214,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), policy.RequestTimeout)
 			requestURL := adapter.RequestURL(upstreamURL, targetPath, apiKey)
-			upstreamReq, reqErr := buildMarketplaceUpstreamRequest(ctx, http.MethodPost, requestURL, contentType, r.Header, reqBody)
+			upstreamReq, reqErr := buildMarketplaceUpstreamRequest(ctx, http.MethodPost, requestURL, upstreamContentType, r.Header, reqBody)
 			if reqErr != nil {
 				cancel()
 				upstreamErr = reqErr
