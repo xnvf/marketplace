@@ -737,11 +737,11 @@ func TestDecodeMarketplaceModelCreateRequestAcceptsPerMillionPrices(t *testing.T
 
 func TestBuildMarketplaceModelsForImportAcceptsPerMillionPrices(t *testing.T) {
 	models := buildMarketplaceModelsForImport(marketplaceModelImportRequest{
-		Models:                 []string{"qwen3-4b"},
-		InputPricePerMillion:   2,
-		OutputPricePerMillion:  4,
-		InputCostPerMillion:    1,
-		OutputCostPerMillion:   2,
+		Models:                []string{"qwen3-4b"},
+		InputPricePerMillion:  2,
+		OutputPricePerMillion: 4,
+		InputCostPerMillion:   1,
+		OutputCostPerMillion:  2,
 	})
 	if len(models) != 1 {
 		t.Fatalf("models = %#v", models)

@@ -4702,26 +4702,11 @@ func (s *Server) handleMarketplaceModelBatch(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, "ids required")
 		return
 	}
-	if req.Enabled == nil && req.InputPricePer1K == nil && req.OutputPricePer1K == nil && req.InputCostPer1K == nil && req.OutputCostPer1K == nil && req.UnitPrice == nil && req.UnitCost == nil && strings.TrimSpace(req.BillingUnit) == "" && strings.TrimSpace(req.RateGroupID) == "" && strings.TrimSpace(req.VisibilityScope) == "" {
+	if req.Enabled == nil && req.InputPricePer1K == nil && req.OutputPricePer1K == nil && req.InputCostPer1K == nil && req.OutputCostPer1K == nil && req.InputPricePerMillion == nil && req.OutputPricePerMillion == nil && req.InputCostPerMillion == nil && req.OutputCostPerMillion == nil && req.UnitPrice == nil && req.UnitCost == nil && strings.TrimSpace(req.BillingUnit) == "" && strings.TrimSpace(req.RateGroupID) == "" && strings.TrimSpace(req.VisibilityScope) == "" {
 		writeErr(w, http.StatusBadRequest, "batch change required")
 		return
 	}
-	patch := shared.MarketplaceModelBatchUpdate{
-		Enabled:          req.Enabled,
-		InputPricePer1K:  req.InputPricePer1K,
-		OutputPricePer1K: req.OutputPricePer1K,
-		InputCostPer1K:   req.InputCostPer1K,
-		OutputCostPer1K:  req.OutputCostPer1K,
-		UnitPrice:        req.UnitPrice,
-		UnitCost:         req.UnitCost,
-		RateGroupID:      strings.TrimSpace(req.RateGroupID),
-	}
-	if strings.TrimSpace(req.BillingUnit) != "" {
-		patch.BillingUnit = normalizeMarketplaceBillingUnit("", req.BillingUnit)
-	}
-	if strings.TrimSpace(req.VisibilityScope) != "" {
-		patch.VisibilityScope = normalizeMarketplaceModelVisibility(req.VisibilityScope)
-	}
+	patch := marketplaceModelBatchPatch(req)
 	if err := s.store.BulkUpdateMarketplaceModels(r.Context(), req.IDs, patch); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

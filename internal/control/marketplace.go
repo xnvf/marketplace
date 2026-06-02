@@ -19,36 +19,44 @@ import (
 )
 
 type marketplaceModelImportRequest struct {
-	Models           []string       `json:"models"`
-	ProviderID       string         `json:"provider_id"`
-	RateGroupID      string         `json:"rate_group_id"`
-	Type             string         `json:"type"`
-	InputPricePer1K  float64        `json:"input_price_per_1k"`
-	OutputPricePer1K float64        `json:"output_price_per_1k"`
-	InputCostPer1K   float64        `json:"input_cost_per_1k"`
-	OutputCostPer1K  float64        `json:"output_cost_per_1k"`
-	BillingUnit      string         `json:"billing_unit"`
-	UnitPrice        float64        `json:"unit_price"`
-	UnitCost         float64        `json:"unit_cost"`
-	ContextLength    int            `json:"context_length"`
-	MaxOutputTokens  int            `json:"max_output_tokens"`
-	CapabilityTags   []string       `json:"capability_tags"`
-	VisibilityScope  string         `json:"visibility_scope"`
-	DefaultParams    map[string]any `json:"default_params"`
+	Models                []string       `json:"models"`
+	ProviderID            string         `json:"provider_id"`
+	RateGroupID           string         `json:"rate_group_id"`
+	Type                  string         `json:"type"`
+	InputPricePer1K       float64        `json:"input_price_per_1k"`
+	OutputPricePer1K      float64        `json:"output_price_per_1k"`
+	InputCostPer1K        float64        `json:"input_cost_per_1k"`
+	OutputCostPer1K       float64        `json:"output_cost_per_1k"`
+	InputPricePerMillion  float64        `json:"input_price_per_million"`
+	OutputPricePerMillion float64        `json:"output_price_per_million"`
+	InputCostPerMillion   float64        `json:"input_cost_per_million"`
+	OutputCostPerMillion  float64        `json:"output_cost_per_million"`
+	BillingUnit           string         `json:"billing_unit"`
+	UnitPrice             float64        `json:"unit_price"`
+	UnitCost              float64        `json:"unit_cost"`
+	ContextLength         int            `json:"context_length"`
+	MaxOutputTokens       int            `json:"max_output_tokens"`
+	CapabilityTags        []string       `json:"capability_tags"`
+	VisibilityScope       string         `json:"visibility_scope"`
+	DefaultParams         map[string]any `json:"default_params"`
 }
 
 type marketplaceModelBatchRequest struct {
-	IDs              []string `json:"ids"`
-	Enabled          *bool    `json:"enabled"`
-	InputPricePer1K  *float64 `json:"input_price_per_1k"`
-	OutputPricePer1K *float64 `json:"output_price_per_1k"`
-	InputCostPer1K   *float64 `json:"input_cost_per_1k"`
-	OutputCostPer1K  *float64 `json:"output_cost_per_1k"`
-	UnitPrice        *float64 `json:"unit_price"`
-	UnitCost         *float64 `json:"unit_cost"`
-	BillingUnit      string   `json:"billing_unit"`
-	RateGroupID      string   `json:"rate_group_id"`
-	VisibilityScope  string   `json:"visibility_scope"`
+	IDs                   []string `json:"ids"`
+	Enabled               *bool    `json:"enabled"`
+	InputPricePer1K       *float64 `json:"input_price_per_1k"`
+	OutputPricePer1K      *float64 `json:"output_price_per_1k"`
+	InputCostPer1K        *float64 `json:"input_cost_per_1k"`
+	OutputCostPer1K       *float64 `json:"output_cost_per_1k"`
+	InputPricePerMillion  *float64 `json:"input_price_per_million"`
+	OutputPricePerMillion *float64 `json:"output_price_per_million"`
+	InputCostPerMillion   *float64 `json:"input_cost_per_million"`
+	OutputCostPerMillion  *float64 `json:"output_cost_per_million"`
+	UnitPrice             *float64 `json:"unit_price"`
+	UnitCost              *float64 `json:"unit_cost"`
+	BillingUnit           string   `json:"billing_unit"`
+	RateGroupID           string   `json:"rate_group_id"`
+	VisibilityScope       string   `json:"visibility_scope"`
 }
 
 type marketplaceModelExportResponse struct {
@@ -728,6 +736,46 @@ func normalizeMarketplaceModelPayload(m shared.MarketplaceModel, create bool) (s
 	return m, nil
 }
 
+func marketplacePerMillionToPer1K(value float64) float64 {
+	return value / 1000.0
+}
+
+func marketplaceRawFloat(raw map[string]json.RawMessage, key string) (float64, bool, error) {
+	value, ok := raw[key]
+	if !ok {
+		return 0, false, nil
+	}
+	var out float64
+	if err := json.Unmarshal(value, &out); err != nil {
+		return 0, true, fmt.Errorf("%s must be number", key)
+	}
+	return out, true, nil
+}
+
+func applyMarketplaceModelPerMillionRaw(m *shared.MarketplaceModel, raw map[string]json.RawMessage) error {
+	if value, ok, err := marketplaceRawFloat(raw, "input_price_per_million"); err != nil {
+		return err
+	} else if ok {
+		m.InputPricePer1K = marketplacePerMillionToPer1K(value)
+	}
+	if value, ok, err := marketplaceRawFloat(raw, "output_price_per_million"); err != nil {
+		return err
+	} else if ok {
+		m.OutputPricePer1K = marketplacePerMillionToPer1K(value)
+	}
+	if value, ok, err := marketplaceRawFloat(raw, "input_cost_per_million"); err != nil {
+		return err
+	} else if ok {
+		m.InputCostPer1K = marketplacePerMillionToPer1K(value)
+	}
+	if value, ok, err := marketplaceRawFloat(raw, "output_cost_per_million"); err != nil {
+		return err
+	} else if ok {
+		m.OutputCostPer1K = marketplacePerMillionToPer1K(value)
+	}
+	return nil
+}
+
 func normalizeMarketplaceModelVisibility(scope string) string {
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case "public", "all":
@@ -817,6 +865,9 @@ func decodeMarketplaceModelCreateRequest(r *http.Request) (shared.MarketplaceMod
 	if err := json.Unmarshal(body, &m); err != nil {
 		return shared.MarketplaceModel{}, err
 	}
+	if err := applyMarketplaceModelPerMillionRaw(&m, raw); err != nil {
+		return m, err
+	}
 	m, err := normalizeMarketplaceModelPayload(m, true)
 	if err != nil {
 		return m, err
@@ -845,6 +896,10 @@ func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared
 	if modelType == "" {
 		modelType = "LLM"
 	}
+	inputPrice := firstPositiveFloat(req.InputPricePer1K, marketplacePerMillionToPer1K(req.InputPricePerMillion))
+	outputPrice := firstPositiveFloat(req.OutputPricePer1K, marketplacePerMillionToPer1K(req.OutputPricePerMillion))
+	inputCost := firstPositiveFloat(req.InputCostPer1K, marketplacePerMillionToPer1K(req.InputCostPerMillion))
+	outputCost := firstPositiveFloat(req.OutputCostPer1K, marketplacePerMillionToPer1K(req.OutputCostPerMillion))
 	for _, name := range names {
 		out = append(out, shared.MarketplaceModel{
 			Name:              name,
@@ -859,10 +914,10 @@ func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared
 			ContextLength:     req.ContextLength,
 			MaxOutputTokens:   req.MaxOutputTokens,
 			SupportsStream:    true,
-			InputPricePer1K:   req.InputPricePer1K,
-			OutputPricePer1K:  req.OutputPricePer1K,
-			InputCostPer1K:    req.InputCostPer1K,
-			OutputCostPer1K:   req.OutputCostPer1K,
+			InputPricePer1K:   inputPrice,
+			OutputPricePer1K:  outputPrice,
+			InputCostPer1K:    inputCost,
+			OutputCostPer1K:   outputCost,
 			BillingUnit:       normalizeMarketplaceBillingUnit(req.Type, req.BillingUnit),
 			UnitPrice:         req.UnitPrice,
 			UnitCost:          req.UnitCost,
@@ -870,6 +925,51 @@ func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared
 		})
 	}
 	return out
+}
+
+func firstPositiveFloat(values ...float64) float64 {
+	for _, value := range values {
+		if value > 0 {
+			return value
+		}
+	}
+	return 0
+}
+
+func marketplaceModelBatchPatch(req marketplaceModelBatchRequest) shared.MarketplaceModelBatchUpdate {
+	patch := shared.MarketplaceModelBatchUpdate{
+		Enabled:          req.Enabled,
+		InputPricePer1K:  req.InputPricePer1K,
+		OutputPricePer1K: req.OutputPricePer1K,
+		InputCostPer1K:   req.InputCostPer1K,
+		OutputCostPer1K:  req.OutputCostPer1K,
+		UnitPrice:        req.UnitPrice,
+		UnitCost:         req.UnitCost,
+		RateGroupID:      strings.TrimSpace(req.RateGroupID),
+	}
+	if req.InputPricePerMillion != nil {
+		value := marketplacePerMillionToPer1K(*req.InputPricePerMillion)
+		patch.InputPricePer1K = &value
+	}
+	if req.OutputPricePerMillion != nil {
+		value := marketplacePerMillionToPer1K(*req.OutputPricePerMillion)
+		patch.OutputPricePer1K = &value
+	}
+	if req.InputCostPerMillion != nil {
+		value := marketplacePerMillionToPer1K(*req.InputCostPerMillion)
+		patch.InputCostPer1K = &value
+	}
+	if req.OutputCostPerMillion != nil {
+		value := marketplacePerMillionToPer1K(*req.OutputCostPerMillion)
+		patch.OutputCostPer1K = &value
+	}
+	if strings.TrimSpace(req.BillingUnit) != "" {
+		patch.BillingUnit = normalizeMarketplaceBillingUnit("", req.BillingUnit)
+	}
+	if strings.TrimSpace(req.VisibilityScope) != "" {
+		patch.VisibilityScope = normalizeMarketplaceModelVisibility(req.VisibilityScope)
+	}
+	return patch
 }
 
 func marketplaceModelExportPayload(items []shared.MarketplaceModel, ids []string) marketplaceModelExportResponse {
