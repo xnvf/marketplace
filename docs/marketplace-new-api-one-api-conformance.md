@@ -33,7 +33,7 @@
 
 - [x] OpenAI-compatible model fetch/check/chat。
 - [x] Anthropic fake model fetch/chat/stream/error 归一。
-- [x] Gemini fake model fetch/chat/error 归一。
+- [x] Gemini fake model fetch/chat/error 归一/stream/safety finish reason。
 - [x] Ollama fake model fetch/chat。
 - [x] `/v1/completions` fake endpoint matrix。
 - [x] `/v1/embeddings` fake endpoint matrix。
@@ -115,4 +115,4 @@ Batch D：端点矩阵和 Adapter。
 
 下一步：
 
-- Gemini safety/stream 兼容策略。
+- OpenAI-compatible 扩展 provider fake/provider-specific tests。

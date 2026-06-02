@@ -1376,6 +1376,8 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		var captured []byte
 		if adapter.Name() == "claude" && targetPath == "/v1/messages" && openAIRequestWantsStream(body) {
 			captured = writeClaudeStreamAsOpenAI(w, resp.Body, modelName)
+		} else if adapter.Name() == "gemini" && strings.Contains(targetPath, ":streamGenerateContent") && openAIRequestWantsStream(body) {
+			captured = writeGeminiStreamAsOpenAI(w, resp.Body, modelName)
 		} else {
 			raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxGatewayUsageCapture))
 			converted, convertedOK, convErr := adapter.ConvertResponseBody(targetPath, raw, modelName)
@@ -1699,6 +1701,94 @@ func writeClaudeStreamAsOpenAI(w http.ResponseWriter, body io.Reader, publicMode
 	return captured
 }
 
+func geminiStreamLineToOpenAIChunk(line []byte, publicModel string) ([]byte, bool) {
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 || bytes.Equal(line, []byte("[DONE]")) {
+		return nil, false
+	}
+	if bytes.HasPrefix(line, []byte("data:")) {
+		line = bytes.TrimSpace(line[len("data:"):])
+	}
+	if len(line) == 0 || bytes.Equal(line, []byte("[DONE]")) {
+		return nil, false
+	}
+	var resp struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Text string `json:"text"`
+				} `json:"parts"`
+			} `json:"content"`
+			FinishReason string `json:"finishReason"`
+		} `json:"candidates"`
+		UsageMetadata struct {
+			PromptTokenCount     int `json:"promptTokenCount"`
+			CandidatesTokenCount int `json:"candidatesTokenCount"`
+			TotalTokenCount      int `json:"totalTokenCount"`
+		} `json:"usageMetadata"`
+	}
+	if err := json.Unmarshal(line, &resp); err != nil || len(resp.Candidates) == 0 {
+		return nil, false
+	}
+	parts := make([]string, 0, len(resp.Candidates[0].Content.Parts))
+	for _, p := range resp.Candidates[0].Content.Parts {
+		parts = append(parts, p.Text)
+	}
+	content := strings.Join(parts, "")
+	finishReason := any(nil)
+	if resp.Candidates[0].FinishReason != "" && content == "" {
+		finishReason = geminiFinishReason(resp.Candidates[0].FinishReason)
+	}
+	out := map[string]any{
+		"id":      "chatcmpl-gemini-stream",
+		"object":  "chat.completion.chunk",
+		"created": time.Now().Unix(),
+		"model":   publicModel,
+		"choices": []map[string]any{{"index": 0, "delta": map[string]any{}, "finish_reason": finishReason}},
+	}
+	if content != "" {
+		out["choices"] = []map[string]any{{"index": 0, "delta": map[string]any{"content": content}, "finish_reason": nil}}
+	}
+	if resp.UsageMetadata.PromptTokenCount > 0 || resp.UsageMetadata.CandidatesTokenCount > 0 || resp.UsageMetadata.TotalTokenCount > 0 {
+		out["usage"] = map[string]any{
+			"prompt_tokens":     resp.UsageMetadata.PromptTokenCount,
+			"completion_tokens": resp.UsageMetadata.CandidatesTokenCount,
+			"total_tokens":      resp.UsageMetadata.TotalTokenCount,
+		}
+	}
+	buf, _ := json.Marshal(out)
+	return buf, true
+}
+
+func writeGeminiStreamAsOpenAI(w http.ResponseWriter, body io.Reader, publicModel string) []byte {
+	setOpenAICORSHeaders(w.Header())
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	flusher, _ := w.(http.Flusher)
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	var captured []byte
+	for scanner.Scan() {
+		chunk, ok := geminiStreamLineToOpenAIChunk([]byte(scanner.Text()), publicModel)
+		if !ok {
+			continue
+		}
+		captured = append(captured, chunk...)
+		_, _ = w.Write([]byte("data: "))
+		_, _ = w.Write(chunk)
+		_, _ = w.Write([]byte("\n\n"))
+		if flusher != nil {
+			flusher.Flush()
+		}
+	}
+	_, _ = w.Write([]byte("data: [DONE]\n\n"))
+	if flusher != nil {
+		flusher.Flush()
+	}
+	return captured
+}
+
 func openAIChatRequestToGeminiGenerateContent(body []byte) ([]byte, error) {
 	var req struct {
 		Messages []struct {
@@ -1795,6 +1885,8 @@ func geminiFinishReason(reason string) string {
 	switch strings.ToUpper(strings.TrimSpace(reason)) {
 	case "MAX_TOKENS":
 		return "length"
+	case "SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII":
+		return "content_filter"
 	default:
 		return "stop"
 	}

@@ -1529,7 +1529,11 @@ func (a marketplaceAdapter) ConvertRequest(targetPath string, body []byte, upstr
 		if err != nil {
 			return targetPath, body, err
 		}
-		return "/v1beta/models/" + url.PathEscape(strings.TrimSpace(upstreamModel)) + ":generateContent", converted, nil
+		endpoint := "/v1beta/models/" + url.PathEscape(strings.TrimSpace(upstreamModel)) + ":generateContent"
+		if openAIRequestWantsStream(body) {
+			endpoint = "/v1beta/models/" + url.PathEscape(strings.TrimSpace(upstreamModel)) + ":streamGenerateContent?alt=sse"
+		}
+		return endpoint, converted, nil
 	default:
 		return targetPath, body, nil
 	}

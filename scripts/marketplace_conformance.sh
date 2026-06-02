@@ -596,6 +596,21 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._json(200, {"candidates":[{"content":{"parts":[{"text":"gemini ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":6,"candidatesTokenCount":2,"totalTokenCount":8}})
             return
+        if parsed.path.rstrip("/") == "/v1beta/models/conformance-gemini:streamGenerateContent":
+            if parse_qs(parsed.query).get("key", [""])[0] != "gemini-fake-key" or parse_qs(parsed.query).get("alt", [""])[0] != "sse":
+                self._json(401, {"error":{"message":"missing gemini stream key"}})
+                return
+            chunks = [
+                {"candidates":[{"content":{"parts":[{"text":"gemini stream ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":6,"candidatesTokenCount":3,"totalTokenCount":9}},
+                {"candidates":[{"finishReason":"SAFETY"}]},
+            ]
+            data = "".join("data: " + json.dumps(chunk) + "\n\n" for chunk in chunks).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if parsed.path.rstrip("/") == "/api/chat":
             self._json(200, {"model":"conformance-ollama","message":{"role":"assistant","content":"ollama ok"},"done":True,"prompt_eval_count":5,"eval_count":2})
             return
@@ -1028,6 +1043,16 @@ grep -q 'data: ' "${anthropic_stream_file}"
 grep -q 'claude stream ok' "${anthropic_stream_file}"
 grep -q 'data: \[DONE\]' "${anthropic_stream_file}"
 rm -f "${anthropic_stream_file}"
+
+gemini_stream_file="$(mktemp)"
+curl -fsS -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${provider_gemini}\",\"messages\":[{\"role\":\"user\",\"content\":\"stream please\"}],\"max_tokens\":16,\"stream\":true}" \
+  "${base_url}/v1/chat/completions" > "${gemini_stream_file}"
+grep -q 'data: ' "${gemini_stream_file}"
+grep -q 'gemini stream ok' "${gemini_stream_file}"
+grep -q 'content_filter' "${gemini_stream_file}"
+grep -q 'data: \[DONE\]' "${gemini_stream_file}"
+rm -f "${gemini_stream_file}"
 
 anthropic_error_status="$(curl -sS -o /tmp/mkt-anthropic-error.json -w '%{http_code}' -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \
   -d "{\"model\":\"${provider_claude}\",\"messages\":[{\"role\":\"user\",\"content\":\"provider error\"}],\"max_tokens\":16}" \
