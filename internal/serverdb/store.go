@@ -4800,6 +4800,9 @@ func marketplaceBalanceTotalDeltas(kind string, amount float64) (float64, float6
 			return amount, 0
 		}
 	case "refund", "settle_refund":
+		if amount > 0 {
+			return 0, -amount
+		}
 		return 0, 0
 	}
 	if amount > 0 && kind == "adjust" {
@@ -4826,7 +4829,7 @@ func (s *Store) AdjustMarketplaceUserBalance(ctx context.Context, userID string,
 
 	normalizedKind := normalizeMarketplaceBalanceKind(kind, amount)
 	rechargeDelta, spentDelta := marketplaceBalanceTotalDeltas(normalizedKind, amount)
-	res, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET balance=balance+$2,total_recharged=total_recharged+$3,total_spent=total_spent+$4 WHERE id=$1 AND disabled=false`, userID, amount, rechargeDelta, spentDelta)
+	res, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET balance=balance+$2,total_recharged=GREATEST(total_recharged+$3,0),total_spent=GREATEST(total_spent+$4,0) WHERE id=$1 AND disabled=false`, userID, amount, rechargeDelta, spentDelta)
 	if err != nil {
 		return shared.MarketplaceBalanceTransaction{}, err
 	}
