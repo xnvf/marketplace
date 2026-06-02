@@ -414,6 +414,50 @@ func TestConvertGeminiStreamLineToOpenAIChunk(t *testing.T) {
 	}
 }
 
+func TestWriteGeminiStreamCaptureKeepsUsageAcrossChunks(t *testing.T) {
+	rec := httptest.NewRecorder()
+	body := strings.NewReader(`data: {"candidates":[{"content":{"parts":[{"text":"hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":6,"candidatesTokenCount":3,"totalTokenCount":9}}
+
+` + `data: {"candidates":[{"finishReason":"SAFETY"}]}
+
+`)
+
+	captured := writeGeminiStreamAsOpenAI(rec, body, "gemini-public")
+	usage := openAIUsageFromResponse(captured)
+	if usage.PromptTokens != 6 || usage.CompletionTokens != 3 || usage.TotalTokens != 9 {
+		t.Fatalf("usage = %#v captured=%q", usage, string(captured))
+	}
+	if !strings.Contains(rec.Body.String(), "data: [DONE]") {
+		t.Fatalf("stream response missing done: %q", rec.Body.String())
+	}
+}
+
+func TestWriteClaudeStreamCaptureKeepsUsageAcrossEvents(t *testing.T) {
+	rec := httptest.NewRecorder()
+	body := strings.NewReader(`event: message_start
+data: {"type":"message_start","message":{"id":"msg_stream","usage":{"input_tokens":5,"output_tokens":0}}}
+
+event: content_block_delta
+data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"hello"}}
+
+event: message_delta
+data: {"type":"message_delta","usage":{"output_tokens":4}}
+
+event: message_stop
+data: {"type":"message_stop"}
+
+`)
+
+	captured := writeClaudeStreamAsOpenAI(rec, body, "claude-public")
+	usage := openAIUsageFromResponse(captured)
+	if usage.PromptTokens != 5 || usage.CompletionTokens != 4 || usage.TotalTokens != 9 {
+		t.Fatalf("usage = %#v captured=%q", usage, string(captured))
+	}
+	if !strings.Contains(rec.Body.String(), "data: [DONE]") {
+		t.Fatalf("stream response missing done: %q", rec.Body.String())
+	}
+}
+
 func TestOpenAIRequestWantsStream(t *testing.T) {
 	if !openAIRequestWantsStream([]byte(`{"stream":true}`)) {
 		t.Fatalf("expected stream")
