@@ -470,13 +470,18 @@ func TestMarketplaceRequestLogContract(t *testing.T) {
 		ClientIP:         "203.0.113.8",
 		Stream:           true,
 		RetryCount:       2,
+		Phase:            "attempt",
+		AttemptIndex:     1,
+		RouteReason:      "channel",
+		UpstreamStatusCode: 502,
+		APIKeyIndex:      0,
 		PrechargeStatus:  "charged",
 		SettlementStatus: "refunded",
 		StatusCode:       502,
 		ElapsedMs:        321,
 		ErrorMessage:     "upstream returned 502",
 	}
-	if log.RequestID == "" || log.UserID == "" || log.KeyID == "" || log.Model == "" || log.ChannelID == "" || log.ChannelName == "" || log.ProviderID == "" || log.ProviderName == "" || log.UserGroupID == "" || log.UserGroupName == "" || log.ClientIP == "" || !log.Stream || log.RetryCount != 2 || log.PrechargeStatus == "" || log.SettlementStatus == "" || log.StatusCode != 502 || log.ElapsedMs <= 0 || log.ErrorMessage == "" {
+	if log.RequestID == "" || log.UserID == "" || log.KeyID == "" || log.Model == "" || log.ChannelID == "" || log.ChannelName == "" || log.ProviderID == "" || log.ProviderName == "" || log.UserGroupID == "" || log.UserGroupName == "" || log.ClientIP == "" || !log.Stream || log.RetryCount != 2 || log.Phase != "attempt" || log.AttemptIndex != 1 || log.RouteReason == "" || log.UpstreamStatusCode != 502 || log.APIKeyIndex != 0 || log.PrechargeStatus == "" || log.SettlementStatus == "" || log.StatusCode != 502 || log.ElapsedMs <= 0 || log.ErrorMessage == "" {
 		t.Fatalf("request log contract = %#v", log)
 	}
 }
