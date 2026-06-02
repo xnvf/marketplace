@@ -413,18 +413,18 @@ func TestMarketplaceModelBatchRequestContract(t *testing.T) {
 
 func TestMarketplacePlaygroundResultContract(t *testing.T) {
 	result := marketplacePlaygroundResult{
-		Model:            "gpt-4o",
-		RequestID:        "mktrq-play-1",
+		Model:             "gpt-4o",
+		RequestID:         "mktrq-play-1",
 		UpstreamRequestID: "upstream-42",
-		ChannelID:        "ch-fast",
-		ElapsedMs:        123,
-		PromptTokens:     11,
-		CompletionTokens: 7,
-		TotalTokens:      18,
-		TotalCost:        0.001,
-		TotalRevenue:     0.003,
-		Stream:           true,
-		ToolTest:         true,
+		ChannelID:         "ch-fast",
+		ElapsedMs:         123,
+		PromptTokens:      11,
+		CompletionTokens:  7,
+		TotalTokens:       18,
+		TotalCost:         0.001,
+		TotalRevenue:      0.003,
+		Stream:            true,
+		ToolTest:          true,
 	}
 	if result.Model == "" || result.RequestID == "" || result.UpstreamRequestID == "" || result.ChannelID == "" || result.ElapsedMs <= 0 || result.TotalTokens != 18 || !result.Stream || !result.ToolTest {
 		t.Fatalf("playground result contract = %#v", result)
