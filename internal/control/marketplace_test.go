@@ -1461,6 +1461,26 @@ func TestMarketplaceFrontendListsCommercialProviderTypes(t *testing.T) {
 	}
 }
 
+func TestMarketplaceFrontendStaticAndNavigationContract(t *testing.T) {
+	data, err := os.ReadFile("../../web/marketplace/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(data)
+	if strings.Contains(body, "_mkt_new") || strings.Contains(body, "/api/marketplace/stats').then") {
+		t.Fatalf("frontend should not issue pre-login stats probes that can flash stale UI")
+	}
+	if strings.Contains(body, "20260531-v19") {
+		t.Fatalf("static asset version should be bumped after frontend IA changes")
+	}
+	if !strings.Contains(body, "var MARKETPLACE_STATIC_VERSION=") {
+		t.Fatalf("frontend should expose a static version marker")
+	}
+	if strings.Contains(body, "'request-logs':1") {
+		t.Fatalf("request logs must remain visible to normal users for playground traceability")
+	}
+}
+
 func TestMarketplaceProviderAdapterSelection(t *testing.T) {
 	cases := map[string]string{
 		"openai":     "openai",
