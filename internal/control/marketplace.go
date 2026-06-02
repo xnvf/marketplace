@@ -749,6 +749,60 @@ func normalizeMarketplaceModelDefaultParams(values map[string]any) map[string]an
 	return out
 }
 
+func validateMarketplaceModelIdentity(existing []shared.MarketplaceModel, candidate shared.MarketplaceModel) error {
+	candidateID := strings.TrimSpace(candidate.ID)
+	candidateNames := marketplaceModelIdentityNames(candidate)
+	for _, item := range existing {
+		if candidateID != "" && strings.EqualFold(strings.TrimSpace(item.ID), candidateID) {
+			continue
+		}
+		for value, field := range candidateNames {
+			if value == "" {
+				continue
+			}
+			if conflictField := marketplaceModelIdentityConflictField(item, value); conflictField != "" {
+				return fmt.Errorf("model %s %q conflicts with existing model %q %s", field, value, item.Name, conflictField)
+			}
+		}
+	}
+	return nil
+}
+
+func marketplaceModelIdentityNames(model shared.MarketplaceModel) map[string]string {
+	out := map[string]string{}
+	add := func(value, field string) {
+		key := strings.ToLower(strings.TrimSpace(value))
+		if key != "" {
+			out[key] = field
+		}
+	}
+	add(model.Name, "name")
+	add(model.DisplayName, "display_name")
+	for _, alias := range model.Aliases {
+		add(alias, "alias")
+	}
+	return out
+}
+
+func marketplaceModelIdentityConflictField(model shared.MarketplaceModel, value string) string {
+	key := strings.ToLower(strings.TrimSpace(value))
+	if key == "" {
+		return ""
+	}
+	if strings.ToLower(strings.TrimSpace(model.Name)) == key {
+		return "name"
+	}
+	if strings.ToLower(strings.TrimSpace(model.DisplayName)) == key {
+		return "display_name"
+	}
+	for _, alias := range model.Aliases {
+		if strings.ToLower(strings.TrimSpace(alias)) == key {
+			return "alias"
+		}
+	}
+	return ""
+}
+
 func decodeMarketplaceModelCreateRequest(r *http.Request) (shared.MarketplaceModel, error) {
 	var raw map[string]json.RawMessage
 	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {

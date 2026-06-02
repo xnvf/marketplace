@@ -4650,6 +4650,15 @@ func (s *Server) handleMarketplaceModels(w http.ResponseWriter, r *http.Request)
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		existing, err := s.store.ListMarketplaceModels(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if err := validateMarketplaceModelIdentity(existing, req); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		item, err := s.store.CreateMarketplaceModel(r.Context(), req)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -6444,6 +6453,15 @@ func (s *Server) handleMarketplaceModelUpdate(w http.ResponseWriter, r *http.Req
 	var err error
 	m, err = normalizeMarketplaceModelPayload(m, false)
 	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	existing, err := s.store.ListMarketplaceModels(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if err := validateMarketplaceModelIdentity(existing, m); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
