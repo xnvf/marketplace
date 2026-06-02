@@ -678,6 +678,7 @@ from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 REQUEST_COUNTS = {}
+LAST_REQUESTS = {}
 COUNT_LOCK = Lock()
 
 class Handler(BaseHTTPRequestHandler):
@@ -697,6 +698,11 @@ class Handler(BaseHTTPRequestHandler):
         if parsed.path.rstrip("/") == "/__counts":
             with COUNT_LOCK:
                 self._json(200, dict(REQUEST_COUNTS))
+            return
+        if parsed.path.rstrip("/") == "/__last":
+            model = parse_qs(parsed.query).get("model", [""])[0]
+            with COUNT_LOCK:
+                self._json(200, LAST_REQUESTS.get(model, {}))
             return
         if self.path.rstrip("/") == "/v1/models":
             self._json(200, {"object":"list","data":[
@@ -827,6 +833,11 @@ class Handler(BaseHTTPRequestHandler):
             if upstream_model:
                 with COUNT_LOCK:
                     REQUEST_COUNTS[upstream_model] = REQUEST_COUNTS.get(upstream_model, 0) + 1
+                    LAST_REQUESTS[upstream_model] = {
+                        "path": self.path,
+                        "headers": {k: v for k, v in self.headers.items()},
+                        "body": payload,
+                    }
             if upstream_model in ("conformance-concurrency", "conformance-balance"):
                 time.sleep(0.5)
             self._json(200, {"id":"chatcmpl-mock","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
@@ -885,6 +896,31 @@ for row in hits:
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
   -d "{\"ids\":[\"${import_export_model_a_id}\",\"${import_export_model_b_id}\"],\"enabled\":true}" \
   "${base_url}/api/marketplace/models/batch" >/dev/null
+override_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-channel-overrides\",\"model_allowlist\":[\"${import_export_model_a}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
+  "${base_url}/api/marketplace/keys")"
+tmp_group_key_ids="${tmp_group_key_ids} $(printf '%s' "${override_key_json}" | json_field '["id"]')"
+override_key="$(printf '%s' "${override_key_json}" | json_field '["key_value"]')"
+curl -fsS -H "Authorization: Bearer ${override_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${import_export_model_a}\",\"messages\":[{\"role\":\"user\",\"content\":\"check channel overrides\"}],\"temperature\":0.9,\"max_tokens\":9}" \
+  "${base_url}/v1/chat/completions" >/dev/null
+override_last_file="$(mktemp)"
+curl -fsS "http://127.0.0.1:${mock_port}/__last?model=conformance-multikey" > "${override_last_file}"
+python3 - "${override_last_file}" <<'PY'
+import json, sys
+data=json.load(open(sys.argv[1]))
+body=data.get("body") or {}
+headers=data.get("headers") or {}
+if abs(float(body.get("temperature", -1))-0.2) > 1e-9:
+    raise SystemExit(f"FAIL channel param override temperature not applied: {body}")
+if int(body.get("max_tokens", 0)) != 9:
+    raise SystemExit(f"FAIL channel param override changed caller max_tokens unexpectedly: {body}")
+if headers.get("X-Conformance") != "on":
+    raise SystemExit(f"FAIL channel header override not applied: {headers}")
+if str(headers.get("Authorization", "")).strip() != "Bearer sk-good":
+    raise SystemExit(f"FAIL channel header override must not replace Authorization: {headers.get('Authorization')}")
+PY
+rm -f "${override_last_file}"
 
 curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
   -d "{\"ids\":[\"${import_export_channel_id}\"],\"enabled\":false}" \

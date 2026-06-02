@@ -65,6 +65,7 @@
 - [x] 模型导出支持筛选且不携带内部 provider/rate group ID。
 - [x] 渠道导出支持筛选且不泄露 API key / 多 key secret。
 - [x] 渠道导入闭环，导入后自动补缺模型资产并可继续参与路由治理。
+- [x] 渠道参数/Header 覆盖端到端：mock upstream 观测到 `param_override` 覆盖请求参数、`header_override` 到达上游，且不能替换 Authorization。
 
 ### Auth / Users / Keys / Groups
 
