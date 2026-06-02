@@ -66,9 +66,11 @@
 - [x] key token quota preflight。
 - [x] model quota preflight。
 - [x] key RPM/TPM/IP/expiry 单元测试存在。
-- [ ] 禁用用户网关调用 conformance 待补。
-- [ ] 过期 key / 禁用 key / IP allowlist 端到端 conformance 待补。
-- [ ] 用户组 channel allowlist、倍率、组 RPM/TPM 端到端 conformance 待补。
+- [x] 禁用用户网关调用 conformance。
+- [x] 过期 key / 禁用 key / IP allowlist 端到端 conformance。
+- [x] key model_allowlist 端到端 conformance。
+- [x] 用户组 model/channel allowlist、默认余额、倍率、组 RPM/TPM 端到端 conformance。
+- [x] RPM 令牌桶按时间渐进补充的单元测试。
 
 ### Billing / Wallet / Quota
 
@@ -103,15 +105,12 @@
 
 ## 下一批执行
 
-Batch B：权限、Key、用户组、风控。
+Batch B 剩余：注册、邀请码、风控敏感词。
 
-必须新增以下 conformance 断言：
+已完成：禁用用户、禁用 key、过期 key、IP allowlist、key model_allowlist、用户组 channel/model allowlist、用户组倍率、用户组 RPM/TPM。
 
-- 禁用用户不能登录或不能网关调用。
-- 禁用 key 返回 OpenAI-style 401/403。
-- 过期 key 返回 OpenAI-style 403。
-- IP allowlist 不匹配返回 OpenAI-style 403。
-- key model_allowlist 不包含请求模型时返回 403 且 request log 归因为模型/权限。
-- 用户组 channel_allowlist 限制路由候选。
-- 用户组倍率影响 usage revenue。
-- 用户组 RPM/TPM 限制真实生效。
+下一步：
+
+- 普通用户注册、邀请码开关、默认用户组。
+- 风控敏感词、IP 黑白名单、失败次数封禁。
+- Batch C：渠道编辑不丢 key、多 key 状态保存、单 key 401 自动禁用、cooldown 恢复。

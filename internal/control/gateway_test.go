@@ -477,7 +477,6 @@ func TestRewriteOpenAIRequestModelNameSupportsMultipart(t *testing.T) {
 	if err := writer.Close(); err != nil {
 		t.Fatal(err)
 	}
-
 	contentType := writer.FormDataContentType()
 	out, outContentType := rewriteOpenAIRequestModelNameForContent(contentType, buf.Bytes(), "public-audio", "upstream-audio")
 	if !strings.HasPrefix(outContentType, "multipart/form-data; boundary=") {
@@ -543,5 +542,27 @@ func TestConvertGeminiResponseToOpenAIChat(t *testing.T) {
 	}
 	if payload.Model != "gemini-public" || len(payload.Choices) != 1 || payload.Choices[0].Message.Content != "你好" || payload.Choices[0].FinishReason != "stop" || payload.Usage.TotalTokens != 12 {
 		t.Fatalf("payload = %#v", payload)
+	}
+}
+
+func TestRateLimiterRefillsGradually(t *testing.T) {
+	now := time.Now()
+	rl := &rateLimiter{tokens: 1, lastTime: now}
+	if !rl.allow(1) {
+		t.Fatalf("first request should consume the initial token")
+	}
+	if rl.allow(1) {
+		t.Fatalf("second immediate request should be rate limited")
+	}
+	rl.lastTime = time.Now().Add(-30 * time.Second)
+	if rl.allow(1) {
+		t.Fatalf("half a minute should not refill a full token for 1 RPM")
+	}
+	rl.lastTime = time.Now().Add(-1 * time.Minute)
+	if !rl.allow(1) {
+		t.Fatalf("one minute should refill one token for 1 RPM")
+	}
+	if rl.allow(1) {
+		t.Fatalf("refill should be capped to the burst size")
 	}
 }

@@ -660,13 +660,24 @@ func (rl *rateLimiter) allow(perMin int) bool {
 	rl.mu.Lock()
 	defer rl.mu.Unlock()
 	now := time.Now()
+	if rl.lastTime.IsZero() {
+		rl.lastTime = now
+	}
+	burst := float64(perMin)
+	if rl.tokens > burst {
+		rl.tokens = burst
+	}
 	elapsed := now.Sub(rl.lastTime).Minutes()
 	if elapsed > 0 {
-		rl.tokens = float64(perMin)
+		rl.tokens += elapsed * burst
+		if rl.tokens > burst {
+			rl.tokens = burst
+		}
 		rl.lastTime = now
 	}
 	if rl.tokens >= 1 {
 		rl.tokens -= 1
+		rl.lastTime = now
 		return true
 	}
 	return false

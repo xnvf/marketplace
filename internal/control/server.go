@@ -4535,7 +4535,12 @@ func (s *Server) handleMarketplaceRegister(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusMethodNotAllowed, "POST only")
 		return
 	}
-	var p struct{ Username, Password, DisplayName, InviteCode string }
+	var p struct {
+		Username    string `json:"username"`
+		Password    string `json:"password"`
+		DisplayName string `json:"display_name"`
+		InviteCode  string `json:"invite_code"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -5055,7 +5060,12 @@ func (s *Server) handleMarketplaceUsers(w http.ResponseWriter, r *http.Request) 
 		}
 		writeJSON(w, items)
 	case http.MethodPost:
-		var p struct{ Username, Password, DisplayName, GroupID string }
+		var p struct {
+			Username    string `json:"username"`
+			Password    string `json:"password"`
+			DisplayName string `json:"display_name"`
+			GroupID     string `json:"group_id"`
+		}
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
