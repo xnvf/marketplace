@@ -79,7 +79,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T29 | 使用记录 / 账单 | 按用户/key/model/channel/date 聚合，CSV，利润 | pass | 保持账单明细聚合、CSV secret/内部 ID 脱敏、利润按收入减成本计算测试 |
 | T30 | 充值 / 兑换码 | 套餐、订单、确认、兑换码、回调 token | pass | 保持普通用户下单、管理员确认入账且二次确认拒绝、兑换码次数/过期 conformance；回调 token 缺失拒绝单元测试 |
 | T31 | Playground | 首屏对话走同一网关，错误中文化，保留 request id | pass | 已补成功响应 request_id/upstream_request_id、结果卡片定位请求日志、stream/tool_test request body contract 和错误诊断保留 |
-| T32 | 前端 IA / UI | 一级/二级层级、列表主视图 + 抽屉、筛选分页、按钮不换行、长 ID 不撑开 | partial | 已修 Playground traceability、账户页紧凑布局、使用记录表格空态和 layout hook；继续用浏览器抽查 channels/models/playground/logs/account/billing/settings 的视觉细节 |
+| T32 | 前端 IA / UI | 一级/二级层级、列表主视图 + 抽屉、筛选分页、按钮不换行、长 ID 不撑开 | pass | Chromium headless 已抽查 workbench/channels/pricing/playground/request-logs/account/bills/usage/system-settings：新版本生效、无旧页面文本、780px 下无文档级横向溢出；账户页和使用记录 layout hook 生效 |
 | T33 | 前端静态资源和缓存 | 登录后不闪旧页，脚本版本和 no-cache 正确 | pass | 已移除登录前 stats 探测脚本，静态版本升级到 20260602-batch-f，服务端 index/css/js 均返回 no-store |
 | T34 | 独立部署鲁棒性 | 独立 Marketplace 端口、老库迁移、服务重启、配置缺省 | pass | 保持独立启动迁移测试，避免再缺列 |
 | T35 | 数据导入导出 / 批量操作 | 批量渠道、批量模型、批量启停、导入导出 | todo | 对标 New API channel/model sync，补后端批量 API 测试 |
@@ -129,4 +129,4 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 
 ## 下一步领取
 
-Batch F 已完成 T31、T33，并完成 T32 的当前自动化修复项。下一步继续 T32 浏览器视觉抽查和 T35 批量导入导出 / 批量操作。
+Batch F 已完成 T31、T32、T33。下一步继续 T35 批量导入导出 / 批量操作。

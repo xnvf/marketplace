@@ -109,7 +109,7 @@
 - [x] Playground 成功结果保留平台 request id 和 upstream request id，结果卡片可直接跳转请求日志。
 - [x] 静态资源不再登录前探测 `/api/marketplace/stats`，避免旧页面闪现；资源版本和 no-cache/no-store 响应头已验证。
 - [x] 账户页改为紧凑 account shell；使用记录表格补 `usage-table` layout hook 且空态 colspan 与 11 列一致。
-- [ ] 浏览器端 channels/models/playground/logs/account/billing/settings 全量截图抽查待补；当前机器无 Playwright/Puppeteer，仅有 Chromium。
+- [x] Chromium headless 抽查 workbench/channels/pricing/playground/request-logs/account/bills/usage/system-settings：版本 `20260602-batch-f` 生效、无旧页面文本、780px 下无文档级横向溢出；账户页和使用记录 layout hook 生效。
 - [ ] index.html feature 拆分待补。
 - [x] 登录后旧页面闪现静态回归：移除 `_mkt_new` 预探测脚本，部署后页面不再返回旧版本静态标记。
 
@@ -119,4 +119,4 @@
 
 下一步：
 
-- 继续 T32 浏览器视觉抽查和 T35 批量导入导出 / 批量操作。
+- 继续 T35 批量导入导出 / 批量操作。
