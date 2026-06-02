@@ -14,6 +14,7 @@
 - `go build -buildvcs=false -o /tmp/marketplace-standalone ./cmd/marketplace`
 - `curl -fsS http://127.0.0.1:28083/api/health`
 - `MARKETPLACE_ADMIN_PASSWORD='cqyd2026!' MARKETPLACE_UPSTREAM_BASE_URL='http://140.245.56.25:28080/v1' MARKETPLACE_UPSTREAM_API_KEY='cqy_svc_95d81fff6ef220915343a0a7' MARKETPLACE_TEST_MODEL='qwen3-4b' ./scripts/marketplace_conformance.sh`
+- `/marketplace/` 静态文件已部署到 `28083`，`index.html`、CSS、JS 均返回 `no-store`，版本标记为 `20260602-batch-f`。
 
 ## 自动化覆盖摘要
 
@@ -105,16 +106,17 @@
 - [x] 登录页和主 SPA JS 语法检查。
 - [x] 普通用户 request-logs 入口和筛选降级。
 - [x] 请求日志显示 attempt/final、上游状态、Key index。
-- [ ] 浏览器端 channels/models/playground/logs/account/billing/settings 全量抽查待补。
+- [x] Playground 成功结果保留平台 request id 和 upstream request id，结果卡片可直接跳转请求日志。
+- [x] 静态资源不再登录前探测 `/api/marketplace/stats`，避免旧页面闪现；资源版本和 no-cache/no-store 响应头已验证。
+- [x] 账户页改为紧凑 account shell；使用记录表格补 `usage-table` layout hook 且空态 colspan 与 11 列一致。
+- [ ] 浏览器端 channels/models/playground/logs/account/billing/settings 全量截图抽查待补；当前机器无 Playwright/Puppeteer，仅有 Chromium。
 - [ ] index.html feature 拆分待补。
-- [ ] 登录后旧页面闪现回归验证待补。
+- [x] 登录后旧页面闪现静态回归：移除 `_mkt_new` 预探测脚本，部署后页面不再返回旧版本静态标记。
 
 ## 下一批执行
 
-Batch D：端点矩阵和 Adapter。
-
-已完成：注册开关、邀请码必填/次数、默认用户组/余额、禁用用户、禁用 key、过期 key、IP allowlist、key model_allowlist、用户组 channel/model allowlist、用户组倍率、用户组 RPM/TPM、风控 IP 黑名单/敏感词/失败封禁、渠道编辑保密、多 key 状态保存、单 key 自动禁用、ability 禁用/恢复。
+已完成：注册开关、邀请码必填/次数、默认用户组/余额、禁用用户、禁用 key、过期 key、IP allowlist、key model_allowlist、用户组 channel/model allowlist、用户组倍率、用户组 RPM/TPM、风控 IP 黑名单/敏感词、失败封禁、渠道编辑保密、多 key 状态保存、单 key 自动禁用、ability 禁用/恢复、Batch E 计费/账单/充值、Batch F Playground traceability 和静态缓存修复。
 
 下一步：
 
-- Batch F：前端产品测试，覆盖 Playground、主要模块 IA/UI、登录后旧页面闪现与资源缓存。
+- 继续 T32 浏览器视觉抽查和 T35 批量导入导出 / 批量操作。

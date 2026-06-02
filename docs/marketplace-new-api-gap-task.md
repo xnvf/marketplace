@@ -78,9 +78,9 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T28 | 审计日志 | 管理操作、敏感字段脱敏、IP/user agent | partial | 补渠道 key、header override、param override 审计脱敏测试 |
 | T29 | 使用记录 / 账单 | 按用户/key/model/channel/date 聚合，CSV，利润 | pass | 保持账单明细聚合、CSV secret/内部 ID 脱敏、利润按收入减成本计算测试 |
 | T30 | 充值 / 兑换码 | 套餐、订单、确认、兑换码、回调 token | pass | 保持普通用户下单、管理员确认入账且二次确认拒绝、兑换码次数/过期 conformance；回调 token 缺失拒绝单元测试 |
-| T31 | Playground | 首屏对话走同一网关，错误中文化，保留 request id | partial | 补 UI/API 一致性、stream、工具调用测试 |
-| T32 | 前端 IA / UI | 一级/二级层级、列表主视图 + 抽屉、筛选分页、按钮不换行、长 ID 不撑开 | partial | 用浏览器抽查 channels/models/playground/logs/account/billing/settings，并修明显问题 |
-| T33 | 前端静态资源和缓存 | 登录后不闪旧页，脚本版本和 no-cache 正确 | partial | 补资源版本检查和浏览器刷新验证 |
+| T31 | Playground | 首屏对话走同一网关，错误中文化，保留 request id | pass | 已补成功响应 request_id/upstream_request_id、结果卡片定位请求日志、stream/tool_test request body contract 和错误诊断保留 |
+| T32 | 前端 IA / UI | 一级/二级层级、列表主视图 + 抽屉、筛选分页、按钮不换行、长 ID 不撑开 | partial | 已修 Playground traceability、账户页紧凑布局、使用记录表格空态和 layout hook；继续用浏览器抽查 channels/models/playground/logs/account/billing/settings 的视觉细节 |
+| T33 | 前端静态资源和缓存 | 登录后不闪旧页，脚本版本和 no-cache 正确 | pass | 已移除登录前 stats 探测脚本，静态版本升级到 20260602-batch-f，服务端 index/css/js 均返回 no-store |
 | T34 | 独立部署鲁棒性 | 独立 Marketplace 端口、老库迁移、服务重启、配置缺省 | pass | 保持独立启动迁移测试，避免再缺列 |
 | T35 | 数据导入导出 / 批量操作 | 批量渠道、批量模型、批量启停、导入导出 | todo | 对标 New API channel/model sync，补后端批量 API 测试 |
 
@@ -123,9 +123,10 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 ## 当前最近一次已知通过项
 
 - `go test ./cmd/marketplace ./internal/...` 通过。
+- `bash -n scripts/marketplace_conformance.sh`、Marketplace 内联 JS `node --check`、`go build -buildvcs=false -o /tmp/marketplace-standalone ./cmd/marketplace` 通过。
 - `scripts/marketplace_conformance.sh` 通过，覆盖 CQYD live qwen3-4b、注册/邀请码/默认用户组、mock provider、endpoint matrix、quota/refund、多 key、单 key 自动禁用、ability 禁用/恢复、用户组 model/channel allowlist、用户组倍率、RPM/TPM、风控 IP/敏感词/失败封禁、request log attempt/final。
-- Marketplace 独立服务 `28083` 健康检查通过。
+- Marketplace 独立服务 `28083` 已部署最新二进制和静态文件，健康检查通过；`/marketplace/`、`utility-first.css?v=20260602-batch-f`、`utility-ui.js?v=20260602-batch-f` 均返回 `Cache-Control: no-store, no-cache, must-revalidate, max-age=0`。
 
 ## 下一步领取
 
-Batch E 已完成余额并发预扣、模型 quota 预占/释放/结算、账单 CSV 脱敏、利润一致性、充值/兑换码端到端。下一步进入 Batch F：前端产品测试。
+Batch F 已完成 T31、T33，并完成 T32 的当前自动化修复项。下一步继续 T32 浏览器视觉抽查和 T35 批量导入导出 / 批量操作。
