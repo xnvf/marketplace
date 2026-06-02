@@ -25,6 +25,9 @@ tmp_multikey_model_id=""
 tmp_singlekey_key_id=""
 tmp_singlekey_channel_id=""
 tmp_singlekey_model_id=""
+tmp_ability_key_id=""
+tmp_ability_channel_id=""
+tmp_ability_model_id=""
 tmp_matrix_key_id=""
 tmp_matrix_channel_id=""
 tmp_matrix_model_ids=""
@@ -91,6 +94,15 @@ cleanup() {
   fi
   if [[ -n "${tmp_singlekey_model_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${tmp_singlekey_model_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_ability_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_ability_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_ability_channel_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${tmp_ability_channel_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_ability_model_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${tmp_ability_model_id}" >/dev/null || true
   fi
   if [[ -n "${tmp_matrix_key_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_matrix_key_id}" >/dev/null || true
@@ -767,6 +779,40 @@ singlekey_second_status="$(curl -sS -o /tmp/mkt-singlekey-after-disable.json -w 
   -d "{\"model\":\"${singlekey_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"disabled channel should not route\"}],\"max_tokens\":8}" \
   "${base_url}/v1/chat/completions")"
 require_status "404" "${singlekey_second_status}" "single-key disabled channel not routable"
+
+ability_model="conformance-ability-$(date +%s)"
+ability_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-ability\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-good\",\"models\":[\"${ability_model}\"],\"model_mapping\":{\"${ability_model}\":\"conformance-multikey\"},\"weight\":1,\"priority\":216,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+tmp_ability_channel_id="$(printf '%s' "${ability_channel_json}" | json_field '["id"]')"
+tmp_ability_model_id="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/models" | ABILITY_MODEL="${ability_model}" python3 -c 'import json,os,sys; name=os.environ["ABILITY_MODEL"]; data=json.load(sys.stdin); print(next(x["id"] for x in data if x["name"] == name))')"
+ability_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-ability-key\",\"model_allowlist\":[\"${ability_model}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
+  "${base_url}/api/marketplace/keys")"
+tmp_ability_key_id="$(printf '%s' "${ability_key_json}" | json_field '["id"]')"
+ability_key="$(printf '%s' "${ability_key_json}" | json_field '["key_value"]')"
+curl -fsS -H "Authorization: Bearer ${ability_key}" "${base_url}/v1/models" | ABILITY_MODEL="${ability_model}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); ids=[x.get("id") for x in data.get("data", [])]; assert os.environ["ABILITY_MODEL"] in ids, data'
+ability_first_json="$(curl -fsS -H "Authorization: Bearer ${ability_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${ability_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"ability before disable\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+echo "${ability_first_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"][0]["message"]["content"] == "ok", data'
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"name\":\"conformance-ability\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"models\":[\"${ability_model}\"],\"model_mapping\":{\"${ability_model}\":\"conformance-multikey\"},\"weight\":1,\"priority\":216,\"enabled\":false}" \
+  "${base_url}/api/marketplace/channels/${tmp_ability_channel_id}" >/dev/null
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/channels" | CHANNEL_ID="${tmp_ability_channel_id}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); ch=next(x for x in data if x["id"]==os.environ["CHANNEL_ID"]); assert ch.get("enabled") is False and ch.get("health_status") == "manually_disabled", ch'
+curl -fsS -H "Authorization: Bearer ${ability_key}" "${base_url}/v1/models" | ABILITY_MODEL="${ability_model}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); ids=[x.get("id") for x in data.get("data", [])]; assert os.environ["ABILITY_MODEL"] not in ids, data'
+ability_disabled_status="$(curl -sS -o /tmp/mkt-ability-disabled.json -w '%{http_code}' -H "Authorization: Bearer ${ability_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${ability_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"ability disabled should not route\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+require_status "404" "${ability_disabled_status}" "disabled channel ability not routable"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"name\":\"conformance-ability\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"models\":[\"${ability_model}\"],\"model_mapping\":{\"${ability_model}\":\"conformance-multikey\"},\"weight\":1,\"priority\":216,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels/${tmp_ability_channel_id}" >/dev/null
+curl -fsS -H "Authorization: Bearer ${ability_key}" "${base_url}/v1/models" | ABILITY_MODEL="${ability_model}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); ids=[x.get("id") for x in data.get("data", [])]; assert os.environ["ABILITY_MODEL"] in ids, data'
+ability_reenabled_json="$(curl -fsS -H "Authorization: Bearer ${ability_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${ability_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"ability after reenable\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+echo "${ability_reenabled_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"][0]["message"]["content"] == "ok", data'
 
 matrix_suffix="$(date +%s)"
 matrix_embedding="conformance-embedding-${matrix_suffix}"
