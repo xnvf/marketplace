@@ -1481,6 +1481,26 @@ func TestMarketplaceFrontendStaticAndNavigationContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
+	data, err := os.ReadFile("../../web/marketplace/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(data)
+	if strings.Contains(body, `<div class="page"><div class="stats"><div class="stat"><div class="sv">'+money(u.balance`) {
+		t.Fatalf("account page should not use oversized legacy stat cards as the primary layout")
+	}
+	if !strings.Contains(body, "account-shell") || !strings.Contains(body, "account-summary") {
+		t.Fatalf("account page should use compact account shell layout")
+	}
+	if strings.Contains(body, `colspan="8">'+em('暂无使用记录')`) {
+		t.Fatalf("usage table empty state colspan must match visible columns")
+	}
+	if !strings.Contains(body, "usage-table") {
+		t.Fatalf("usage page should use explicit usage-table layout hook")
+	}
+}
+
 func TestMarketplaceProviderAdapterSelection(t *testing.T) {
 	cases := map[string]string{
 		"openai":     "openai",
