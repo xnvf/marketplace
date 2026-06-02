@@ -1073,6 +1073,18 @@ grep -q 'content_filter' "${gemini_stream_file}"
 grep -q 'data: \[DONE\]' "${gemini_stream_file}"
 rm -f "${gemini_stream_file}"
 
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/usage" | PROVIDER_CLAUDE="${provider_claude}" PROVIDER_GEMINI="${provider_gemini}" python3 -c '
+import json, os, sys
+rows=json.load(sys.stdin)
+def find(model, prompt, completion, total):
+    for row in rows:
+        if row.get("model") == model and row.get("prompt_tokens") == prompt and row.get("completion_tokens") == completion and row.get("total_tokens") == total:
+            return row
+    raise AssertionError({"missing": model, "prompt": prompt, "completion": completion, "total": total, "rows": rows[:12]})
+find(os.environ["PROVIDER_CLAUDE"], 5, 4, 9)
+find(os.environ["PROVIDER_GEMINI"], 6, 3, 9)
+'
+
 anthropic_error_status="$(curl -sS -o /tmp/mkt-anthropic-error.json -w '%{http_code}' -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \
   -d "{\"model\":\"${provider_claude}\",\"messages\":[{\"role\":\"user\",\"content\":\"provider error\"}],\"max_tokens\":16}" \
   "${base_url}/v1/chat/completions")"

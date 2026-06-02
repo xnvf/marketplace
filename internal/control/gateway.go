@@ -1571,6 +1571,64 @@ func claudeMessagesResponseToOpenAIChat(body []byte, publicModel string) ([]byte
 	return json.Marshal(out)
 }
 
+func claudeStreamUsageFromEvent(event string, data []byte) (int, int) {
+	event = strings.TrimSpace(event)
+	switch event {
+	case "message_start":
+		var payload struct {
+			Message struct {
+				Usage struct {
+					InputTokens  int `json:"input_tokens"`
+					OutputTokens int `json:"output_tokens"`
+				} `json:"usage"`
+			} `json:"message"`
+		}
+		if err := json.Unmarshal(data, &payload); err != nil {
+			return 0, 0
+		}
+		return payload.Message.Usage.InputTokens, payload.Message.Usage.OutputTokens
+	case "message_delta":
+		var payload struct {
+			Usage struct {
+				OutputTokens int `json:"output_tokens"`
+			} `json:"usage"`
+		}
+		if err := json.Unmarshal(data, &payload); err != nil {
+			return 0, 0
+		}
+		return 0, payload.Usage.OutputTokens
+	default:
+		return 0, 0
+	}
+}
+
+func openAIChunkWithUsage(chunk []byte, promptTokens, completionTokens int) []byte {
+	if promptTokens <= 0 && completionTokens <= 0 {
+		return chunk
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(chunk, &payload); err != nil {
+		return chunk
+	}
+	payload["usage"] = map[string]any{
+		"prompt_tokens":     promptTokens,
+		"completion_tokens": completionTokens,
+		"total_tokens":      promptTokens + completionTokens,
+	}
+	out, err := json.Marshal(payload)
+	if err != nil {
+		return chunk
+	}
+	return out
+}
+
+func appendCapturedSSE(captured []byte, chunk []byte) []byte {
+	captured = append(captured, []byte("data: ")...)
+	captured = append(captured, chunk...)
+	captured = append(captured, []byte("\n\n")...)
+	return captured
+}
+
 func claudeStreamEventToOpenAIChunk(event string, data []byte, publicModel string) ([]byte, bool) {
 	event = strings.TrimSpace(event)
 	switch event {
@@ -1668,6 +1726,8 @@ func writeClaudeStreamAsOpenAI(w http.ResponseWriter, body io.Reader, publicMode
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	event := ""
+	promptTokens := 0
+	completionTokens := 0
 	var captured []byte
 	for scanner.Scan() {
 		line := scanner.Text()
@@ -1682,11 +1742,22 @@ func writeClaudeStreamAsOpenAI(w http.ResponseWriter, body io.Reader, publicMode
 		if data == "" || data == "[DONE]" {
 			continue
 		}
+		if prompt, completion := claudeStreamUsageFromEvent(event, []byte(data)); prompt > 0 || completion > 0 {
+			if prompt > 0 {
+				promptTokens = prompt
+			}
+			if completion > 0 {
+				completionTokens = completion
+			}
+		}
 		chunk, ok := claudeStreamEventToOpenAIChunk(event, []byte(data), publicModel)
 		if !ok {
 			continue
 		}
-		captured = append(captured, chunk...)
+		if event == "message_stop" {
+			chunk = openAIChunkWithUsage(chunk, promptTokens, completionTokens)
+		}
+		captured = appendCapturedSSE(captured, chunk)
 		_, _ = w.Write([]byte("data: "))
 		_, _ = w.Write(chunk)
 		_, _ = w.Write([]byte("\n\n"))
@@ -1774,7 +1845,7 @@ func writeGeminiStreamAsOpenAI(w http.ResponseWriter, body io.Reader, publicMode
 		if !ok {
 			continue
 		}
-		captured = append(captured, chunk...)
+		captured = appendCapturedSSE(captured, chunk)
 		_, _ = w.Write([]byte("data: "))
 		_, _ = w.Write(chunk)
 		_, _ = w.Write([]byte("\n\n"))

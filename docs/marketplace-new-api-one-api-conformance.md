@@ -85,6 +85,7 @@
 - [x] usage/bill 基础写入。
 - [ ] 并发余额/配额一致性测试待补。
 - [x] 图片/音频/rerank 非 token 单位扣费 conformance。
+- [x] Anthropic/Gemini stream usage 结算 conformance。
 - [ ] 账单 CSV 脱敏和利润一致性待补。
 - [ ] 充值/兑换码端到端待补。
 
@@ -115,4 +116,4 @@ Batch D：端点矩阵和 Adapter。
 
 下一步：
 
-- Batch E：并发余额/配额一致性、stream usage 结算、账单 CSV 脱敏、充值/兑换码端到端。
+- Batch E：并发余额/配额一致性、账单 CSV 脱敏、充值/兑换码端到端。
