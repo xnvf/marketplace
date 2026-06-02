@@ -1,70 +1,117 @@
-# Marketplace New API / One API Conformance Matrix
+# Marketplace New API / One API Conformance 追踪
 
-This checklist tracks the marketplace gateway against the core behavior of New API and One API.
+更新时间：2026-06-02
 
-## P0 Gateway Core
+本文记录 `docs/marketplace-new-api-gap-task.md` 中全量测试矩阵的自动化覆盖状态。状态以最近一次本地执行为准。
 
-- [x] OpenAI-compatible `/v1/models` requires a valid marketplace key.
-- [x] `/v1/models` only returns models that are visible to the key/user group and have a routable channel/provider.
-- [x] `/v1/chat/completions` rejects missing bearer tokens with OpenAI-style errors.
-- [x] Model not found is returned as OpenAI-style 404.
-- [x] Channel model fetch uses provider-specific model endpoint and auth.
-- [x] Channel health check uses the same provider adapter as model fetch.
-- [x] Channel models can create missing marketplace model assets without overwriting pricing.
-- [x] Channel candidates honor model mapping and user-group channel allowlists.
-- [x] Channel routing honors health tier, priority, and weighted randomization.
-- [x] Key token quota checks include the current estimated request tokens before upstream dispatch.
-- [x] Quota deduction failures after upstream success are recorded in request logs.
+## 最近一次完整通过基线
 
-## P1 Channel / Ability
+已通过：
 
-- [x] `marketplace_abilities` is synchronized after channel/model changes.
-- [x] Ability channel lookup feeds the runtime routing candidate list.
-- [x] Disabled/manual-disabled/auth-failed/circuit-open channels are excluded.
-- [x] Multi-key selection skips disabled keys.
-- [x] Disabled multi-key entries recover after the configured channel cooldown.
-- [x] Per-key auth failure is covered by live smoke against a mocked upstream.
-- [x] Automatic cooldown recovery is unit-tested.
+- `bash -n scripts/marketplace_conformance.sh`
+- `node --check /tmp/marketplace-inline.js`
+- `go test ./cmd/marketplace ./internal/...`
+- `go build -buildvcs=false -o /tmp/marketplace-standalone ./cmd/marketplace`
+- `curl -fsS http://127.0.0.1:28083/api/health`
+- `MARKETPLACE_ADMIN_PASSWORD='cqyd2026!' MARKETPLACE_UPSTREAM_BASE_URL='http://140.245.56.25:28080/v1' MARKETPLACE_UPSTREAM_API_KEY='cqy_svc_95d81fff6ef220915343a0a7' MARKETPLACE_TEST_MODEL='qwen3-4b' ./scripts/marketplace_conformance.sh`
 
-## P2 Mapping / Adapter
+## 自动化覆盖摘要
 
-- [x] Model mapping supports display names and aliases.
-- [x] Model mapping supports chained redirects and cycle protection.
-- [x] OpenAI-compatible, Anthropic, Gemini, and Ollama model-fetch contracts are unit-tested.
-- [x] OpenAI-compatible, Anthropic, and Gemini chat conversion paths are unit-tested.
-- [ ] Real-provider live tests require user-provided keys for Anthropic/Gemini/Ollama.
-- [ ] Images/audio/rerank live routing is still unsupported or partial.
+### Gateway / Relay
 
-## P3 Billing / Limits
+- [x] `/v1/models` 需要 Marketplace key。
+- [x] `/v1/models` 只返回 enabled、allowed、routable 模型。
+- [x] `/v1/chat/completions` 缺 bearer 返回 OpenAI-style 401。
+- [x] 模型不存在返回 OpenAI-style 404。
+- [x] CQYD live `qwen3-4b` chat 成功。
+- [x] 请求日志包含同一 request id 下的 `attempt` 与 `final`。
+- [x] request log attempt 包含 `attempt_index`、`route_reason`、`upstream_status_code`、`api_key_index`。
+- [ ] stream usage 结算测试待补。
+- [ ] `/v1/responses` 待实现/验证。
 
-- [x] Free models do not require positive balance.
-- [x] Priced models require positive balance.
-- [x] Precharge/settlement delta is unit-tested.
-- [x] Failed upstream paths refund precharged balance before returning errors.
-- [x] Key RPM/TPM/IP/expiry checks are unit-tested.
-- [x] Key total token quota is checked before upstream dispatch.
-- [ ] Model quota is currently deducted after success; a full pre-consume/refund model still needs schema support.
-- [ ] Concurrent balance/quota race tests are not complete.
+### Adapter / Endpoint Matrix
 
-## P4 Logs / Security
+- [x] OpenAI-compatible model fetch/check/chat。
+- [x] Anthropic fake model fetch/chat。
+- [x] Gemini fake model fetch/chat。
+- [x] Ollama fake model fetch/chat。
+- [x] `/v1/embeddings` fake endpoint matrix。
+- [x] `/v1/images/generations` fake endpoint matrix。
+- [x] `/v1/audio/speech` fake endpoint matrix。
+- [x] `/v1/audio/transcriptions` multipart fake endpoint matrix。
+- [x] `/v1/rerank` fake endpoint matrix。
+- [ ] Anthropic/Gemini/Ollama real key live tests 暂不要求。
+- [ ] OpenRouter/DeepSeek/Moonshot/通义/智谱/火山/Cohere fake/provider-specific tests 待补。
 
-- [x] Request logs include request id, channel/provider, user group, stream, retry, precharge, settlement, status, elapsed, error type.
-- [x] Secrets are redacted in audit/log helper tests.
-- [x] Key list responses hide full key values.
-- [x] Recharge callback requires the marketplace integration token.
-- [x] User/admin marketplace API boundaries are covered by live smoke.
-- [x] User-facing model catalog is scoped to enabled, allowed, and routable models.
-- [ ] Browser/UI regression tests for all log tables and CSV exports are not complete.
+### Channel / Ability / Routing
 
-## P5 Live Smoke
+- [x] 渠道 fetch-models 使用 provider adapter。
+- [x] 渠道 check 使用 provider adapter。
+- [x] 模型导入不覆盖已有价格。
+- [x] 模型映射支持 alias/display/internal/upstream。
+- [x] mapping chain 和 cycle protection 单元测试。
+- [x] ability 表存在并参与候选渠道查询。
+- [x] disabled/manual/auth_failed/circuit_open 渠道从候选排除。
+- [x] priority/weight 路由单元测试。
+- [x] 多 key 跳过 disabled key。
+- [x] 多 key auth failure isolation smoke。
+- [ ] 单 key 401 自动禁用、cooldown 后恢复的端到端 conformance 待补。
+- [ ] 渠道编辑不丢 key、多 key 状态保存待补。
 
-Run:
+### Auth / Users / Keys / Groups
 
-```bash
-MARKETPLACE_ADMIN_PASSWORD='...' \
-MARKETPLACE_UPSTREAM_BASE_URL='http://host:28080/v1' \
-MARKETPLACE_UPSTREAM_API_KEY='cqy_svc_...' \
-./scripts/marketplace_conformance.sh
-```
+- [x] admin/user API 边界 smoke。
+- [x] 普通用户可查看自己的 keys/usage/bills/request-logs。
+- [x] 普通用户禁止 channels/users/settings/stats 等管理 API。
+- [x] key token quota preflight。
+- [x] model quota preflight。
+- [x] key RPM/TPM/IP/expiry 单元测试存在。
+- [ ] 禁用用户网关调用 conformance 待补。
+- [ ] 过期 key / 禁用 key / IP allowlist 端到端 conformance 待补。
+- [ ] 用户组 channel allowlist、倍率、组 RPM/TPM 端到端 conformance 待补。
 
-The script validates login, user/admin API boundaries, channel check/fetch, `/v1/models`, chat, missing bearer, model-not-found, key quota overspend, model quota overspend, failed-upstream precharge refund, and multi-key auth-failure isolation with a mocked upstream.
+### Billing / Wallet / Quota
+
+- [x] 免费模型不要求正余额。
+- [x] 收费模型正余额检查。
+- [x] 失败上游预扣退款 smoke。
+- [x] unlimited model quota deduct consistency 单元测试。
+- [x] usage/bill 基础写入。
+- [ ] 并发余额/配额一致性测试待补。
+- [ ] 图片/音频/rerank 非 token 单位扣费待补。
+- [ ] 账单 CSV 脱敏和利润一致性待补。
+- [ ] 充值/兑换码端到端待补。
+
+### Logs / Audit / Security
+
+- [x] request logs 包含 request/upstream id、channel/provider、group、stream、retry、attempt/final、precharge/settlement、error_type。
+- [x] request logs 普通用户只能查自己。
+- [x] key list 不返回完整 key。
+- [x] 常见 secret redaction helper 单元测试。
+- [ ] audit logs 对 channel key/header override/param override 脱敏端到端待补。
+- [ ] CSV 导出脱敏待补。
+- [ ] request logs 时间范围筛选待补。
+
+### Frontend / Product
+
+- [x] 登录页和主 SPA JS 语法检查。
+- [x] 普通用户 request-logs 入口和筛选降级。
+- [x] 请求日志显示 attempt/final、上游状态、Key index。
+- [ ] 浏览器端 channels/models/playground/logs/account/billing/settings 全量抽查待补。
+- [ ] index.html feature 拆分待补。
+- [ ] 登录后旧页面闪现回归验证待补。
+
+## 下一批执行
+
+Batch B：权限、Key、用户组、风控。
+
+必须新增以下 conformance 断言：
+
+- 禁用用户不能登录或不能网关调用。
+- 禁用 key 返回 OpenAI-style 401/403。
+- 过期 key 返回 OpenAI-style 403。
+- IP allowlist 不匹配返回 OpenAI-style 403。
+- key model_allowlist 不包含请求模型时返回 403 且 request log 归因为模型/权限。
+- 用户组 channel_allowlist 限制路由候选。
+- 用户组倍率影响 usage revenue。
+- 用户组 RPM/TPM 限制真实生效。

@@ -1,280 +1,131 @@
-# Marketplace 对标 New API / One API 前后端优化任务
+# Marketplace 对标 New API / One API 全量功能测试与修复任务
 
-更新时间：2026-05-30
+更新时间：2026-06-02
 
-## 目标
+## 任务目标
 
-把 Marketplace 做成真正可商用的 AI API 转发网关，而不是“能跑的单页控制台”。本轮任务覆盖旧版 `docs/marketplace-new-api-gap-task.md`，以后按本文领取任务。
+本文件覆盖旧版 gap task。目标不是只做一轮 smoke，而是按 New API / One API 的商业化网关逻辑，对 Marketplace 做全量功能测试，逐项记录、逐项修复、逐项复测，直到形成可重复执行的 conformance 体系。
 
-参考 New API / One API 的方向不是照搬代码，而是复用成熟产品逻辑：渠道能力表、relay/adaptor 分层、模型与渠道映射、Key/用户组权限、预扣结算、日志归因、运营配置、前端信息架构和交互密度。
+参考项目用于功能逻辑对标，不复制第三方代码：
 
-## 已审视参考项目
+- New API：`controller/*`、`model/ability.go`、`model/channel.go`、`model/token.go`、`model/log.go`、`relay/common/relay_info.go`、`relay/*_handler.go`、`relay/channel/*`、`setting/*`、`web/default/src/*`
+- One API：`router/relay.go`、`controller/channel.go`、`controller/token.go`、`controller/log.go`、`controller/billing.go`、`model/ability.go`、`model/channel.go`、`model/token.go`、`model/log.go`
 
-### New API 重点能力
+## 执行规则
 
-- 后端按 `controller / model / relay / relay/channel / setting / service` 分层，relay 主链路通过 `RelayInfo` 传递用户、模型、渠道、分组、上游 key、stream、路径等上下文。
-- `Channel` 拥有类型、Key、多 Key 信息、模型、分组、模型映射、状态码映射、优先级、权重、自动禁用、参数覆盖、Header 覆盖、测试模型、余额、响应时间、标签、备注。
-- `Ability` 表把 `group + model + channel + priority + weight` 独立出来，路由不再每次扫全部渠道并临时判断。
-- Adapter 接口覆盖 chat、completion、embedding、image、audio、rerank、Claude、Gemini、Responses API、任务类接口，并处理请求转换、响应转换、usage 和错误归一。
-- 设置不是散字段，而是站点、认证、计费、模型、运营、性能、比例、推理等分组配置。
-- 前端按 feature 拆分：channels、usage-logs、wallet、pricing、system-settings、playground 等，页面内再做 section/tab，不把所有二级功能塞进侧边栏。
-
-### One API 重点能力
-
-- 明确渠道状态：未知、启用、手动禁用、自动禁用。
-- relay `Meta` 持有 mode、channel type、channel id、token id、user id、group、model mapping、base url、api key、origin/actual model、stream、forced system prompt、start time。
-- Adapter 接口统一处理 URL、Header、请求转换、响应转换和 usage。
-- 支持用户额度、Token 管理、兑换码、充值、分组、渠道分组、模型映射、失败重试、绘图/音频等 OpenAI 兼容入口。
-- 前端列表、日志、Token、渠道、设置页面均按“列表主视图 + 编辑页/弹窗 + 筛选分页”组织。
-
-## 本项目当前主要缺陷
-
-### 架构缺陷
-
-- `internal/control/server.go` 已超过 200KB，Marketplace HTTP handler、认证、用户、渠道、计费、设置、Playground 都混在一个大文件中，长期不可维护。
-- `internal/control/gateway.go` 的 Marketplace 代理主流程仍是长函数，认证、风控、模型映射、预扣、候选上游、adapter、请求执行、日志、结算耦合在一起。
-- 没有等价 New API `Ability` 的持久化能力索引，路由每次从模型和渠道列表动态推断，无法稳定支持渠道组、优先级、权重、健康状态、批量模型能力和快速查询。
-- Adapter 还只是简化版，接口能力覆盖不全，且 OpenAI/Claude/Gemini 外的供应商多数只是名字兼容，没有完整请求/响应/usage 转换。
-- 多 Key 只有保存和随机/轮询雏形，缺少单 key 失败自动禁用、禁用原因、冷却恢复、按 key 统计。
-
-### 后端产品缺陷
-
-- `/v1/images/*`、`/v1/audio/*`、`rerank` 目前返回 unsupported，尚未形成商业化网关应有的多能力入口。
-- 缺少 `/v1/models` 对用户组、Key 白名单、模型可见范围的严格综合过滤与一致展示。
-- 预扣/结算已有基础，但并发一致性、失败回补、流式 usage、非 token 单位计费、缓存 token 计费仍需系统化测试和补齐。
-- 请求日志仍缺少部分维度：分组、IP、stream、provider 名称、是否重试、重试次数、最终上游、预扣/回补状态。
-- 审计日志覆盖不完整，敏感字段脱敏需持续压测：Authorization、api_key、token、password、header override、param override。
-- 管理员能力缺少导入/导出、批量渠道创建、批量模型同步、批量用户组调整、批量 Key 管理。
-
-### 前端产品缺陷
-
-- `web/marketplace/index.html` 仍是 120KB 级内联 SPA，82 个函数集中在一个文件，缺少 feature 组件边界；后续 UI 审查和交互改造成本高。
-- 部分模块虽然已改为一级侧边栏 + 二级 tab，但功能层级仍不够产品化：高级配置和低频表单还常驻页面，列表、详情、编辑、诊断没有稳定模式。
-- 渠道、模型资产、账单、日志的表格密度已改善，但全平台仍需系统检查：按钮换行、长 ID、字段贴边、第二行孤立卡片、异常深色小框、选择框样式。
-- Playground 需要继续按商业产品做：首屏对话、右侧调用设置、模型/Key/余额/错误归因、示例代码、历史请求，不应只是一个表单。
-- 系统设置缺少高级折叠、配置说明的产品化表达、保存局部反馈和脏状态提示。
-
-## 执行原则
-
-- 先修真实调用链路和架构分层，再堆 UI。
-- 每个任务要能验证：测试、构建、API 调用、浏览器页面至少覆盖其中两类。
-- 参考项目只复用思路、字段和交互，不直接复制第三方代码。
-- 密钥永不在列表、日志、审计、错误提示中明文出现。
-- 前端主操作在首屏，低频配置进入抽屉/弹窗/二级页；长列表必须分页筛选。
+- 严格按“测试先行”：发现缺口先补测试或 conformance 断言，再修生产代码。
+- 每个切片必须至少经过：单元测试、服务构建、接口冒烟中的两类；涉及前端必须跑 JS 语法检查。
+- 能用 fake/mock upstream 验证的能力必须自动化；Anthropic/Gemini/Ollama 真实 key 暂不要求，但 fake provider 必须覆盖请求转换、鉴权、响应转换、错误归一。
+- 失败项直接修，不只记录。修复后更新本文件状态和 conformance 文档。
 - 工作区保持干净：完成一个切片就测试、部署、提交。
+- 密钥、Authorization、Bearer、password、token、api_key 不能在响应、日志、审计、CSV、前端 title 中明文泄漏。
+
+## 全量执行命令
+
+每轮完整交付前必须执行：
+
+```bash
+bash -n scripts/marketplace_conformance.sh
+awk '/^<script>$/{flag=1;next} /^<\/script>$/{if(flag)exit} flag' web/marketplace/index.html > /tmp/marketplace-inline.js
+node --check /tmp/marketplace-inline.js
+go test ./cmd/marketplace ./internal/...
+go build -buildvcs=false -o /tmp/marketplace-standalone ./cmd/marketplace
+systemctl stop marketplace
+cp /tmp/marketplace-standalone /opt/marketplace/marketplace
+chmod +x /opt/marketplace/marketplace
+systemctl start marketplace
+curl -fsS http://127.0.0.1:28083/api/health
+MARKETPLACE_ADMIN_PASSWORD='cqyd2026!' \
+MARKETPLACE_UPSTREAM_BASE_URL='http://140.245.56.25:28080/v1' \
+MARKETPLACE_UPSTREAM_API_KEY='cqy_svc_95d81fff6ef220915343a0a7' \
+MARKETPLACE_TEST_MODEL='qwen3-4b' \
+./scripts/marketplace_conformance.sh
+```
+
+## 测试矩阵
+
+状态说明：`pass` 已自动化并通过；`partial` 有部分测试但仍缺关键场景；`todo` 尚未形成完整自动化；`blocked` 需要真实外部 key 或外部支付环境。
+
+| 编号 | 对标能力 | New API / One API 逻辑 | 当前状态 | 下一步测试与修复 |
+|---|---|---|---|---|
+| T01 | 登录 / 会话 / 管理员边界 | 管理员与普通用户 API 权限隔离 | pass | 保持 conformance：普通用户禁止 channels/users/settings，允许 keys/usage/bills/request-logs |
+| T02 | 注册 / 邀请码 / 用户状态 | 注册配置、邀请码、禁用用户不可调用 | partial | 补普通用户注册、禁用用户登录和网关调用拒绝测试 |
+| T03 | Token / API Key 生命周期 | 名称、过期、额度、RPM、TPM、IP、模型白名单、启停、最近使用 | partial | 补 IP allowlist、过期 key、禁用 key、模型白名单组合 conformance |
+| T04 | 用户组 | group 模型/渠道 allowlist、倍率、默认余额、RPM/TPM | partial | 补用户组渠道 allowlist、倍率影响计费、组限速测试 |
+| T05 | 渠道创建 / 编辑 | 类型、BaseURL、Key、多 Key、模型、映射、状态码映射、参数/Header 覆盖 | partial | 补创建后编辑不丢 key、多 key 状态保存、覆盖参数生效测试 |
+| T06 | 渠道检测 / 获取模型 | provider-specific model endpoint、auth、错误归一 | pass | 保持 OpenAI/Anthropic/Gemini/Ollama fake + CQYD live fetch/check |
+| T07 | 渠道状态 / 自动禁用 | unknown、enabled、manual、auto_disabled、circuit_open、cooldown | partial | 补 401/403 单 key 禁用、5xx/429 熔断、冷却恢复 conformance |
+| T08 | Ability 能力索引 | group + model + channel + priority + weight 路由 | partial | 补渠道/模型变更后 ability 同步、禁用后不可路由、权重路由测试 |
+| T09 | 模型资产治理 | 内部名、展示名、上游名、别名、能力、价格、可见范围 | partial | 补同名/别名冲突、可见范围、批量导入保留价格测试 |
+| T10 | 模型映射 | public model -> internal -> upstream，链式映射与环检测 | pass | 保持模型映射单元测试与 conformance |
+| T11 | `/v1/models` | 只返回 key/user group 可见且可路由模型 | pass | 保持普通 key 模型可见范围测试 |
+| T12 | `/v1/chat/completions` | OpenAI 兼容、stream、usage、错误格式、日志、计费 | pass | 补 stream usage 结算与 chunk 测试 |
+| T13 | `/v1/completions` | legacy completion 转发与 usage | partial | 补 fake upstream completion 端到端 conformance |
+| T14 | `/v1/embeddings` | embedding 转发、usage、计费、日志 | pass | 保持 endpoint matrix smoke |
+| T15 | `/v1/images/generations` | 图片生成转发、非 token 计费、日志 | partial | 补单位计费和余额扣减测试 |
+| T16 | `/v1/audio/speech` | TTS 转发、字符/秒计费、multipart/二进制响应 | partial | 补响应类型、计费单位和日志测试 |
+| T17 | `/v1/audio/transcriptions` | multipart 保留、model 字段改写、usage/单位计费 | pass | 保持 multipart model rewrite conformance |
+| T18 | `/v1/rerank` | rerank 转发、usage 估算、错误归一 | pass | 保持 endpoint matrix smoke |
+| T19 | Responses API | `/v1/responses` / compaction 等 | todo | 对标 New API responses_handler，补路由与 OpenAI 错误格式测试 |
+| T20 | Anthropic adapter | `/v1/messages` 模型/鉴权/请求响应转换/stream | partial | fake 已覆盖，补 stream 和错误归一测试 |
+| T21 | Gemini adapter | generateContent 模型/鉴权/请求响应转换 | partial | fake 已覆盖，补 safety/error/stream 测试 |
+| T22 | Ollama adapter | `/api/tags`、`/api/chat` 与 OpenAI chat 转换 | pass | 保持 fake conformance |
+| T23 | 其他供应商 | OpenRouter、DeepSeek、Moonshot、通义、智谱、火山、Cohere | todo | 先做 OpenAI-compatible 类型能力测试与品牌/模型拉取逻辑 |
+| T24 | 预扣 / 结算 / 退款 | 成功按实际结算，失败回补，免费模型不要求余额 | partial | 补并发余额、stream usage、非 token 单位扣费测试 |
+| T25 | 模型 quota | 请求前估算拦截，成功后扣减，不足回滚 | partial | 当前成功后扣减，需补预占/退款模型或明确事务测试 |
+| T26 | RPM / TPM / 风控 | key/user/model/IP 限速、失败封禁、敏感词 | partial | 补分布式外先做单进程严格测试，加入敏感词测试 |
+| T27 | 请求日志 | request id、attempt/final、上游 id、渠道、provider、group、stream、重试、预扣、错误归因 | pass | 保持 attempt/final conformance；补时间范围筛选 |
+| T28 | 审计日志 | 管理操作、敏感字段脱敏、IP/user agent | partial | 补渠道 key、header override、param override 审计脱敏测试 |
+| T29 | 使用记录 / 账单 | 按用户/key/model/channel/date 聚合，CSV，利润 | partial | 补账单明细、CSV 脱敏、利润一致性测试 |
+| T30 | 充值 / 兑换码 | 套餐、订单、确认、兑换码、回调 token | partial | 补普通用户下单、管理员确认、兑换码次数/过期测试 |
+| T31 | Playground | 首屏对话走同一网关，错误中文化，保留 request id | partial | 补 UI/API 一致性、stream、工具调用测试 |
+| T32 | 前端 IA / UI | 一级/二级层级、列表主视图 + 抽屉、筛选分页、按钮不换行、长 ID 不撑开 | partial | 用浏览器抽查 channels/models/playground/logs/account/billing/settings，并修明显问题 |
+| T33 | 前端静态资源和缓存 | 登录后不闪旧页，脚本版本和 no-cache 正确 | partial | 补资源版本检查和浏览器刷新验证 |
+| T34 | 独立部署鲁棒性 | 独立 Marketplace 端口、老库迁移、服务重启、配置缺省 | pass | 保持独立启动迁移测试，避免再缺列 |
+| T35 | 数据导入导出 / 批量操作 | 批量渠道、批量模型、批量启停、导入导出 | todo | 对标 New API channel/model sync，补后端批量 API 测试 |
+
+## 执行批次
+
+### Batch A：当前自动化全量基线
+
+- 跑全量命令。
+- 更新 `docs/marketplace-new-api-one-api-conformance.md`，记录已覆盖和失败项。
+- 任一失败立即修复并提交。
+
+### Batch B：权限、Key、用户组、风控
+
+- T02、T03、T04、T26。
+- 先补 conformance：禁用用户、过期 key、禁用 key、IP allowlist、模型白名单、用户组渠道 allowlist、用户组 RPM/TPM。
+- 失败后按 One API token/group 逻辑修。
+
+### Batch C：渠道、Ability、多 Key
+
+- T05、T07、T08。
+- 补渠道编辑保密逻辑、多 Key 单 key 禁用、cooldown、ability 同步和禁用路由测试。
+- 失败后按 New API channel ability 与 multi-key 状态逻辑修。
+
+### Batch D：端点矩阵和 Adapter
+
+- T13、T15、T16、T19、T20、T21、T23。
+- 对每个端点验证：鉴权、model rewrite、provider request conversion、response conversion、usage、billing、logs、OpenAI-style error。
+- 失败后按 New API relay adaptor 分层修。
+
+### Batch E：计费、账单、充值
+
+- T24、T25、T29、T30。
+- 验证余额、usage、bill、profit、refund、quota 在成功/失败/并发下保持一致。
+
+### Batch F：前端产品测试
+
+- T31、T32、T33。
+- 使用浏览器抽查主要模块，修复明显 IA/UI 问题。
 
-## P0：真实调用链路和安全基线
+## 当前最近一次已知通过项
 
-### P0.1 Playground 与网关一致性
+- `go test ./cmd/marketplace ./internal/...` 通过。
+- `scripts/marketplace_conformance.sh` 通过，覆盖 CQYD live qwen3-4b、mock provider、endpoint matrix、quota/refund、多 key、request log attempt/final。
+- Marketplace 独立服务 `28083` 健康检查通过。
 
-任务：
-- Playground 必须走同一 Marketplace 网关链路，不允许绕过导致 token/header 丢失。
-- 调用错误转中文产品提示，并保留 request_id / upstream_request_id。
-- Playground 响应指标显示业务名称，不显示内部 ID。
+## 下一步领取
 
-验收：
-- 使用已保存渠道 key 调用 qwen3-4b 成功。
-- 上游 401/403/404/429/5xx 分别能看到可执行提示。
-
-### P0.2 密钥和敏感信息压测
-
-任务：
-- API 响应、请求日志、审计日志、前端 title、CSV 导出统一脱敏。
-- Header/参数覆盖中的敏感字段禁止保存或保存前脱敏。
-- 增加测试覆盖：api_key、Authorization、Bearer、sk-、cqyd-mkt-、password、token。
-
-验收：
-- `go test ./internal/control ./internal/shared ./internal/serverdb` 覆盖脱敏用例。
-- 页面和 CSV 不出现完整密钥。
-
-### P0.3 网关失败归因闭环
-
-任务：
-- 请求日志补齐 error_type、provider_id/name、channel name、user group、stream、retry_count、precharge/refund 状态。
-- 失败时能用 request_id 查到平台鉴权、模型映射、余额配额、渠道认证、上游错误、风控限速。
-
-验收：
-- 任意失败请求在请求日志中有中文归因和最终上游。
-
-## P1：后端架构拆分
-
-### P1.1 Marketplace gateway runtime 分层
-
-任务：
-- 从 `gateway.go` 抽出 Marketplace runtime：认证上下文、请求上下文、模型解析、路由候选、预扣、执行、结算、日志。
-- 引入类似 One API `Meta` 的 `marketplaceRelayContext`，贯穿一次请求。
-- 保持外部行为不变，先做纯重构和测试。
-
-验收：
-- 网关相关测试通过。
-- `gateway.go` Marketplace 主流程减少分支和局部变量堆积。
-
-### P1.2 HTTP handler 拆分
-
-任务：
-- 从 `server.go` 拆 Marketplace handlers 到独立文件：auth/users/keys/channels/models/billing/logs/settings/playground。
-- 不改变路由和 API 响应。
-
-验收：
-- 构建测试通过；每个 handler 文件有清晰职责。
-
-### P1.3 能力索引 Ability
-
-任务：
-- 设计 `marketplace_abilities`：group_id、model_name、channel_id、enabled、priority、weight、provider_type、tags。
-- 渠道创建/更新/删除、模型导入/更新时同步能力索引。
-- 路由从 ability 取候选，再回表渠道。
-
-验收：
-- 一个模型在多个渠道/用户组下能按优先级和权重路由。
-- 禁用渠道或模型后 ability 不再可用。
-
-## P2：渠道运营能力
-
-### P2.1 渠道状态模型
-
-任务：
-- 状态区分：unknown、enabled、manually_disabled、auto_disabled、circuit_open、degraded。
-- 批量启停必须记录手动状态，不与自动熔断混淆。
-- 自动禁用/冷却恢复使用系统设置阈值。
-
-验收：
-- 401/403 自动标记认证失败，不盲目重试同 key。
-- 5xx/429 按策略降级到下一个渠道。
-
-### P2.2 多 Key 完整生命周期
-
-任务：
-- 多 Key 保存为结构化状态：索引、脱敏预览、启用状态、失败次数、禁用原因、禁用时间、最近使用。
-- 随机/轮询只选可用 key。
-- 单 key 失败达到阈值只禁用该 key；全部 key 不可用才禁用渠道。
-
-验收：
-- 一个 key 401 不影响同渠道其他 key。
-- 前端能看到多 Key 数量、可用数、禁用原因。
-
-### P2.3 渠道抽屉产品化
-
-任务：
-- 添加/编辑渠道继续用抽屉，但按基础连接、认证、多 Key、模型与映射、路由策略、覆盖参数、健康检测分 step。
-- 获取模型不丢草稿；获取结果可以筛选、选择、导入模型资产并设置默认售价。
-- 支持测试模型、余额查询、标签、备注、导入导出。
-
-验收：
-- 填一半点获取模型后所有字段保留。
-- 批量导入模型后进入模型资产定价，不默认散落在页面底部。
-
-## P3：Adapter 和多能力入口
-
-### P3.1 Adapter 接口升级
-
-任务：
-- Adapter 接口覆盖：模型拉取、余额查询、chat、completion、embedding、image、audio、rerank、responses、stream 转换、错误归一、usage 提取。
-- OpenAI compatible、Anthropic、Gemini、Ollama、OpenRouter、DeepSeek、Moonshot、通义、智谱、火山、Cohere 逐步落地。
-
-验收：
-- 不支持能力返回 OpenAI 格式错误，不出现 404 page not found。
-
-### P3.2 OpenAI 兼容端点矩阵
-
-任务：
-- `/v1/models`、`/v1/chat/completions`、`/v1/completions`、`/v1/embeddings` 作为 P0 能力保持稳定。
-- `/v1/images/generations`、`/v1/audio/transcriptions`、`/v1/audio/speech`、`/v1/rerank` 进入 P1/P2 分批。
-- 每个端点建立 capability、billing_unit、usage 解析和日志字段。
-
-验收：
-- SDK 兼容测试覆盖至少 OpenAI chat/models/embeddings。
-
-## P4：模型资产和商业化
-
-### P4.1 模型目录治理
-
-任务：
-- 模型资产字段继续完善：内部名、展示名、上游名、别名、供应商、能力、上下文、默认参数、可见范围、成本/售价。
-- 加冲突检测：同名、同别名、同上游不同供应商。
-- 模型目录支持搜索、过滤、批量改价、批量可见范围。
-
-验收：
-- 从渠道同步模型能批量导入、补价格、补能力，并可映射测试。
-
-### P4.2 模型广场逻辑
-
-任务：
-- 模型广场区分 API 模型、平台本地运行模板、资源池部署模板。
-- 运行运维成功实例发布为模板时保留模型、镜像、启动参数、端口、资源规格、环境变量，不删除运行实例。
-- 同资源池项目空间用户可复用模板进入部署页。
-
-验收：
-- “发布”文案和数据落点明确。
-
-## P5：Key、用户组、权限
-
-任务：
-- Key 支持名称、过期预设、额度、RPM/TPM、模型白名单、IP 白名单、用户组、启停、最近访问、可复制脱敏值。
-- 用户组支持模型/渠道 allowlist、倍率、默认余额、每日/月额度、是否允许充值/邀请、跨组重试。
-- 普通用户只能看自己的 key、账单、用量。
-
-验收：
-- Key 的模型/IP/额度限制真实生效，并写请求日志。
-
-## P6：计费、钱包、支付
-
-任务：
-- 预扣 + 结算 + 回补覆盖 token、缓存 token、图片、音频秒数、字符、rerank 单位。
-- 账单按用户/Key/模型/渠道/日期聚合，支持明细展开、CSV、利润分析。
-- 支付回调从 manual 预留升级到可插拔 provider：人工、微信、支付宝、Stripe。
-
-验收：
-- 成功调用后余额、usage、bill、profit 一致；失败请求不误扣。
-
-## P7：日志、监控、风控
-
-任务：
-- 请求日志筛选支持时间范围、用户、Key、模型、渠道、状态、错误归因、stream。
-- 健康页显示渠道可用率、错误分布、延迟分位、成本收入、Top 用户/模型/渠道。
-- 风控支持 IP 黑名单、敏感词、失败次数封禁、用户/Key/模型级限速。
-
-验收：
-- 一次失败可以从 request_id 追到上游和原因。
-
-## P8：前端架构和 UI 全平台审查
-
-### P8.1 前端拆分
-
-任务：
-- 把 `web/marketplace/index.html` 的内联脚本逐步拆成 feature 文件：shell、api、components、channels、models、playground、wallet、logs、settings。
-- 保持静态部署方式可用。
-
-验收：
-- 单文件不再继续膨胀；新增功能必须进对应 feature。
-
-### P8.2 UI 审查清单
-
-任务：
-- 全页面检查：卡片内边距、按钮换行、长 ID、选择框样式、异常深色小框、表格密度、第二行孤立卡片、主操作首屏、弹窗/抽屉层级。
-- 增加统一视觉资产层：常见模型厂商、渠道供应商、模型卡片使用稳定的品牌头像/图标；常见操作使用一致的功能图标，不再全靠文字堆叠。
-- 每次修复用浏览器实际抽查。
-
-验收：
-- 渠道、模型资产、Playground、账户、账单、日志、设置随机抽查无明显产品级 UI 问题。
-- 模型广场、模型资产、渠道列表、请求日志中能用品牌视觉快速识别 OpenAI、Anthropic、Gemini、Qwen、DeepSeek、OpenRouter、Ollama 等常见来源。
-
-## P9：验收矩阵
-
-每个切片完成必须执行：
-
-- `go test ./internal/control ./internal/shared ./internal/serverdb`
-- `awk '/^<script>$/{flag=1;next} /^<\/script>$/{if(flag)exit} flag' web/marketplace/index.html > /tmp/marketplace-inline.js && node --check /tmp/marketplace-inline.js`
-- `go build -buildvcs=false -o /tmp/cqyd-server ./cmd/server`
-- `git diff --check`
-- 需要前端时，用浏览器抽查对应页面。
-- 需要部署时，复制静态文件/二进制并重启 `cqyd-server`。
-
-## 当前领取顺序
-
-1. P1.1：抽出 Marketplace relay context / route candidate，降低网关主流程复杂度。
-2. P0.2：补敏感信息脱敏测试和 CSV/日志脱敏检查。
-3. P2.1：渠道状态模型手动/自动禁用拆开。
-4. P8.2：继续全平台 UI 审查并修高频页面。
-5. P1.3：设计并实现 marketplace ability 表。
-6. P3.1/P3.2：Adapter 和 OpenAI 兼容端点矩阵逐步补齐。
+从 Batch B 开始，先补普通用户、Key、用户组、风控的 conformance。每补一个失败测试，先提交 RED，再修复并提交 GREEN。
