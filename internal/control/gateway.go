@@ -1182,8 +1182,8 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 
 	if len(tries) == 0 {
 		refundPrecharge("no available upstream")
-		logRequest(http.StatusBadGateway, "no available upstream for model: "+modelName)
-		writeOpenAIError(w, http.StatusBadGateway, "no available upstream for model: "+modelName, "api_error")
+		logRequest(http.StatusNotFound, "model not available: "+modelName)
+		writeOpenAIError(w, http.StatusNotFound, "model not available: "+modelName, "invalid_request_error")
 		return
 	}
 
