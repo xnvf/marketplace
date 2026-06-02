@@ -849,19 +849,24 @@ func rewriteOpenAIMultipartModelName(contentType string, body []byte, requestedM
 }
 
 func marketplaceChannelAPIKey(ch shared.MarketplaceChannel) string {
+	key, _ := marketplaceChannelAPIKeySelection(ch)
+	return key
+}
+
+func marketplaceChannelAPIKeySelection(ch shared.MarketplaceChannel) (string, int) {
 	keys := marketplaceAvailableChannelAPIKeys(ch)
 	if len(keys) == 0 {
 		if len(ch.APIKeys) > 0 {
-			return ""
+			return "", -1
 		}
-		return strings.TrimSpace(ch.APIKey)
+		return strings.TrimSpace(ch.APIKey), -1
 	}
 	if strings.EqualFold(ch.APIKeyMode, "polling") {
 		idx := int((ch.SuccessCount + ch.FailureCount) % int64(len(keys)))
-		return keys[idx]
+		return keys[idx], idx
 	}
 	idx := time.Now().Nanosecond() % len(keys)
-	return keys[idx]
+	return keys[idx], idx
 }
 
 func marketplaceAvailableChannelAPIKeys(ch shared.MarketplaceChannel) []string {
@@ -932,13 +937,23 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 	var logChannelName, logProviderName, logUserGroupID, logUserGroupName, logClientIP string
 	var logStream bool
 	var logRetryCount int
+	var logUpstreamStatusCode int
+	logAPIKeyIndex := -1
+	logRouteReason := ""
 	logPrechargeStatus := "not_required"
 	logSettlementStatus := "not_required"
 	logRequest := func(statusCode int, errMessage string) {
 		_ = s.store.CreateMarketplaceRequestLog(r.Context(), shared.MarketplaceRequestLog{
 			RequestID: requestID, UpstreamRequestID: r.Header.Get("X-Cqyd-Upstream-Request-Id"), UserID: logUserID, KeyID: logKeyID, Model: logModel,
-			ChannelID: logChannelID, ProviderID: logProviderID, ChannelName: logChannelName, ProviderName: logProviderName, UserGroupID: logUserGroupID, UserGroupName: logUserGroupName, ClientIP: logClientIP, Stream: logStream, RetryCount: logRetryCount, PrechargeStatus: logPrechargeStatus, SettlementStatus: logSettlementStatus, StatusCode: statusCode,
+			ChannelID: logChannelID, ProviderID: logProviderID, ChannelName: logChannelName, ProviderName: logProviderName, UserGroupID: logUserGroupID, UserGroupName: logUserGroupName, ClientIP: logClientIP, Stream: logStream, RetryCount: logRetryCount, Phase: "final", AttemptIndex: logRetryCount, RouteReason: logRouteReason, UpstreamStatusCode: logUpstreamStatusCode, APIKeyIndex: logAPIKeyIndex, PrechargeStatus: logPrechargeStatus, SettlementStatus: logSettlementStatus, StatusCode: statusCode,
 			ElapsedMs: time.Since(started).Milliseconds(), ErrorType: classifyMarketplaceRequestError(statusCode, errMessage), ErrorMessage: redactMarketplaceSecretPatterns(strings.TrimSpace(errMessage)),
+		})
+	}
+	logAttempt := func(attemptIndex, upstreamStatus, statusCode int, elapsed time.Duration, errMessage string) {
+		_ = s.store.CreateMarketplaceRequestLog(r.Context(), shared.MarketplaceRequestLog{
+			RequestID: requestID, UpstreamRequestID: r.Header.Get("X-Cqyd-Upstream-Request-Id"), UserID: logUserID, KeyID: logKeyID, Model: logModel,
+			ChannelID: logChannelID, ProviderID: logProviderID, ChannelName: logChannelName, ProviderName: logProviderName, UserGroupID: logUserGroupID, UserGroupName: logUserGroupName, ClientIP: logClientIP, Stream: logStream, RetryCount: logRetryCount, Phase: "attempt", AttemptIndex: attemptIndex, RouteReason: logRouteReason, UpstreamStatusCode: upstreamStatus, APIKeyIndex: logAPIKeyIndex, PrechargeStatus: logPrechargeStatus, SettlementStatus: logSettlementStatus, StatusCode: statusCode,
+			ElapsedMs: elapsed.Milliseconds(), ErrorType: classifyMarketplaceRequestError(statusCode, errMessage), ErrorMessage: redactMarketplaceSecretPatterns(strings.TrimSpace(errMessage)),
 		})
 	}
 	tokenValue := bearerTokenFromRequest(r)
@@ -1164,6 +1179,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 	policy := marketplaceRetryPolicyFromSystemSettings(systemSettings)
 	channelFailureThreshold := marketplaceChannelFailureThreshold(systemSettings)
 	client := &http.Client{Timeout: policy.RequestTimeout}
+	attemptSeq := 0
 
 	// Try each upstream until one succeeds
 	for _, try := range tries {
@@ -1173,6 +1189,9 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		logProviderID = providerID
 		logChannelName = strings.TrimSpace(try.Channel.Name)
 		logProviderName = firstNonEmpty(strings.TrimSpace(provider.Name), strings.TrimSpace(try.ProviderType))
+		logRouteReason = firstNonEmpty(try.RouteReason, "channel")
+		logAPIKeyIndex = try.APIKeyIndex
+		logUpstreamStatusCode = 0
 		if channelID != "" && logChannelName == "" {
 			logChannelName = channelID
 		}
@@ -1207,8 +1226,13 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		var resp *http.Response
 		var doErr error
 		var respCancel context.CancelFunc
+		lastAttemptIndex := 0
+		lastAttemptElapsed := time.Duration(0)
 		callStarted := time.Now()
 		for attempt := 0; attempt <= policy.MaxRetries; attempt++ {
+			attemptSeq++
+			currentAttempt := attemptSeq
+			attemptStarted := time.Now()
 			if attempt > 0 {
 				logRetryCount++
 			}
@@ -1218,6 +1242,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			if reqErr != nil {
 				cancel()
 				upstreamErr = reqErr
+				logAttempt(currentAttempt, 0, http.StatusBadGateway, time.Since(attemptStarted), reqErr.Error())
 				break
 			}
 			applyMarketplaceChannelHeaderOverride(upstreamReq.Header, try.HeaderOverride)
@@ -1226,18 +1251,27 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			if doErr != nil {
 				cancel()
 				upstreamErr = doErr
+				logAttempt(currentAttempt, 0, http.StatusBadGateway, time.Since(attemptStarted), doErr.Error())
 				if attempt < policy.MaxRetries {
 					continue
 				}
 				break
 			}
 			if marketplaceShouldRetryStatus(resp.StatusCode, policy) && attempt < policy.MaxRetries {
+				mappedRetryStatus := marketplaceMappedStatusCode(try.StatusMap, resp.StatusCode)
+				if upstreamRequestID := firstNonEmpty(resp.Header.Get("X-Request-Id"), resp.Header.Get("X-Request-ID"), resp.Header.Get("X-OpenAI-Request-ID"), resp.Header.Get("Cf-Ray")); upstreamRequestID != "" {
+					r.Header.Set("X-Cqyd-Upstream-Request-Id", upstreamRequestID)
+				}
 				io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 				resp.Body.Close()
 				cancel()
-				upstreamErr = fmt.Errorf("upstream returned %d", marketplaceMappedStatusCode(try.StatusMap, resp.StatusCode))
+				upstreamErr = fmt.Errorf("upstream returned %d", mappedRetryStatus)
+				logAttempt(currentAttempt, resp.StatusCode, mappedRetryStatus, time.Since(attemptStarted), upstreamErr.Error())
 				continue
 			}
+			logUpstreamStatusCode = resp.StatusCode
+			lastAttemptIndex = currentAttempt
+			lastAttemptElapsed = time.Since(attemptStarted)
 			respCancel = cancel
 			break
 		}
@@ -1275,6 +1309,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 					msg += ": " + trimmed
 				}
 				upstreamErr = fmt.Errorf("%s", msg)
+				logAttempt(lastAttemptIndex, resp.StatusCode, mappedStatus, lastAttemptElapsed, upstreamErr.Error())
 				if try.ChannelID != "" {
 					latencyMs := time.Since(callStarted).Milliseconds()
 					_ = s.store.RecordMarketplaceChannelKeyCall(r.Context(), try.ChannelID, apiKey, latencyMs, false, upstreamErr.Error())
@@ -1297,6 +1332,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			if precharged > 0 {
 				refundPrecharge("upstream returned non-success")
 			}
+			logAttempt(lastAttemptIndex, resp.StatusCode, mappedStatus, lastAttemptElapsed, fmt.Sprintf("upstream returned %d", mappedStatus))
 			logRequest(mappedStatus, fmt.Sprintf("upstream returned %d", mappedStatus))
 			writeGatewayProxyResponseWithStatus(w, resp, mappedStatus)
 			return
@@ -1315,6 +1351,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			healthy.LastLatencyMs = latencyMs
 			_ = s.store.UpdateMarketplaceChannelRuntimeState(r.Context(), healthy)
 		}
+		logAttempt(lastAttemptIndex, resp.StatusCode, mappedStatus, lastAttemptElapsed, "")
 		var captured []byte
 		if adapter.Name() == "claude" && targetPath == "/v1/messages" && openAIRequestWantsStream(body) {
 			captured = writeClaudeStreamAsOpenAI(w, resp.Body, modelName)

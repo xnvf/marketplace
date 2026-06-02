@@ -181,10 +181,15 @@ models_json="$(curl -fsS -H "Authorization: Bearer ${tmp_key}" "${base_url}/v1/m
 echo "${models_json}" | grep -q "\"${model_name}\""
 model_id="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/models" | MODEL_NAME="${model_name}" python3 -c 'import json,os,sys; name=os.environ["MODEL_NAME"]; data=json.load(sys.stdin); print(next(x["id"] for x in data if x["name"] == name or x.get("display_name") == name))')"
 
-chat_json="$(curl -fsS -H "Authorization: Bearer ${tmp_key}" -H 'Content-Type: application/json' \
+chat_resp_file="$(mktemp)"
+chat_request_id="$(curl -fsS -D /tmp/mkt-chat-headers.txt -o "${chat_resp_file}" -w '%{header_json}' -H "Authorization: Bearer ${tmp_key}" -H 'Content-Type: application/json' \
   -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"你好，回复ok\"}],\"max_tokens\":8}" \
-  "${base_url}/v1/chat/completions")"
-echo "${chat_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"] and data["usage"]["total_tokens"] > 0, data'
+  "${base_url}/v1/chat/completions" | python3 -c 'import json,sys; h=json.load(sys.stdin); v=h.get("x-request-id") or h.get("X-Request-Id") or []; print(v[0] if v else "")')"
+python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); assert data["choices"] and data["usage"]["total_tokens"] > 0, data' "${chat_resp_file}"
+rm -f "${chat_resp_file}"
+if [[ -n "${chat_request_id}" ]]; then
+  curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/request-logs?request_id=${chat_request_id}&limit=10" | python3 -c 'import json,sys; data=json.load(sys.stdin); phases={x.get("phase") for x in data}; attempts=[x for x in data if x.get("phase")=="attempt"]; finals=[x for x in data if x.get("phase")=="final"]; assert attempts and finals, data; assert attempts[0].get("attempt_index",0) >= 1 and attempts[0].get("route_reason") and attempts[0].get("upstream_status_code",0) >= 200, attempts[0]'
+fi
 
 missing_status="$(curl -sS -o /tmp/mkt-missing-bearer.json -w '%{http_code}' -H 'Content-Type: application/json' \
   -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}]}" \

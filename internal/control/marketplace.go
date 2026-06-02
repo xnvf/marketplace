@@ -795,6 +795,7 @@ type marketplaceModelMappingResolution struct {
 type marketplaceRelayCandidate struct {
 	BaseURL        string
 	APIKey         string
+	APIKeyIndex    int
 	StatusMap      map[string]int
 	ParamOverride  map[string]any
 	HeaderOverride map[string]string
@@ -803,6 +804,7 @@ type marketplaceRelayCandidate struct {
 	Mapping        map[string]string
 	Channel        shared.MarketplaceChannel
 	ProviderType   string
+	RouteReason    string
 }
 
 func marketplaceRelayCandidates(resolved marketplaceModelMappingResolution, requestedModel string, channels []shared.MarketplaceChannel, model shared.MarketplaceModel, provider shared.MarketplaceProvider, providerOK bool, group shared.MarketplaceUserGroup) []marketplaceRelayCandidate {
@@ -817,9 +819,11 @@ func marketplaceRelayCandidates(resolved marketplaceModelMappingResolution, requ
 		if ch.ModelMapping == nil {
 			ch.ModelMapping = map[string]string{}
 		}
+		apiKey, apiKeyIndex := marketplaceChannelAPIKeySelection(ch)
 		out = append(out, marketplaceRelayCandidate{
 			BaseURL:        strings.TrimRight(ch.BaseURL, "/"),
-			APIKey:         marketplaceChannelAPIKey(ch),
+			APIKey:         apiKey,
+			APIKeyIndex:    apiKeyIndex,
 			StatusMap:      ch.StatusCodeMapping,
 			ParamOverride:  ch.ParamOverride,
 			HeaderOverride: ch.HeaderOverride,
@@ -828,14 +832,17 @@ func marketplaceRelayCandidates(resolved marketplaceModelMappingResolution, requ
 			Mapping:        ch.ModelMapping,
 			Channel:        ch,
 			ProviderType:   ch.ProviderType,
+			RouteReason:    "channel",
 		})
 	}
 	if providerOK && provider.Enabled && strings.TrimSpace(provider.BaseURL) != "" && marketplaceUserGroupAllowsProviderFallback(group) {
 		out = append(out, marketplaceRelayCandidate{
 			BaseURL:      strings.TrimRight(provider.BaseURL, "/"),
 			APIKey:       provider.APIKey,
+			APIKeyIndex:  -1,
 			ProviderID:   provider.ID,
 			ProviderType: provider.Type,
+			RouteReason:  "provider_fallback",
 		})
 	}
 	return out

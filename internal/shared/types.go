@@ -1900,29 +1900,34 @@ type MarketplaceRequestLogFilter struct {
 }
 
 type MarketplaceRequestLog struct {
-	ID                string    `json:"id"`
-	RequestID         string    `json:"request_id"`
-	UpstreamRequestID string    `json:"upstream_request_id,omitempty"`
-	UserID            string    `json:"user_id"`
-	Username          string    `json:"username,omitempty"`
-	KeyID             string    `json:"key_id"`
-	Model             string    `json:"model"`
-	ChannelID         string    `json:"channel_id"`
-	ProviderID        string    `json:"provider_id"`
-	ChannelName       string    `json:"channel_name,omitempty"`
-	ProviderName      string    `json:"provider_name,omitempty"`
-	UserGroupID       string    `json:"user_group_id,omitempty"`
-	UserGroupName     string    `json:"user_group_name,omitempty"`
-	ClientIP          string    `json:"client_ip,omitempty"`
-	Stream            bool      `json:"stream"`
-	RetryCount        int       `json:"retry_count"`
-	PrechargeStatus   string    `json:"precharge_status,omitempty"`
-	SettlementStatus  string    `json:"settlement_status,omitempty"`
-	StatusCode        int       `json:"status_code"`
-	ElapsedMs         int64     `json:"elapsed_ms"`
-	ErrorType         string    `json:"error_type,omitempty"`
-	ErrorMessage      string    `json:"error_message"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID                 string    `json:"id"`
+	RequestID          string    `json:"request_id"`
+	UpstreamRequestID  string    `json:"upstream_request_id,omitempty"`
+	UserID             string    `json:"user_id"`
+	Username           string    `json:"username,omitempty"`
+	KeyID              string    `json:"key_id"`
+	Model              string    `json:"model"`
+	ChannelID          string    `json:"channel_id"`
+	ProviderID         string    `json:"provider_id"`
+	ChannelName        string    `json:"channel_name,omitempty"`
+	ProviderName       string    `json:"provider_name,omitempty"`
+	UserGroupID        string    `json:"user_group_id,omitempty"`
+	UserGroupName      string    `json:"user_group_name,omitempty"`
+	ClientIP           string    `json:"client_ip,omitempty"`
+	Stream             bool      `json:"stream"`
+	RetryCount         int       `json:"retry_count"`
+	Phase              string    `json:"phase,omitempty"`
+	AttemptIndex       int       `json:"attempt_index"`
+	RouteReason        string    `json:"route_reason,omitempty"`
+	UpstreamStatusCode int       `json:"upstream_status_code,omitempty"`
+	APIKeyIndex        int       `json:"api_key_index"`
+	PrechargeStatus    string    `json:"precharge_status,omitempty"`
+	SettlementStatus   string    `json:"settlement_status,omitempty"`
+	StatusCode         int       `json:"status_code"`
+	ElapsedMs          int64     `json:"elapsed_ms"`
+	ErrorType          string    `json:"error_type,omitempty"`
+	ErrorMessage       string    `json:"error_message"`
+	CreatedAt          time.Time `json:"created_at"`
 }
 
 type MarketplaceBill struct {

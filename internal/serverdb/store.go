@@ -298,6 +298,11 @@ func (s *Store) initMarketplacePostgres(ctx context.Context) error {
 			client_ip TEXT NOT NULL DEFAULT '',
 			stream BOOLEAN NOT NULL DEFAULT FALSE,
 			retry_count INTEGER NOT NULL DEFAULT 0,
+			phase TEXT NOT NULL DEFAULT 'final',
+			attempt_index INTEGER NOT NULL DEFAULT 0,
+			route_reason TEXT NOT NULL DEFAULT '',
+			upstream_status_code INTEGER NOT NULL DEFAULT 0,
+			api_key_index INTEGER NOT NULL DEFAULT -1,
 			precharge_status TEXT NOT NULL DEFAULT '',
 			settlement_status TEXT NOT NULL DEFAULT '',
 			status_code INTEGER NOT NULL DEFAULT 0,
@@ -419,6 +424,113 @@ func (s *Store) initMarketplacePostgres(ctx context.Context) error {
 			expires_at TIMESTAMPTZ,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+	}
+	for _, stmt := range stmts {
+		if _, err := s.pg.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	if err := s.ensureMarketplacePostgresCompat(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Store) ensureMarketplacePostgresCompat(ctx context.Context) error {
+	stmts := []string{
+		`ALTER TABLE marketplace_users ADD COLUMN IF NOT EXISTS group_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_users ADD COLUMN IF NOT EXISTS balance REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_users ADD COLUMN IF NOT EXISTS total_recharged REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_users ADD COLUMN IF NOT EXISTS total_spent REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS api_keys_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS api_key_mode TEXT NOT NULL DEFAULT 'random'`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS status_code_mapping_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS param_override_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS header_override_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS tags_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS remark TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS model_mapping_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS consecutive_failures INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS circuit_open_until TIMESTAMPTZ`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS last_latency_ms BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS success_count BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS failure_count BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS last_balance REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS last_balance_checked_at TIMESTAMPTZ`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS rate_group_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS upstream_model_name TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS aliases_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS capability_tags_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS visibility_scope TEXT NOT NULL DEFAULT 'public'`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS default_params_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS context_length INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS max_output_tokens INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS supports_vision BOOLEAN NOT NULL DEFAULT FALSE`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS supports_function_call BOOLEAN NOT NULL DEFAULT FALSE`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS supports_json_mode BOOLEAN NOT NULL DEFAULT FALSE`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS supports_stream BOOLEAN NOT NULL DEFAULT TRUE`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS input_price_per_1k REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS output_price_per_1k REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS input_cost_per_1k REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS output_cost_per_1k REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS billing_unit TEXT NOT NULL DEFAULT 'token'`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS unit_price REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS unit_cost REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+		`CREATE TABLE IF NOT EXISTS marketplace_abilities (id TEXT PRIMARY KEY,group_id TEXT NOT NULL DEFAULT '',model_name TEXT NOT NULL DEFAULT '',channel_id TEXT NOT NULL DEFAULT '',provider_type TEXT NOT NULL DEFAULT 'openai',tags_json TEXT NOT NULL DEFAULT '[]',priority INTEGER NOT NULL DEFAULT 0,weight INTEGER NOT NULL DEFAULT 1,enabled BOOLEAN NOT NULL DEFAULT TRUE,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),UNIQUE(group_id,model_name,channel_id))`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_abilities_lookup ON marketplace_abilities (enabled,group_id,model_name,priority DESC,weight DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_abilities_channel ON marketplace_abilities (channel_id)`,
+		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS model_allowlist_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS ip_allowlist_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS token_quota BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS token_used BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS rate_limit_per_min INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS tokens_per_min BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`,
+		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ`,
+		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS last_used_ip TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_recharge_plans ADD COLUMN IF NOT EXISTS credit_amount REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_recharge_orders ADD COLUMN IF NOT EXISTS callback_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE marketplace_recharge_orders ADD COLUMN IF NOT EXISTS paid_at TIMESTAMPTZ`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS provider_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS upstream_request_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS error_type TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS provider_name TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS channel_name TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS user_group_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS user_group_name TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS client_ip TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS stream BOOLEAN NOT NULL DEFAULT FALSE`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS retry_count INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS phase TEXT NOT NULL DEFAULT 'final'`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS attempt_index INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS route_reason TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS upstream_status_code INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS api_key_index INTEGER NOT NULL DEFAULT -1`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS precharge_status TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS settlement_status TEXT NOT NULL DEFAULT ''`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_created ON marketplace_request_logs (created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_request_id ON marketplace_request_logs (request_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_user ON marketplace_request_logs (user_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_model ON marketplace_request_logs (model, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_channel ON marketplace_request_logs (channel_id, created_at DESC)`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS provider_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS channel_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS billing_unit TEXT NOT NULL DEFAULT 'token'`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS billable_units REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS unit_cost REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS unit_revenue REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS cached_tokens INTEGER NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS input_cost REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS output_cost REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS total_cost REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS input_revenue REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS output_revenue REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS total_revenue REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS profit REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS is_cached BOOLEAN NOT NULL DEFAULT FALSE`,
+		`ALTER TABLE marketplace_quotas ADD COLUMN IF NOT EXISTS token_used BIGINT NOT NULL DEFAULT 0`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.pg.ExecContext(ctx, stmt); err != nil {
@@ -1006,6 +1118,11 @@ func (s *Store) initPostgres(ctx context.Context) error {
 			client_ip TEXT NOT NULL DEFAULT '',
 			stream BOOLEAN NOT NULL DEFAULT FALSE,
 			retry_count INTEGER NOT NULL DEFAULT 0,
+			phase TEXT NOT NULL DEFAULT 'final',
+			attempt_index INTEGER NOT NULL DEFAULT 0,
+			route_reason TEXT NOT NULL DEFAULT '',
+			upstream_status_code INTEGER NOT NULL DEFAULT 0,
+			api_key_index INTEGER NOT NULL DEFAULT -1,
 			precharge_status TEXT NOT NULL DEFAULT '',
 			settlement_status TEXT NOT NULL DEFAULT '',
 			status_code INTEGER NOT NULL DEFAULT 0,
@@ -1194,6 +1311,11 @@ func (s *Store) initPostgres(ctx context.Context) error {
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS client_ip TEXT NOT NULL DEFAULT ''`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS stream BOOLEAN NOT NULL DEFAULT FALSE`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS retry_count INTEGER NOT NULL DEFAULT 0`)
+	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS phase TEXT NOT NULL DEFAULT 'final'`)
+	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS attempt_index INTEGER NOT NULL DEFAULT 0`)
+	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS route_reason TEXT NOT NULL DEFAULT ''`)
+	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS upstream_status_code INTEGER NOT NULL DEFAULT 0`)
+	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS api_key_index INTEGER NOT NULL DEFAULT -1`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS precharge_status TEXT NOT NULL DEFAULT ''`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS settlement_status TEXT NOT NULL DEFAULT ''`)
 	s.pg.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_created ON marketplace_request_logs (created_at DESC)`)
@@ -5229,8 +5351,11 @@ func (s *Store) CreateMarketplaceRequestLog(ctx context.Context, item shared.Mar
 	if strings.TrimSpace(item.ID) == "" {
 		item.ID = "mktr-" + randomToken()[:12]
 	}
-	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_request_logs (id,request_id,upstream_request_id,user_id,key_id,model,channel_id,provider_id,provider_name,channel_name,user_group_id,user_group_name,client_ip,stream,retry_count,precharge_status,settlement_status,status_code,elapsed_ms,error_type,error_message,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,NOW())`,
-		item.ID, item.RequestID, item.UpstreamRequestID, item.UserID, item.KeyID, item.Model, item.ChannelID, item.ProviderID, item.ProviderName, item.ChannelName, item.UserGroupID, item.UserGroupName, item.ClientIP, item.Stream, item.RetryCount, item.PrechargeStatus, item.SettlementStatus, item.StatusCode, item.ElapsedMs, item.ErrorType, item.ErrorMessage)
+	if strings.TrimSpace(item.Phase) == "" {
+		item.Phase = "final"
+	}
+	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_request_logs (id,request_id,upstream_request_id,user_id,key_id,model,channel_id,provider_id,provider_name,channel_name,user_group_id,user_group_name,client_ip,stream,retry_count,phase,attempt_index,route_reason,upstream_status_code,api_key_index,precharge_status,settlement_status,status_code,elapsed_ms,error_type,error_message,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,NOW())`,
+		item.ID, item.RequestID, item.UpstreamRequestID, item.UserID, item.KeyID, item.Model, item.ChannelID, item.ProviderID, item.ProviderName, item.ChannelName, item.UserGroupID, item.UserGroupName, item.ClientIP, item.Stream, item.RetryCount, item.Phase, item.AttemptIndex, item.RouteReason, item.UpstreamStatusCode, item.APIKeyIndex, item.PrechargeStatus, item.SettlementStatus, item.StatusCode, item.ElapsedMs, item.ErrorType, item.ErrorMessage)
 	return err
 }
 
@@ -5274,7 +5399,7 @@ func (s *Store) ListMarketplaceRequestLogs(ctx context.Context, filter shared.Ma
 		conds = append(conds, fmt.Sprintf("l.stream=$%d", len(args)))
 	}
 	args = append(args, limit, offset)
-	q := `SELECT l.id,l.request_id,COALESCE(l.upstream_request_id,''),l.user_id,COALESCE(u.username,''),l.key_id,l.model,l.channel_id,l.provider_id,COALESCE(l.provider_name,''),COALESCE(l.channel_name,''),COALESCE(l.user_group_id,''),COALESCE(l.user_group_name,''),COALESCE(l.client_ip,''),COALESCE(l.stream,FALSE),COALESCE(l.retry_count,0),COALESCE(l.precharge_status,''),COALESCE(l.settlement_status,''),l.status_code,l.elapsed_ms,COALESCE(l.error_type,''),l.error_message,l.created_at FROM marketplace_request_logs l LEFT JOIN marketplace_users u ON l.user_id=u.id WHERE ` + strings.Join(conds, " AND ") + fmt.Sprintf(` ORDER BY l.created_at DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
+	q := `SELECT l.id,l.request_id,COALESCE(l.upstream_request_id,''),l.user_id,COALESCE(u.username,''),l.key_id,l.model,l.channel_id,l.provider_id,COALESCE(l.provider_name,''),COALESCE(l.channel_name,''),COALESCE(l.user_group_id,''),COALESCE(l.user_group_name,''),COALESCE(l.client_ip,''),COALESCE(l.stream,FALSE),COALESCE(l.retry_count,0),COALESCE(l.phase,'final'),COALESCE(l.attempt_index,0),COALESCE(l.route_reason,''),COALESCE(l.upstream_status_code,0),COALESCE(l.api_key_index,-1),COALESCE(l.precharge_status,''),COALESCE(l.settlement_status,''),l.status_code,l.elapsed_ms,COALESCE(l.error_type,''),l.error_message,l.created_at FROM marketplace_request_logs l LEFT JOIN marketplace_users u ON l.user_id=u.id WHERE ` + strings.Join(conds, " AND ") + fmt.Sprintf(` ORDER BY l.created_at DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
 	rows, err := s.pg.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -5283,7 +5408,7 @@ func (s *Store) ListMarketplaceRequestLogs(ctx context.Context, filter shared.Ma
 	out := []shared.MarketplaceRequestLog{}
 	for rows.Next() {
 		var item shared.MarketplaceRequestLog
-		if err := rows.Scan(&item.ID, &item.RequestID, &item.UpstreamRequestID, &item.UserID, &item.Username, &item.KeyID, &item.Model, &item.ChannelID, &item.ProviderID, &item.ProviderName, &item.ChannelName, &item.UserGroupID, &item.UserGroupName, &item.ClientIP, &item.Stream, &item.RetryCount, &item.PrechargeStatus, &item.SettlementStatus, &item.StatusCode, &item.ElapsedMs, &item.ErrorType, &item.ErrorMessage, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.RequestID, &item.UpstreamRequestID, &item.UserID, &item.Username, &item.KeyID, &item.Model, &item.ChannelID, &item.ProviderID, &item.ProviderName, &item.ChannelName, &item.UserGroupID, &item.UserGroupName, &item.ClientIP, &item.Stream, &item.RetryCount, &item.Phase, &item.AttemptIndex, &item.RouteReason, &item.UpstreamStatusCode, &item.APIKeyIndex, &item.PrechargeStatus, &item.SettlementStatus, &item.StatusCode, &item.ElapsedMs, &item.ErrorType, &item.ErrorMessage, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, item)
@@ -5292,7 +5417,7 @@ func (s *Store) ListMarketplaceRequestLogs(ctx context.Context, filter shared.Ma
 }
 
 func (s *Store) CountMarketplaceRequestLogsSince(ctx context.Context, userID, keyID string, statusMin int, since time.Time) (int, error) {
-	conds := []string{"created_at >= $1"}
+	conds := []string{"created_at >= $1", "COALESCE(phase,'final')='final'"}
 	args := []any{since}
 	if strings.TrimSpace(userID) != "" {
 		args = append(args, strings.TrimSpace(userID))
@@ -5414,7 +5539,7 @@ func (s *Store) GetMarketplaceHealthStats(ctx context.Context) (map[string]any, 
 
 	var requestCount int64
 	var avgLatency, p50Latency, p95Latency, p99Latency float64
-	_ = s.pg.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(AVG(elapsed_ms),0), COALESCE(percentile_cont(0.50) WITHIN GROUP (ORDER BY elapsed_ms),0), COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY elapsed_ms),0), COALESCE(percentile_cont(0.99) WITHIN GROUP (ORDER BY elapsed_ms),0) FROM marketplace_request_logs WHERE created_at > NOW() - INTERVAL '24 hours'`).Scan(&requestCount, &avgLatency, &p50Latency, &p95Latency, &p99Latency)
+	_ = s.pg.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(AVG(elapsed_ms),0), COALESCE(percentile_cont(0.50) WITHIN GROUP (ORDER BY elapsed_ms),0), COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY elapsed_ms),0), COALESCE(percentile_cont(0.99) WITHIN GROUP (ORDER BY elapsed_ms),0) FROM marketplace_request_logs WHERE COALESCE(phase,'final')='final' AND created_at > NOW() - INTERVAL '24 hours'`).Scan(&requestCount, &avgLatency, &p50Latency, &p95Latency, &p99Latency)
 	stats["latency_24h"] = map[string]any{"requests": requestCount, "avg_ms": avgLatency, "p50_ms": p50Latency, "p95_ms": p95Latency, "p99_ms": p99Latency}
 
 	var cost24h, revenue24h, profit24h float64
@@ -5428,7 +5553,7 @@ func (s *Store) GetMarketplaceHealthStats(ctx context.Context) (map[string]any, 
 	}
 	stats["channel_health"] = channelHealth
 
-	errorDistribution, err := s.queryMarketplaceRows(ctx, `SELECT COALESCE(NULLIF(error_type,''),'unknown') AS name, COUNT(*) AS count FROM marketplace_request_logs WHERE created_at > NOW() - INTERVAL '24 hours' AND status_code >= 400 GROUP BY COALESCE(NULLIF(error_type,''),'unknown') ORDER BY count DESC LIMIT 12`)
+	errorDistribution, err := s.queryMarketplaceRows(ctx, `SELECT COALESCE(NULLIF(error_type,''),'unknown') AS name, COUNT(*) AS count FROM marketplace_request_logs WHERE COALESCE(phase,'final')='final' AND created_at > NOW() - INTERVAL '24 hours' AND status_code >= 400 GROUP BY COALESCE(NULLIF(error_type,''),'unknown') ORDER BY count DESC LIMIT 12`)
 	if err != nil {
 		return nil, err
 	}
@@ -5452,7 +5577,7 @@ func (s *Store) GetMarketplaceHealthStats(ctx context.Context) (map[string]any, 
 	}
 	stats["top_channels_24h"] = topChannels
 
-	recentFailures, err := s.queryMarketplaceRows(ctx, `SELECT request_id, COALESCE(NULLIF(upstream_request_id,''),'') AS upstream_request_id, COALESCE(NULLIF(error_type,''),'unknown') AS error_type, model, channel_id, COALESCE(NULLIF(channel_name,''),channel_id) AS channel_name, provider_id, COALESCE(NULLIF(provider_name,''),provider_id) AS provider_name, user_group_id, user_group_name, client_ip, stream, retry_count, precharge_status, settlement_status, status_code, elapsed_ms, error_message, created_at FROM marketplace_request_logs WHERE status_code >= 400 ORDER BY created_at DESC LIMIT 10`)
+	recentFailures, err := s.queryMarketplaceRows(ctx, `SELECT request_id, COALESCE(NULLIF(upstream_request_id,''),'') AS upstream_request_id, COALESCE(NULLIF(error_type,''),'unknown') AS error_type, model, channel_id, COALESCE(NULLIF(channel_name,''),channel_id) AS channel_name, provider_id, COALESCE(NULLIF(provider_name,''),provider_id) AS provider_name, user_group_id, user_group_name, client_ip, stream, retry_count, COALESCE(phase,'final') AS phase, COALESCE(attempt_index,0) AS attempt_index, COALESCE(route_reason,'') AS route_reason, COALESCE(upstream_status_code,0) AS upstream_status_code, COALESCE(api_key_index,-1) AS api_key_index, precharge_status, settlement_status, status_code, elapsed_ms, error_message, created_at FROM marketplace_request_logs WHERE COALESCE(phase,'final')='final' AND status_code >= 400 ORDER BY created_at DESC LIMIT 10`)
 	if err != nil {
 		return nil, err
 	}
