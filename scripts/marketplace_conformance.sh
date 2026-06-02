@@ -461,6 +461,28 @@ python3 -c 'import json,sys; data=json.load(open(sys.argv[1])); assert data["cho
 rm -f "${chat_resp_file}"
 if [[ -n "${chat_request_id}" ]]; then
   curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/request-logs?request_id=${chat_request_id}&limit=10" | python3 -c 'import json,sys; data=json.load(sys.stdin); phases={x.get("phase") for x in data}; attempts=[x for x in data if x.get("phase")=="attempt"]; finals=[x for x in data if x.get("phase")=="final"]; assert attempts and finals, data; assert attempts[0].get("attempt_index",0) >= 1 and attempts[0].get("route_reason") and attempts[0].get("upstream_status_code",0) >= 200, attempts[0]'
+  future_from="$(python3 - <<'PY'
+from datetime import datetime, timezone, timedelta
+print((datetime.now(timezone.utc)+timedelta(days=1)).isoformat())
+PY
+)"
+  future_to="$(python3 - <<'PY'
+from datetime import datetime, timezone, timedelta
+print((datetime.now(timezone.utc)+timedelta(days=2)).isoformat())
+PY
+)"
+  past_from="$(python3 - <<'PY'
+from datetime import datetime, timezone, timedelta
+print((datetime.now(timezone.utc)-timedelta(days=1)).isoformat())
+PY
+)"
+  past_to="$(python3 - <<'PY'
+from datetime import datetime, timezone, timedelta
+print((datetime.now(timezone.utc)+timedelta(days=1)).isoformat())
+PY
+)"
+  curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/request-logs?request_id=${chat_request_id}&created_from=${future_from}&created_to=${future_to}&limit=10" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data == [], data'
+  curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/request-logs?request_id=${chat_request_id}&created_from=${past_from}&created_to=${past_to}&limit=10" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data, data'
 fi
 
 missing_status="$(curl -sS -o /tmp/mkt-missing-bearer.json -w '%{http_code}' -H 'Content-Type: application/json' \
