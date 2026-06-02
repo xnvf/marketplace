@@ -6406,6 +6406,14 @@ func marketplaceQuotaDeductConditionSQL() string {
 	return `enabled=true AND (token_limit<=0 OR token_used+$1<=token_limit)`
 }
 
+func marketplaceQuotaPositiveDeltaConditionSQL() string {
+	return marketplaceQuotaDeductConditionSQL()
+}
+
+func marketplaceQuotaReleaseExpressionSQL() string {
+	return `token_used=GREATEST(token_used-$1,0)`
+}
+
 func (s *Store) CheckMarketplaceQuotaAvailable(ctx context.Context, userID, modelName string, tokens int) (bool, error) {
 	var modelID string
 	err := s.pg.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 AND enabled=true`, modelName).Scan(&modelID)
@@ -6428,6 +6436,10 @@ func (s *Store) CheckMarketplaceQuotaAvailable(ctx context.Context, userID, mode
 }
 
 func (s *Store) CheckAndDeductQuota(ctx context.Context, userID, modelName string, tokens int) (bool, error) {
+	return s.ReserveMarketplaceQuota(ctx, userID, modelName, tokens)
+}
+
+func (s *Store) ReserveMarketplaceQuota(ctx context.Context, userID, modelName string, tokens int) (bool, error) {
 	var modelID string
 	err := s.pg.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 AND enabled=true`, modelName).Scan(&modelID)
 	if err != nil {
@@ -6450,6 +6462,39 @@ func (s *Store) CheckAndDeductQuota(ctx context.Context, userID, modelName strin
 	}
 	n, _ := res.RowsAffected()
 	return n > 0, nil
+}
+
+func (s *Store) ReleaseMarketplaceQuotaReservation(ctx context.Context, userID, modelName string, tokens int) error {
+	if tokens <= 0 {
+		return nil
+	}
+	var modelID string
+	err := s.pg.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 AND enabled=true`, modelName).Scan(&modelID)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return nil
+		}
+		return err
+	}
+	_, err = s.pg.ExecContext(ctx, `UPDATE marketplace_quotas SET `+marketplaceQuotaReleaseExpressionSQL()+` WHERE user_id=$2 AND model_id=$3`, tokens, userID, modelID)
+	return err
+}
+
+func (s *Store) SettleMarketplaceQuotaReservation(ctx context.Context, userID, modelName string, reservedTokens, actualTokens int) (bool, error) {
+	if reservedTokens < 0 {
+		reservedTokens = 0
+	}
+	if actualTokens < 0 {
+		actualTokens = 0
+	}
+	delta := actualTokens - reservedTokens
+	if delta == 0 {
+		return true, nil
+	}
+	if delta < 0 {
+		return true, s.ReleaseMarketplaceQuotaReservation(ctx, userID, modelName, -delta)
+	}
+	return s.ReserveMarketplaceQuota(ctx, userID, modelName, delta)
 }
 
 // Bills

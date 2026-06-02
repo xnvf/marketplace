@@ -1143,7 +1143,9 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		writeOpenAIError(w, http.StatusNotFound, "model not found: "+resolved.InternalModel, "invalid_request_error")
 		return
 	}
-	if quotaOK, quotaErr := s.store.CheckMarketplaceQuotaAvailable(r.Context(), key.UserID, resolved.InternalModel, int(requestTokenEstimate)); quotaErr != nil {
+	reservedQuotaTokens := int(requestTokenEstimate)
+	quotaReserved := false
+	if quotaOK, quotaErr := s.store.ReserveMarketplaceQuota(r.Context(), key.UserID, resolved.InternalModel, reservedQuotaTokens); quotaErr != nil {
 		logRequest(http.StatusBadGateway, "quota check failed: "+quotaErr.Error())
 		writeOpenAIError(w, http.StatusBadGateway, "quota check failed", "api_error")
 		return
@@ -1151,8 +1153,18 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		logRequest(http.StatusTooManyRequests, "model quota exceeded")
 		writeOpenAIError(w, http.StatusTooManyRequests, "model quota exceeded", "insufficient_quota")
 		return
+	} else {
+		quotaReserved = reservedQuotaTokens > 0
+	}
+	releaseQuotaReservation := func() {
+		if !quotaReserved {
+			return
+		}
+		_ = s.store.ReleaseMarketplaceQuotaReservation(r.Context(), key.UserID, resolved.InternalModel, reservedQuotaTokens)
+		quotaReserved = false
 	}
 	if marketplaceModelRequiresPositiveBalance(mktModel) && user.Balance <= 0 {
+		releaseQuotaReservation()
 		logRequest(http.StatusPaymentRequired, "insufficient balance")
 		writeOpenAIError(w, http.StatusPaymentRequired, "insufficient balance", "insufficient_quota")
 		return
@@ -1171,6 +1183,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		precharged = estimateMarketplacePrecharge(mktModel, body)
 		if precharged > 0 {
 			if _, err := s.store.DeductMarketplaceUserBalance(r.Context(), key.UserID, precharged, "marketplace precharge: "+resolved.InternalModel, key.ID); err != nil {
+				releaseQuotaReservation()
 				logPrechargeStatus = "failed"
 				logSettlementStatus = "not_settled"
 				logRequest(http.StatusPaymentRequired, "insufficient balance")
@@ -1191,6 +1204,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 	tries := marketplaceRelayCandidates(resolved, modelName, channels, mktModel, provider, pErr == nil, userGroup)
 
 	if len(tries) == 0 {
+		releaseQuotaReservation()
 		refundPrecharge("no available upstream")
 		logRequest(http.StatusNotFound, "model not available: "+modelName)
 		writeOpenAIError(w, http.StatusNotFound, "model not available: "+modelName, "invalid_request_error")
@@ -1224,6 +1238,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		targetPath := marketplaceProxyTargetPath(r.URL.Path)
 		capability := marketplaceCapabilityFromPath(r.URL.Path)
 		if targetPath == "" {
+			releaseQuotaReservation()
 			refundPrecharge("unsupported capability")
 			logRequest(http.StatusNotImplemented, "unsupported marketplace capability: "+capability)
 			writeMarketplaceUnsupportedCapability(w, r.URL.Path)
@@ -1353,6 +1368,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			if precharged > 0 {
 				refundPrecharge("upstream returned non-success")
 			}
+			releaseQuotaReservation()
 			logAttempt(lastAttemptIndex, resp.StatusCode, mappedStatus, lastAttemptElapsed, fmt.Sprintf("upstream returned %d", mappedStatus))
 			logRequest(mappedStatus, fmt.Sprintf("upstream returned %d", mappedStatus))
 			writeGatewayProxyResponseWithStatus(w, resp, mappedStatus)
@@ -1424,12 +1440,14 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		}
 		s.store.MarkMarketplaceKeyUsed(r.Context(), key.ID, totalTk, clientIP)
 		quotaLogMessage := ""
-		if quotaOK, quotaErr := s.store.CheckAndDeductQuota(r.Context(), key.UserID, resolved.InternalModel, totalTk); quotaErr != nil {
-			quotaLogMessage = "quota deduction failed: " + quotaErr.Error()
+		if quotaOK, quotaErr := s.store.SettleMarketplaceQuotaReservation(r.Context(), key.UserID, resolved.InternalModel, reservedQuotaTokens, totalTk); quotaErr != nil {
+			quotaLogMessage = "quota settlement failed: " + quotaErr.Error()
 			logSettlementStatus = "quota_failed"
 		} else if !quotaOK {
-			quotaLogMessage = "quota exceeded after upstream success"
+			quotaLogMessage = "quota exceeded during settlement"
 			logSettlementStatus = "quota_exceeded"
+		} else {
+			quotaReserved = false
 		}
 		now := time.Now().UTC()
 		bill, _ := s.store.GetMarketplaceBill(r.Context(), key.UserID, now.Year(), int(now.Month()))
@@ -1452,6 +1470,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 	} else if marketplaceModelRequiresPositiveBalance(mktModel) {
 		logSettlementStatus = "not_settled"
 	}
+	releaseQuotaReservation()
 	logRequest(http.StatusBadGateway, "all upstreams failed: "+upstreamErr.Error())
 	writeOpenAIError(w, http.StatusBadGateway, "all upstreams failed: "+upstreamErr.Error(), "api_error")
 }

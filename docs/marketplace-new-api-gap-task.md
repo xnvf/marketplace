@@ -59,7 +59,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T09 | 模型资产治理 | 内部名、展示名、上游名、别名、能力、价格、可见范围 | partial | 补同名/别名冲突、可见范围、批量导入保留价格测试 |
 | T10 | 模型映射 | public model -> internal -> upstream，链式映射与环检测 | pass | 保持模型映射单元测试与 conformance |
 | T11 | `/v1/models` | 只返回 key/user group 可见且可路由模型 | pass | 保持普通 key 模型可见范围测试 |
-| T12 | `/v1/chat/completions` | OpenAI 兼容、stream、usage、错误格式、日志、计费 | pass | 补 stream usage 结算与 chunk 测试 |
+| T12 | `/v1/chat/completions` | OpenAI 兼容、stream、usage、错误格式、日志、计费 | pass | 保持非流式和 Anthropic/Gemini stream usage 结算 conformance |
 | T13 | `/v1/completions` | legacy completion 转发与 usage | pass | 保持 fake upstream completion 端到端 conformance |
 | T14 | `/v1/embeddings` | embedding 转发、usage、计费、日志 | pass | 保持 endpoint matrix smoke |
 | T15 | `/v1/images/generations` | 图片生成转发、非 token 计费、日志 | pass | 保持 fake endpoint matrix、image 单位计费、成本收入落账 conformance |
@@ -71,8 +71,8 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T21 | Gemini adapter | generateContent 模型/鉴权/请求响应转换/stream/safety | pass | 保持 fake fetch/chat/error/stream/safety finish reason conformance |
 | T22 | Ollama adapter | `/api/tags`、`/api/chat` 与 OpenAI chat 转换 | pass | 保持 fake conformance |
 | T23 | 其他供应商 | OpenRouter、DeepSeek、Moonshot、通义、智谱、火山、Cohere | pass | 保持商业 OpenAI-compatible 类型列表、模型拉取、DeepSeek-compatible fake 渠道调用 conformance |
-| T24 | 预扣 / 结算 / 退款 | 成功按实际结算，失败回补，免费模型不要求余额 | partial | 已覆盖失败退款、非 token 单位扣费、Anthropic/Gemini stream usage 结算；下一步补并发余额测试 |
-| T25 | 模型 quota | 请求前估算拦截，成功后扣减，不足回滚 | partial | 当前成功后扣减，需补预占/退款模型或明确事务测试 |
+| T24 | 预扣 / 结算 / 退款 | 成功按实际结算，失败回补，免费模型不要求余额 | partial | 已覆盖失败退款、非 token 单位扣费、Anthropic/Gemini stream usage 结算；余额扣减使用条件更新防超扣，下一步补显式并发余额 conformance |
+| T25 | 模型 quota | 请求前估算拦截，成功后扣减，不足回滚 | pass | 已改为上游调用前原子预占 quota，上游失败释放，成功后按实际 usage 差额结算；conformance 覆盖并发请求只允许一次打到上游 |
 | T26 | RPM / TPM / 风控 | key/user/model/IP 限速、失败封禁、敏感词 | pass | 保持 key/user-group RPM/TPM、IP 黑名单、敏感词、失败次数封禁 conformance |
 | T27 | 请求日志 | request id、attempt/final、上游 id、渠道、provider、group、stream、重试、预扣、错误归因 | pass | 保持 attempt/final conformance；补时间范围筛选 |
 | T28 | 审计日志 | 管理操作、敏感字段脱敏、IP/user agent | partial | 补渠道 key、header override、param override 审计脱敏测试 |
@@ -128,4 +128,4 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 
 ## 下一步领取
 
-Batch D 端点矩阵和 Adapter 已覆盖 completions、responses、图片/音频/rerank 非 token 单位计费、Anthropic/Gemini stream/error/safety、OpenAI-compatible 扩展 provider。下一步进入 Batch E：计费、账单、充值。
+Batch E 已完成模型 quota 预占/释放/结算与并发上游穿透防护。下一步继续 Batch E：显式并发余额 conformance、账单 CSV 脱敏、充值/兑换码端到端。

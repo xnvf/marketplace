@@ -26,7 +26,7 @@
 - [x] CQYD live `qwen3-4b` chat 成功。
 - [x] 请求日志包含同一 request id 下的 `attempt` 与 `final`。
 - [x] request log attempt 包含 `attempt_index`、`route_reason`、`upstream_status_code`、`api_key_index`。
-- [ ] stream usage 结算测试待补。
+- [x] Anthropic/Gemini stream usage 结算测试，覆盖 SSE chunk 捕获和 usage 落账。
 - [x] `/v1/responses` fake endpoint matrix，覆盖 input_tokens/output_tokens usage 记账。
 
 ### Adapter / Endpoint Matrix
@@ -83,7 +83,7 @@
 - [x] 失败上游预扣退款 smoke。
 - [x] unlimited model quota deduct consistency 单元测试。
 - [x] usage/bill 基础写入。
-- [ ] 并发余额/配额一致性测试待补。
+- [x] 模型 quota 并发一致性测试：上游调用前原子预占，两个并发请求在 quota 只够一次时只允许一次打到 fake upstream，另一次网关侧 429。
 - [x] 图片/音频/rerank 非 token 单位扣费 conformance。
 - [x] Anthropic/Gemini stream usage 结算 conformance。
 - [ ] 账单 CSV 脱敏和利润一致性待补。
@@ -116,4 +116,4 @@ Batch D：端点矩阵和 Adapter。
 
 下一步：
 
-- Batch E：并发余额/配额一致性、账单 CSV 脱敏、充值/兑换码端到端。
+- Batch E：继续补显式并发余额 conformance、账单 CSV 脱敏、充值/兑换码端到端。

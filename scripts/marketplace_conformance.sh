@@ -19,6 +19,9 @@ tmp_refund_channel_id=""
 tmp_refund_model_id=""
 tmp_refund_user_id=""
 tmp_refund_credited=""
+tmp_concurrency_key_id=""
+tmp_concurrency_channel_id=""
+tmp_concurrency_model_id=""
 tmp_multikey_key_id=""
 tmp_multikey_channel_id=""
 tmp_multikey_model_id=""
@@ -76,6 +79,15 @@ cleanup() {
     curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
       -d '{"amount":-1,"kind":"conformance_cleanup","description":"conformance refund smoke cleanup"}' \
       "${base_url}/api/marketplace/users/${tmp_refund_user_id}/balance" >/dev/null || true
+  fi
+  if [[ -n "${tmp_concurrency_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_concurrency_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_concurrency_channel_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${tmp_concurrency_channel_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_concurrency_model_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${tmp_concurrency_model_id}" >/dev/null || true
   fi
   if [[ -n "${tmp_multikey_key_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_multikey_key_id}" >/dev/null || true
@@ -505,8 +517,13 @@ PY
 cat > "${mock_server_file}" <<'PY'
 import json
 import sys
+import time
+from threading import Lock
 from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+REQUEST_COUNTS = {}
+COUNT_LOCK = Lock()
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
@@ -521,16 +538,21 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path.rstrip("/") == "/__counts":
+            with COUNT_LOCK:
+                self._json(200, dict(REQUEST_COUNTS))
+            return
         if self.path.rstrip("/") == "/v1/models":
             self._json(200, {"object":"list","data":[
                 {"id":"conformance-multikey","object":"model"},
+                {"id":"conformance-concurrency","object":"model"},
                 {"id":"conformance-embedding","object":"model"},
                 {"id":"conformance-image","object":"model"},
                 {"id":"conformance-audio","object":"model"},
                 {"id":"conformance-rerank","object":"model"}
             ]})
             return
-        parsed = urlparse(self.path)
         if parsed.path.rstrip("/") == "/v1beta/models":
             if parse_qs(parsed.query).get("key", [""])[0] != "gemini-fake-key":
                 self._json(401, {"error":{"message":"missing gemini key"}})
@@ -645,6 +667,13 @@ class Handler(BaseHTTPRequestHandler):
             if self.path.rstrip("/") in ("/v1/rerank", "/v1/reranks"):
                 self._json(200, {"results":[{"index":0,"relevance_score":0.99},{"index":1,"relevance_score":0.12}],"usage":{"prompt_tokens":5,"total_tokens":5}})
                 return
+            payload = json.loads(body.decode() or "{}")
+            upstream_model = payload.get("model", "")
+            if upstream_model:
+                with COUNT_LOCK:
+                    REQUEST_COUNTS[upstream_model] = REQUEST_COUNTS.get(upstream_model, 0) + 1
+            if upstream_model == "conformance-concurrency":
+                time.sleep(0.5)
             self._json(200, {"id":"chatcmpl-mock","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
             return
         self._json(403, {"error":{"message":"unexpected key","type":"invalid_request_error"}})
@@ -667,6 +696,60 @@ if [[ -z "${mock_port}" ]]; then
   echo "FAIL mock upstream did not start" >&2
   exit 1
 fi
+
+concurrency_suffix="$(date +%s)"
+concurrency_model="conformance-concurrency-${concurrency_suffix}"
+concurrency_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-quota-concurrency\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-good\",\"models\":[\"${concurrency_model}\"],\"model_mapping\":{\"${concurrency_model}\":\"conformance-concurrency\"},\"weight\":1,\"priority\":260,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+tmp_concurrency_channel_id="$(printf '%s' "${concurrency_channel_json}" | json_field '["id"]')"
+tmp_concurrency_model_id="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/models" | CONCURRENCY_MODEL="${concurrency_model}" python3 -c 'import json,os,sys; name=os.environ["CONCURRENCY_MODEL"]; data=json.load(sys.stdin); print(next(x["id"] for x in data if x["name"] == name))')"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${tmp_concurrency_model_id}\",\"name\":\"${concurrency_model}\",\"display_name\":\"${concurrency_model}\",\"upstream_model_name\":\"conformance-concurrency\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"supports_stream\":true,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+concurrency_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-quota-concurrency-key\",\"model_allowlist\":[\"${concurrency_model}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
+  "${base_url}/api/marketplace/keys")"
+tmp_concurrency_key_id="$(printf '%s' "${concurrency_key_json}" | json_field '["id"]')"
+concurrency_key="$(printf '%s' "${concurrency_key_json}" | json_field '["key_value"]')"
+concurrency_user_id="$(printf '%s' "${concurrency_key_json}" | json_field '["user_id"]')"
+quota_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"user_id\":\"${concurrency_user_id}\",\"model_id\":\"${tmp_concurrency_model_id}\",\"token_limit\":2,\"enabled\":true}" \
+  "${base_url}/api/marketplace/quotas")"
+tmp_quota_id="$(printf '%s' "${quota_json}" | json_field '["id"]')"
+concurrency_status_a="$(mktemp)"
+concurrency_status_b="$(mktemp)"
+concurrency_body_a="$(mktemp)"
+concurrency_body_b="$(mktemp)"
+(curl -sS -o "${concurrency_body_a}" -w '%{http_code}' -H "Authorization: Bearer ${concurrency_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${concurrency_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":1}" \
+  "${base_url}/v1/chat/completions" > "${concurrency_status_a}") &
+concurrency_pid_a=$!
+sleep 0.05
+(curl -sS -o "${concurrency_body_b}" -w '%{http_code}' -H "Authorization: Bearer ${concurrency_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${concurrency_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":1}" \
+  "${base_url}/v1/chat/completions" > "${concurrency_status_b}") &
+concurrency_pid_b=$!
+wait "${concurrency_pid_a}"
+wait "${concurrency_pid_b}"
+python3 - "${concurrency_status_a}" "${concurrency_status_b}" <<'PY'
+import sys
+statuses=[open(sys.argv[1]).read().strip(), open(sys.argv[2]).read().strip()]
+if sorted(statuses) != ["200", "429"]:
+    raise SystemExit(f"FAIL quota concurrency status: {statuses}, want one 200 and one 429")
+PY
+concurrency_counts_file="$(mktemp)"
+curl -fsS "http://127.0.0.1:${mock_port}/__counts" > "${concurrency_counts_file}"
+python3 - "${concurrency_counts_file}" <<'PY'
+import json,sys
+data=json.load(open(sys.argv[1]))
+count=int(data.get("conformance-concurrency", 0))
+if count != 1:
+    raise SystemExit(f"FAIL quota concurrency upstream count: {count}, want 1")
+PY
+rm -f "${concurrency_status_a}" "${concurrency_status_b}" "${concurrency_body_a}" "${concurrency_body_b}" "${concurrency_counts_file}"
+curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/quotas/${tmp_quota_id}" >/dev/null || true
+tmp_quota_id=""
 
 group_suffix="$(date +%s)"
 group_model="conformance-group-${group_suffix}"
