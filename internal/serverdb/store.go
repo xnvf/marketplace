@@ -5220,6 +5220,11 @@ func (s *Store) UpsertMarketplaceModels(ctx context.Context, models []shared.Mar
 		if err == sql.ErrNoRows {
 			_, err = s.pg.ExecContext(ctx, `INSERT INTO marketplace_models (`+marketplaceModelInsertColumns()+`) VALUES (`+marketplaceModelInsertValues()+`)`, marketplaceModelExecArgs(m)...)
 		} else if err == nil {
+			existing := shared.MarketplaceModel{}
+			if scanErr := scanMarketplaceModel(s.pg.QueryRowContext(ctx, `SELECT `+marketplaceModelColumns("")+` FROM marketplace_models WHERE id=$1`, existingID), &existing, false); scanErr != nil {
+				return out, scanErr
+			}
+			m = mergeMarketplaceImportedModel(existing, m)
 			m.ID = existingID
 			_, err = s.pg.ExecContext(ctx, `UPDATE marketplace_models SET display_name=$2,provider_id=$3,rate_group_id=$4,upstream_model_name=$5,aliases_json=$6,capability_tags_json=$7,visibility_scope=$8,default_params_json=$9,type=$10,context_length=$11,max_output_tokens=$12,supports_vision=$13,supports_function_call=$14,supports_json_mode=$15,supports_stream=$16,price_per_1k=$17,input_price_per_1k=$18,output_price_per_1k=$19,input_cost_per_1k=$20,output_cost_per_1k=$21,billing_unit=$22,unit_price=$23,unit_cost=$24,enabled=$25,updated_at=NOW() WHERE id=$1`,
 				existingID, m.DisplayName, m.ProviderID, m.RateGroupID, m.UpstreamModelName, m.AliasesJSON, m.CapabilityTagsJSON, m.VisibilityScope, m.DefaultParamsJSON, m.Type, m.ContextLength, m.MaxOutputTokens, m.SupportsVision, m.SupportsFunctionCall, m.SupportsJSONMode, m.SupportsStream, m.PricePer1K, m.InputPricePer1K, m.OutputPricePer1K, m.InputCostPer1K, m.OutputCostPer1K, m.BillingUnit, m.UnitPrice, m.UnitCost, m.Enabled)
@@ -5231,6 +5236,58 @@ func (s *Store) UpsertMarketplaceModels(ctx context.Context, models []shared.Mar
 	}
 	_ = s.SyncMarketplaceAbilities(ctx)
 	return out, nil
+}
+
+func mergeMarketplaceImportedModel(existing, incoming shared.MarketplaceModel) shared.MarketplaceModel {
+	incoming.ID = existing.ID
+	hasCommercialConfig := existing.PricePer1K != 0 || existing.InputPricePer1K != 0 || existing.OutputPricePer1K != 0 || existing.InputCostPer1K != 0 || existing.OutputCostPer1K != 0 || existing.UnitPrice != 0 || existing.UnitCost != 0
+	if strings.TrimSpace(existing.DisplayName) != "" {
+		incoming.DisplayName = existing.DisplayName
+	}
+	if strings.TrimSpace(existing.ProviderID) != "" {
+		incoming.ProviderID = existing.ProviderID
+	}
+	if strings.TrimSpace(existing.RateGroupID) != "" {
+		incoming.RateGroupID = existing.RateGroupID
+	}
+	if strings.TrimSpace(existing.UpstreamModelName) != "" {
+		incoming.UpstreamModelName = existing.UpstreamModelName
+	}
+	if len(existing.Aliases) > 0 {
+		incoming.Aliases = existing.Aliases
+	}
+	if len(existing.DefaultParams) > 0 {
+		incoming.DefaultParams = existing.DefaultParams
+	}
+	if hasCommercialConfig && strings.TrimSpace(existing.VisibilityScope) != "" {
+		incoming.VisibilityScope = existing.VisibilityScope
+	}
+	if existing.PricePer1K != 0 {
+		incoming.PricePer1K = existing.PricePer1K
+	}
+	if existing.InputPricePer1K != 0 {
+		incoming.InputPricePer1K = existing.InputPricePer1K
+	}
+	if existing.OutputPricePer1K != 0 {
+		incoming.OutputPricePer1K = existing.OutputPricePer1K
+	}
+	if existing.InputCostPer1K != 0 {
+		incoming.InputCostPer1K = existing.InputCostPer1K
+	}
+	if existing.OutputCostPer1K != 0 {
+		incoming.OutputCostPer1K = existing.OutputCostPer1K
+	}
+	if strings.TrimSpace(existing.BillingUnit) != "" && hasCommercialConfig {
+		incoming.BillingUnit = existing.BillingUnit
+	}
+	if existing.UnitPrice != 0 {
+		incoming.UnitPrice = existing.UnitPrice
+	}
+	if existing.UnitCost != 0 {
+		incoming.UnitCost = existing.UnitCost
+	}
+	incoming.Enabled = existing.Enabled
+	return prepareMarketplaceModelForStore(incoming)
 }
 
 func (s *Store) CreateMissingMarketplaceModels(ctx context.Context, models []shared.MarketplaceModel) ([]shared.MarketplaceModel, error) {
