@@ -35,6 +35,7 @@
 - [x] Anthropic fake model fetch/chat。
 - [x] Gemini fake model fetch/chat。
 - [x] Ollama fake model fetch/chat。
+- [x] `/v1/completions` fake endpoint matrix。
 - [x] `/v1/embeddings` fake endpoint matrix。
 - [x] `/v1/images/generations` fake endpoint matrix。
 - [x] `/v1/audio/speech` fake endpoint matrix。
@@ -114,7 +115,6 @@ Batch D：端点矩阵和 Adapter。
 
 下一步：
 
-- `/v1/completions` 端到端 conformance。
 - `/v1/responses` 路由和 OpenAI-style 错误。
 - Anthropic/Gemini stream 与错误归一。
 - 图片/音频非 token 单位计费。

@@ -60,7 +60,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T10 | 模型映射 | public model -> internal -> upstream，链式映射与环检测 | pass | 保持模型映射单元测试与 conformance |
 | T11 | `/v1/models` | 只返回 key/user group 可见且可路由模型 | pass | 保持普通 key 模型可见范围测试 |
 | T12 | `/v1/chat/completions` | OpenAI 兼容、stream、usage、错误格式、日志、计费 | pass | 补 stream usage 结算与 chunk 测试 |
-| T13 | `/v1/completions` | legacy completion 转发与 usage | partial | 补 fake upstream completion 端到端 conformance |
+| T13 | `/v1/completions` | legacy completion 转发与 usage | pass | 保持 fake upstream completion 端到端 conformance |
 | T14 | `/v1/embeddings` | embedding 转发、usage、计费、日志 | pass | 保持 endpoint matrix smoke |
 | T15 | `/v1/images/generations` | 图片生成转发、非 token 计费、日志 | partial | 补单位计费和余额扣减测试 |
 | T16 | `/v1/audio/speech` | TTS 转发、字符/秒计费、multipart/二进制响应 | partial | 补响应类型、计费单位和日志测试 |
