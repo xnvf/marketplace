@@ -53,6 +53,7 @@ tmp_group_channel_ids=""
 tmp_group_model_ids=""
 tmp_import_export_channel_ids=""
 tmp_import_export_model_ids=""
+tmp_audit_channel_id=""
 tmp_registered_user_ids=""
 saved_registration_json=""
 saved_risk_json=""
@@ -213,6 +214,9 @@ cleanup() {
       curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${model_id}" >/dev/null || true
     done
   fi
+  if [[ -n "${tmp_audit_channel_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${tmp_audit_channel_id}" >/dev/null || true
+  fi
   if [[ -n "${mock_server_pid}" ]]; then
     kill "${mock_server_pid}" >/dev/null 2>&1 || true
   fi
@@ -257,6 +261,30 @@ curl -fsS -c "${cookie_file}" \
 
 saved_registration_json="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/registration")"
 saved_risk_json="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/risk-settings")"
+
+audit_suffix="$(date +%s)"
+audit_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-audit-${audit_suffix}\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:9/v1\",\"api_key\":\"sk-audit-create-secret\",\"api_keys\":[\"sk-audit-create-secret\",\"sk-audit-create-backup\"],\"models\":[\"conformance-audit-${audit_suffix}\"],\"param_override\":{\"temperature\":0.2,\"api_key\":\"sk-param-secret\"},\"header_override\":{\"X-Audit\":\"ok\",\"Authorization\":\"Bearer sk-header-secret\"},\"weight\":1,\"priority\":1,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+tmp_audit_channel_id="$(printf '%s' "${audit_channel_json}" | json_field '["id"]')"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"name\":\"conformance-audit-${audit_suffix}\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:9/v1\",\"api_key\":\"sk-audit-update-secret\",\"api_keys\":[\"sk-audit-update-secret\",\"sk-audit-update-backup\"],\"models\":[\"conformance-audit-${audit_suffix}\"],\"param_override\":{\"temperature\":0.3,\"nested\":{\"token\":\"cqy_svc_auditsecretfixture\"}},\"header_override\":{\"X-Audit\":\"updated\",\"X-Token\":\"Bearer cqyd-mkt-auditsecretfixture\"},\"weight\":2,\"priority\":2,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels/${tmp_audit_channel_id}" >/dev/null
+audit_logs_json="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/audit-events?limit=40")"
+printf '%s' "${audit_logs_json}" | AUDIT_CHANNEL_ID="${tmp_audit_channel_id}" python3 -c '
+import json, os, sys
+rows=json.load(sys.stdin)
+hits=[x for x in rows if x.get("resource_id")==os.environ["AUDIT_CHANNEL_ID"] and x.get("action") in ("marketplace.channel.create","marketplace.channel.update")]
+if len(hits) < 2:
+    raise SystemExit(f"FAIL audit events missing channel create/update: {hits!r}")
+text=json.dumps(hits, ensure_ascii=False)
+for leaked in ("sk-audit-create-secret","sk-audit-create-backup","sk-param-secret","sk-header-secret","sk-audit-update-secret","sk-audit-update-backup","cqy_svc_auditsecretfixture","cqyd-mkt-auditsecretfixture"):
+    if leaked in text:
+        raise SystemExit(f"FAIL audit event leaked secret {leaked}: {text}")
+for required in ("param_override","header_override","api_key_set","[REDACTED]","X-Audit"):
+    if required not in text:
+        raise SystemExit(f"FAIL audit event missing sanitized context {required}: {text}")
+'
 
 registration_suffix="$(date +%s)"
 registration_group_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
