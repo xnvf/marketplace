@@ -67,8 +67,8 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T17 | `/v1/audio/transcriptions` | multipart 保留、model 字段改写、usage/单位计费 | pass | 保持 multipart model rewrite conformance |
 | T18 | `/v1/rerank` | rerank 转发、usage 估算、错误归一 | pass | 保持 endpoint matrix smoke |
 | T19 | Responses API | `/v1/responses` / compaction 等 | pass | 保持 fake upstream responses 路由、OpenAI-style 响应和 input/output token usage conformance |
-| T20 | Anthropic adapter | `/v1/messages` 模型/鉴权/请求响应转换/stream | partial | fake 已覆盖，补 stream 和错误归一测试 |
-| T21 | Gemini adapter | generateContent 模型/鉴权/请求响应转换 | partial | fake 已覆盖，补 safety/error/stream 测试 |
+| T20 | Anthropic adapter | `/v1/messages` 模型/鉴权/请求响应转换/stream | pass | 保持 fake model fetch/chat/stream/error 归一 conformance |
+| T21 | Gemini adapter | generateContent 模型/鉴权/请求响应转换 | partial | fake 已覆盖请求/响应转换与 error 归一；下一步补 safety/stream 兼容策略测试 |
 | T22 | Ollama adapter | `/api/tags`、`/api/chat` 与 OpenAI chat 转换 | pass | 保持 fake conformance |
 | T23 | 其他供应商 | OpenRouter、DeepSeek、Moonshot、通义、智谱、火山、Cohere | todo | 先做 OpenAI-compatible 类型能力测试与品牌/模型拉取逻辑 |
 | T24 | 预扣 / 结算 / 退款 | 成功按实际结算，失败回补，免费模型不要求余额 | partial | 补并发余额、stream usage、非 token 单位扣费测试 |

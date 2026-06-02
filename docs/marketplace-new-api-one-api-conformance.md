@@ -32,8 +32,8 @@
 ### Adapter / Endpoint Matrix
 
 - [x] OpenAI-compatible model fetch/check/chat。
-- [x] Anthropic fake model fetch/chat。
-- [x] Gemini fake model fetch/chat。
+- [x] Anthropic fake model fetch/chat/stream/error 归一。
+- [x] Gemini fake model fetch/chat/error 归一。
 - [x] Ollama fake model fetch/chat。
 - [x] `/v1/completions` fake endpoint matrix。
 - [x] `/v1/embeddings` fake endpoint matrix。
@@ -115,5 +115,5 @@ Batch D：端点矩阵和 Adapter。
 
 下一步：
 
-- Anthropic/Gemini stream 与错误归一。
 - 图片/音频非 token 单位计费。
+- Gemini safety/stream 兼容策略。

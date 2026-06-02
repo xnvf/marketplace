@@ -561,11 +561,38 @@ class Handler(BaseHTTPRequestHandler):
             if payload.get("model") != "conformance-claude":
                 self._json(400, {"error":{"message":"wrong anthropic model"}})
                 return
+            prompt_text = " ".join(str(m.get("content", "")) for m in payload.get("messages", []))
+            if "provider error" in prompt_text:
+                self._json(400, {"type":"error","error":{"type":"invalid_request_error","message":"anthropic provider error"}})
+                return
+            if payload.get("stream"):
+                events = [
+                    ("message_start", {"type":"message_start","message":{"id":"msg_stream","usage":{"input_tokens":5,"output_tokens":0}}}),
+                    ("content_block_delta", {"type":"content_block_delta","delta":{"type":"text_delta","text":"claude stream ok"}}),
+                    ("message_delta", {"type":"message_delta","usage":{"output_tokens":4}}),
+                    ("message_stop", {"type":"message_stop"}),
+                ]
+                chunks = []
+                for event, payload in events:
+                    chunks.append(f"event: {event}\n")
+                    chunks.append("data: " + json.dumps(payload) + "\n\n")
+                data = "".join(chunks).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             self._json(200, {"id":"msg_mock","model":"conformance-claude","content":[{"type":"text","text":"claude ok"}],"usage":{"input_tokens":4,"output_tokens":3},"stop_reason":"end_turn"})
             return
         if parsed.path.rstrip("/") == "/v1beta/models/conformance-gemini:generateContent":
             if parse_qs(parsed.query).get("key", [""])[0] != "gemini-fake-key":
                 self._json(401, {"error":{"message":"missing gemini key"}})
+                return
+            payload = json.loads(body.decode() or "{}")
+            prompt_text = " ".join(part.get("text", "") for item in payload.get("contents", []) for part in item.get("parts", []))
+            if "provider error" in prompt_text:
+                self._json(400, {"error":{"code":400,"message":"gemini provider error","status":"INVALID_ARGUMENT"}})
                 return
             self._json(200, {"candidates":[{"content":{"parts":[{"text":"gemini ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":6,"candidatesTokenCount":2,"totalTokenCount":8}})
             return
@@ -970,5 +997,38 @@ ollama_json="$(curl -fsS -H "Authorization: Bearer ${provider_key}" -H 'Content-
   -d "{\"model\":\"${provider_ollama}\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":16}" \
   "${base_url}/v1/chat/completions")"
 echo "${ollama_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"][0]["message"]["content"] == "ollama ok" and data["usage"]["total_tokens"] == 7, data'
+
+anthropic_stream_file="$(mktemp)"
+curl -fsS -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${provider_claude}\",\"messages\":[{\"role\":\"user\",\"content\":\"stream please\"}],\"max_tokens\":16,\"stream\":true}" \
+  "${base_url}/v1/chat/completions" > "${anthropic_stream_file}"
+grep -q 'data: ' "${anthropic_stream_file}"
+grep -q 'claude stream ok' "${anthropic_stream_file}"
+grep -q 'data: \[DONE\]' "${anthropic_stream_file}"
+rm -f "${anthropic_stream_file}"
+
+anthropic_error_status="$(curl -sS -o /tmp/mkt-anthropic-error.json -w '%{http_code}' -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${provider_claude}\",\"messages\":[{\"role\":\"user\",\"content\":\"provider error\"}],\"max_tokens\":16}" \
+  "${base_url}/v1/chat/completions")"
+require_status "400" "${anthropic_error_status}" "anthropic provider error normalized"
+python3 - <<'PYASSERT' < /tmp/mkt-anthropic-error.json
+import json,sys
+data=json.load(sys.stdin)
+err=data.get("error", {})
+assert err.get("message") == "anthropic provider error", data
+assert err.get("type") == "invalid_request_error", data
+PYASSERT
+
+gemini_error_status="$(curl -sS -o /tmp/mkt-gemini-error.json -w '%{http_code}' -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${provider_gemini}\",\"messages\":[{\"role\":\"user\",\"content\":\"provider error\"}],\"max_tokens\":16}" \
+  "${base_url}/v1/chat/completions")"
+require_status "400" "${gemini_error_status}" "gemini provider error normalized"
+python3 - <<'PYASSERT' < /tmp/mkt-gemini-error.json
+import json,sys
+data=json.load(sys.stdin)
+err=data.get("error", {})
+assert err.get("message") == "gemini provider error", data
+assert err.get("type") == "invalid_request_error", data
+PYASSERT
 
 echo "marketplace conformance smoke passed: ${base_url} model=${model_name}"
