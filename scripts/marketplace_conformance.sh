@@ -724,6 +724,10 @@ multikey_first_status="$(curl -sS -o /tmp/mkt-multikey-first.json -w '%{http_cod
   "${base_url}/v1/chat/completions")"
 require_status "502" "${multikey_first_status}" "multi-key first auth failure"
 curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/channels" | CHANNEL_ID="${tmp_multikey_channel_id}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); ch=next(x for x in data if x["id"]==os.environ["CHANNEL_ID"]); states=ch.get("api_key_states") or []; assert states and states[0]["enabled"] is False and states[1]["enabled"] is True, ch'
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"name\":\"conformance-multikey-edited\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key_mode\":\"polling\",\"models\":[\"${multikey_model}\"],\"weight\":2,\"priority\":211,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels/${tmp_multikey_channel_id}" >/dev/null
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/channels" | CHANNEL_ID="${tmp_multikey_channel_id}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); ch=next(x for x in data if x["id"]==os.environ["CHANNEL_ID"]); states=ch.get("api_key_states") or []; assert ch.get("name")=="conformance-multikey-edited" and ch.get("weight")==2 and ch.get("priority")==211, ch; assert states and states[0]["enabled"] is False and states[1]["enabled"] is True, ch'
 multikey_second_json="$(curl -fsS -H "Authorization: Bearer ${multikey_key}" -H 'Content-Type: application/json' \
   -d "{\"model\":\"${multikey_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"second should use good key\"}],\"max_tokens\":8}" \
   "${base_url}/v1/chat/completions")"
