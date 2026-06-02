@@ -54,6 +54,13 @@ func TestOpenAIUsageFromResponseFallsBackToTokenSum(t *testing.T) {
 	}
 }
 
+func TestOpenAIUsageFromResponseSupportsResponsesAPIUsage(t *testing.T) {
+	usage := openAIUsageFromResponse([]byte(`{"usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}}`))
+	if usage.PromptTokens != 3 || usage.CompletionTokens != 4 || usage.TotalTokens != 7 {
+		t.Fatalf("usage = %#v", usage)
+	}
+}
+
 func TestOpenAIModelsResponse(t *testing.T) {
 	data, err := json.Marshal(openAIModelsResponse(shared.AIServiceInstance{
 		ModelAlias:     "qwen-chat",
