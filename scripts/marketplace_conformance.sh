@@ -22,6 +22,9 @@ tmp_refund_credited=""
 tmp_multikey_key_id=""
 tmp_multikey_channel_id=""
 tmp_multikey_model_id=""
+tmp_matrix_key_id=""
+tmp_matrix_channel_id=""
+tmp_matrix_model_ids=""
 tmp_user_id=""
 
 cleanup() {
@@ -53,6 +56,17 @@ cleanup() {
   fi
   if [[ -n "${tmp_multikey_model_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${tmp_multikey_model_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_matrix_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_matrix_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_matrix_channel_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${tmp_matrix_channel_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_matrix_model_ids}" ]]; then
+    for model_id in ${tmp_matrix_model_ids}; do
+      curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${model_id}" >/dev/null || true
+    done
   fi
   if [[ -n "${tmp_user_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/users/${tmp_user_id}" >/dev/null || true
@@ -241,18 +255,45 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.rstrip("/") == "/v1/models":
-            self._json(200, {"object":"list","data":[{"id":"conformance-multikey","object":"model"}]})
+            self._json(200, {"object":"list","data":[
+                {"id":"conformance-multikey","object":"model"},
+                {"id":"conformance-embedding","object":"model"},
+                {"id":"conformance-image","object":"model"},
+                {"id":"conformance-audio","object":"model"},
+                {"id":"conformance-rerank","object":"model"}
+            ]})
             return
         self._json(404, {"error":{"message":"not found"}})
 
     def do_POST(self):
         auth = self.headers.get("Authorization", "")
         length = int(self.headers.get("Content-Length", "0") or "0")
-        self.rfile.read(length)
+        body = self.rfile.read(length)
         if auth == "Bearer sk-bad":
             self._json(401, {"error":{"message":"invalid api key","type":"invalid_request_error"}})
             return
         if auth == "Bearer sk-good":
+            if self.path.rstrip("/") == "/v1/embeddings":
+                self._json(200, {"object":"list","data":[{"object":"embedding","index":0,"embedding":[0.1,0.2]}],"model":"conformance-embedding","usage":{"prompt_tokens":3,"total_tokens":3}})
+                return
+            if self.path.rstrip("/") == "/v1/images/generations":
+                self._json(200, {"created": 1710000000, "data":[{"url":"https://example.invalid/image.png"}]})
+                return
+            if self.path.rstrip("/") == "/v1/audio/speech":
+                self._json(200, {"object":"audio.speech","duration":2.5,"data":"mock-audio"})
+                return
+            if self.path.rstrip("/") == "/v1/audio/transcriptions":
+                if "multipart/form-data" not in self.headers.get("Content-Type", ""):
+                    self._json(415, {"error":{"message":"multipart content type was not preserved","type":"invalid_request_error"}})
+                    return
+                if b"conformance-audio" not in body:
+                    self._json(400, {"error":{"message":"multipart model missing","type":"invalid_request_error"}})
+                    return
+                self._json(200, {"text":"ok","duration":1.5})
+                return
+            if self.path.rstrip("/") in ("/v1/rerank", "/v1/reranks"):
+                self._json(200, {"results":[{"index":0,"relevance_score":0.99},{"index":1,"relevance_score":0.12}],"usage":{"prompt_tokens":5,"total_tokens":5}})
+                return
             self._json(200, {"id":"chatcmpl-mock","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
             return
         self._json(403, {"error":{"message":"unexpected key","type":"invalid_request_error"}})
@@ -295,5 +336,61 @@ multikey_second_json="$(curl -fsS -H "Authorization: Bearer ${multikey_key}" -H 
   -d "{\"model\":\"${multikey_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"second should use good key\"}],\"max_tokens\":8}" \
   "${base_url}/v1/chat/completions")"
 echo "${multikey_second_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"] and data["choices"][0]["message"]["content"] == "ok", data'
+
+matrix_suffix="$(date +%s)"
+matrix_embedding="conformance-embedding-${matrix_suffix}"
+matrix_image="conformance-image-${matrix_suffix}"
+matrix_audio="conformance-audio-${matrix_suffix}"
+matrix_rerank="conformance-rerank-${matrix_suffix}"
+matrix_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-endpoint-matrix\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-good\",\"models\":[\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"model_mapping\":{\"${matrix_embedding}\":\"conformance-embedding\",\"${matrix_image}\":\"conformance-image\",\"${matrix_audio}\":\"conformance-audio\",\"${matrix_rerank}\":\"conformance-rerank\"},\"weight\":1,\"priority\":220,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+tmp_matrix_channel_id="$(printf '%s' "${matrix_channel_json}" | json_field '["id"]')"
+matrix_models_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"models\":[\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"type\":\"text\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"unit_price\":0}" \
+  "${base_url}/api/marketplace/models/import")"
+tmp_matrix_model_ids="$(printf '%s' "${matrix_models_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(" ".join(x["id"] for x in data.get("items", [])))')"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"$(printf '%s' "${matrix_models_json}" | MODEL_NAME="${matrix_image}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); print(next(x[\"id\"] for x in data.get(\"items\", []) if x[\"name\"]==os.environ[\"MODEL_NAME\"]))')\",\"name\":\"${matrix_image}\",\"display_name\":\"${matrix_image}\",\"upstream_model_name\":\"conformance-image\",\"type\":\"image\",\"billing_unit\":\"image\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"$(printf '%s' "${matrix_models_json}" | MODEL_NAME="${matrix_audio}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); print(next(x[\"id\"] for x in data.get(\"items\", []) if x[\"name\"]==os.environ[\"MODEL_NAME\"]))')\",\"name\":\"${matrix_audio}\",\"display_name\":\"${matrix_audio}\",\"upstream_model_name\":\"conformance-audio\",\"type\":\"audio\",\"billing_unit\":\"second\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"$(printf '%s' "${matrix_models_json}" | MODEL_NAME="${matrix_rerank}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); print(next(x[\"id\"] for x in data.get(\"items\", []) if x[\"name\"]==os.environ[\"MODEL_NAME\"]))')\",\"name\":\"${matrix_rerank}\",\"display_name\":\"${matrix_rerank}\",\"upstream_model_name\":\"conformance-rerank\",\"type\":\"rerank\",\"billing_unit\":\"request\",\"unit_price\":0,\"unit_cost\":0,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+matrix_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-endpoint-matrix-key\",\"model_allowlist\":[\"${matrix_embedding}\",\"${matrix_image}\",\"${matrix_audio}\",\"${matrix_rerank}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
+  "${base_url}/api/marketplace/keys")"
+tmp_matrix_key_id="$(printf '%s' "${matrix_key_json}" | json_field '["id"]')"
+matrix_key="$(printf '%s' "${matrix_key_json}" | json_field '["key_value"]')"
+
+embedding_json="$(curl -fsS -H "Authorization: Bearer ${matrix_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${matrix_embedding}\",\"input\":\"hello\"}" \
+  "${base_url}/v1/embeddings")"
+echo "${embedding_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["data"][0]["embedding"] and data["usage"]["total_tokens"] == 3, data'
+
+image_json="$(curl -fsS -H "Authorization: Bearer ${matrix_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${matrix_image}\",\"prompt\":\"draw a square\",\"n\":1}" \
+  "${base_url}/v1/images/generations")"
+echo "${image_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["data"][0]["url"].startswith("https://"), data'
+
+speech_json="$(curl -fsS -H "Authorization: Bearer ${matrix_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${matrix_audio}\",\"input\":\"hello\"}" \
+  "${base_url}/v1/audio/speech")"
+echo "${speech_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["duration"] == 2.5 and data["data"], data'
+
+transcription_json="$(curl -fsS -H "Authorization: Bearer ${matrix_key}" \
+  -F "model=${matrix_audio}" \
+  -F "file=@${mock_server_file};filename=audio.wav;type=audio/wav" \
+  "${base_url}/v1/audio/transcriptions")"
+echo "${transcription_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["text"] == "ok" and data["duration"] == 1.5, data'
+
+rerank_json="$(curl -fsS -H "Authorization: Bearer ${matrix_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${matrix_rerank}\",\"query\":\"hello\",\"documents\":[\"hello world\",\"other\"]}" \
+  "${base_url}/v1/rerank")"
+echo "${rerank_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert len(data["results"]) == 2 and data["usage"]["total_tokens"] == 5, data'
+
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/request-logs?model=${matrix_audio}&limit=10" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert any(x.get("status_code")==200 and x.get("model") for x in data), data'
 
 echo "marketplace conformance smoke passed: ${base_url} model=${model_name}"
