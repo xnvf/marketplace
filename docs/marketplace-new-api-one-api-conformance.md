@@ -71,6 +71,8 @@
 - [x] key model_allowlist 端到端 conformance。
 - [x] 用户组 model/channel allowlist、默认余额、倍率、组 RPM/TPM 端到端 conformance。
 - [x] RPM 令牌桶按时间渐进补充的单元测试。
+- [x] 注册开关、邀请码必填、邀请码 max uses、默认用户组/余额 conformance。
+- [x] 风控 IP 黑名单、敏感词、失败次数封禁端到端 conformance。
 
 ### Billing / Wallet / Quota
 
@@ -105,12 +107,12 @@
 
 ## 下一批执行
 
-Batch B 剩余：注册、邀请码、风控敏感词。
+Batch C：渠道、Ability、多 Key。
 
-已完成：禁用用户、禁用 key、过期 key、IP allowlist、key model_allowlist、用户组 channel/model allowlist、用户组倍率、用户组 RPM/TPM。
+已完成：注册开关、邀请码必填/次数、默认用户组/余额、禁用用户、禁用 key、过期 key、IP allowlist、key model_allowlist、用户组 channel/model allowlist、用户组倍率、用户组 RPM/TPM、风控 IP 黑名单/敏感词/失败封禁。
 
 下一步：
 
-- 普通用户注册、邀请码开关、默认用户组。
-- 风控敏感词、IP 黑白名单、失败次数封禁。
-- Batch C：渠道编辑不丢 key、多 key 状态保存、单 key 401 自动禁用、cooldown 恢复。
+- 渠道编辑不丢 key、多 key 状态保存。
+- 单 key 401 自动禁用、cooldown 恢复。
+- ability 同步、禁用后不可路由、权重路由端到端测试。

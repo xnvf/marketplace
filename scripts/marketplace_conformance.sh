@@ -38,9 +38,19 @@ tmp_group_user_ids=""
 tmp_group_ids=""
 tmp_group_channel_ids=""
 tmp_group_model_ids=""
+tmp_registered_user_ids=""
+saved_registration_json=""
+saved_risk_json=""
+registration_cookie_file="$(mktemp)"
 group_cookie_file="$(mktemp)"
 
 cleanup() {
+  if [[ -n "${saved_registration_json}" ]]; then
+    printf '%s' "${saved_registration_json}" | curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT --data-binary @- "${base_url}/api/marketplace/registration" >/dev/null || true
+  fi
+  if [[ -n "${saved_risk_json}" ]]; then
+    printf '%s' "${saved_risk_json}" | curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT --data-binary @- "${base_url}/api/marketplace/risk-settings" >/dev/null || true
+  fi
   if [[ -n "${tmp_quota_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/quotas/${tmp_quota_id}" >/dev/null || true
   fi
@@ -109,6 +119,11 @@ cleanup() {
   if [[ -n "${tmp_user_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/users/${tmp_user_id}" >/dev/null || true
   fi
+  if [[ -n "${tmp_registered_user_ids}" ]]; then
+    for user_id in ${tmp_registered_user_ids}; do
+      curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/users/${user_id}" >/dev/null || true
+    done
+  fi
   if [[ -n "${tmp_group_key_ids}" ]]; then
     for key_id in ${tmp_group_key_ids}; do
       curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${key_id}" >/dev/null || true
@@ -139,6 +154,7 @@ cleanup() {
   fi
   rm -f "${cookie_file}"
   rm -f "${user_cookie_file}"
+  rm -f "${registration_cookie_file}"
   rm -f "${group_cookie_file}"
   rm -f "${mock_server_file}"
   rm -f "${mock_server_log}"
@@ -174,6 +190,59 @@ curl -fsS -c "${cookie_file}" \
   -H 'Content-Type: application/json' \
   -d "{\"username\":\"${admin_user}\",\"password\":\"${admin_pass}\"}" \
   "${base_url}/api/marketplace/auth/login" >/dev/null
+
+saved_registration_json="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/registration")"
+saved_risk_json="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/risk-settings")"
+
+registration_suffix="$(date +%s)"
+registration_group_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance registration ${registration_suffix}\",\"description\":\"registration conformance\",\"price_ratio\":1,\"default_balance\":3,\"enabled\":true}" \
+  "${base_url}/api/marketplace/user-groups")"
+registration_group_id="$(printf '%s' "${registration_group_json}" | json_field '["id"]')"
+tmp_group_ids="${tmp_group_ids} ${registration_group_id}"
+
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d '{"register_enabled":false,"invite_required":false,"default_balance":0,"default_group_id":""}' \
+  "${base_url}/api/marketplace/registration" >/dev/null
+registration_closed_status="$(curl -sS -o /tmp/mkt-register-closed.json -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d "{\"username\":\"conformance-closed-${registration_suffix}\",\"password\":\"pass-${registration_suffix}\",\"display_name\":\"Closed Register\"}" \
+  "${base_url}/api/marketplace/auth/register")"
+require_status "403" "${registration_closed_status}" "registration disabled rejected"
+grep -q 'registration disabled' /tmp/mkt-register-closed.json
+
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"register_enabled\":true,\"invite_required\":true,\"default_balance\":7,\"default_group_id\":\"${registration_group_id}\"}" \
+  "${base_url}/api/marketplace/registration" >/dev/null
+registration_missing_invite_status="$(curl -sS -o /tmp/mkt-register-invite-required.json -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d "{\"username\":\"conformance-noinvite-${registration_suffix}\",\"password\":\"pass-${registration_suffix}\",\"display_name\":\"No Invite\"}" \
+  "${base_url}/api/marketplace/auth/register")"
+require_status "403" "${registration_missing_invite_status}" "registration invite required"
+grep -q 'invite code required' /tmp/mkt-register-invite-required.json
+
+invite_code="CONF-${registration_suffix}"
+invite_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"code\":\"${invite_code}\",\"max_uses\":1,\"enabled\":true}" \
+  "${base_url}/api/marketplace/invites")"
+echo "${invite_json}" | grep -q "${invite_code}"
+registered_user="conformance-registered-${registration_suffix}"
+registered_pass="conformance-pass-${registration_suffix}"
+register_json="$(curl -fsS -c "${registration_cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${registered_user}\",\"password\":\"${registered_pass}\",\"display_name\":\"Registered User\",\"invite_code\":\"${invite_code}\"}" \
+  "${base_url}/api/marketplace/auth/register")"
+echo "${register_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data.get("username") and abs(float(data.get("balance",0))-7) < 0.000001, data'
+registered_session="$(curl -fsS -b "${registration_cookie_file}" "${base_url}/api/marketplace/auth/session")"
+registered_user_id="$(printf '%s' "${registered_session}" | json_field '["user_id"]')"
+tmp_registered_user_ids="${tmp_registered_user_ids} ${registered_user_id}"
+printf '%s' "${registered_session}" | REG_GROUP="${registration_group_id}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); assert data.get("user_id"), data'
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/users" | REG_USER="${registered_user}" REG_GROUP="${registration_group_id}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); user=next(x for x in data if x.get("username")==os.environ["REG_USER"]); assert user.get("group_id")==os.environ["REG_GROUP"] and abs(float(user.get("balance",0))-7) < 0.000001, user'
+invite_reuse_status="$(curl -sS -o /tmp/mkt-register-invite-reuse.json -w '%{http_code}' -H 'Content-Type: application/json' \
+  -d "{\"username\":\"conformance-reuse-${registration_suffix}\",\"password\":\"pass-${registration_suffix}\",\"display_name\":\"Reuse Invite\",\"invite_code\":\"${invite_code}\"}" \
+  "${base_url}/api/marketplace/auth/register")"
+require_status "403" "${invite_reuse_status}" "invite max uses rejected"
+grep -q 'invalid invite code' /tmp/mkt-register-invite-reuse.json
+
+printf '%s' "${saved_registration_json}" | curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT --data-binary @- "${base_url}/api/marketplace/registration" >/dev/null
+saved_registration_json=""
 
 normal_user="conformance-user-$(date +%s)"
 normal_pass="conformance-pass-$(date +%s)"
@@ -250,6 +319,36 @@ not_found_status="$(curl -sS -o /tmp/mkt-model-not-found.json -w '%{http_code}' 
   "${base_url}/v1/chat/completions")"
 require_status "404" "${not_found_status}" "model not found"
 grep -q 'model not found' /tmp/mkt-model-not-found.json
+
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d '{"enabled":true,"ip_blacklist":["127.0.0.1"],"sensitive_words":[],"failure_window_minutes":10,"max_failures_per_window":0,"user_request_window_minutes":5,"max_user_requests_per_window":0}' \
+  "${base_url}/api/marketplace/risk-settings" >/dev/null
+risk_ip_status="$(curl -sS -o /tmp/mkt-risk-ip.json -w '%{http_code}' -H "Authorization: Bearer ${tmp_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":1}" \
+  "${base_url}/v1/chat/completions")"
+require_status "403" "${risk_ip_status}" "risk ip blacklist rejected"
+grep -q 'ip blocked by risk control' /tmp/mkt-risk-ip.json
+
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d '{"enabled":true,"ip_blacklist":[],"sensitive_words":["conformance-blocked-word"],"failure_window_minutes":10,"max_failures_per_window":0,"user_request_window_minutes":5,"max_user_requests_per_window":0}' \
+  "${base_url}/api/marketplace/risk-settings" >/dev/null
+risk_word_status="$(curl -sS -o /tmp/mkt-risk-word.json -w '%{http_code}' -H "Authorization: Bearer ${tmp_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"conformance-blocked-word\"}],\"max_tokens\":1}" \
+  "${base_url}/v1/chat/completions")"
+require_status "403" "${risk_word_status}" "risk sensitive word rejected"
+grep -q 'request blocked by sensitive word' /tmp/mkt-risk-word.json
+
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d '{"enabled":true,"ip_blacklist":[],"sensitive_words":[],"failure_window_minutes":10,"max_failures_per_window":1,"user_request_window_minutes":5,"max_user_requests_per_window":0}' \
+  "${base_url}/api/marketplace/risk-settings" >/dev/null
+risk_failure_status="$(curl -sS -o /tmp/mkt-risk-failure.json -w '%{http_code}' -H "Authorization: Bearer ${tmp_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":1}" \
+  "${base_url}/v1/chat/completions")"
+require_status "429" "${risk_failure_status}" "risk recent failure rejected"
+grep -q 'too many recent failures' /tmp/mkt-risk-failure.json
+
+printf '%s' "${saved_risk_json}" | curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT --data-binary @- "${base_url}/api/marketplace/risk-settings" >/dev/null
+saved_risk_json=""
 
 disabled_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
   -d '{"name":"conformance-disabled-key","token_quota":1000000,"rate_limit_per_min":60,"tpm":60000}' \

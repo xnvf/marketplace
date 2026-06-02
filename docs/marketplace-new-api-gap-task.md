@@ -49,7 +49,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | 编号 | 对标能力 | New API / One API 逻辑 | 当前状态 | 下一步测试与修复 |
 |---|---|---|---|---|
 | T01 | 登录 / 会话 / 管理员边界 | 管理员与普通用户 API 权限隔离 | pass | 保持 conformance：普通用户禁止 channels/users/settings，允许 keys/usage/bills/request-logs |
-| T02 | 注册 / 邀请码 / 用户状态 | 注册配置、邀请码、禁用用户不可调用 | partial | 补普通用户注册、禁用用户登录和网关调用拒绝测试 |
+| T02 | 注册 / 邀请码 / 用户状态 | 注册配置、邀请码、禁用用户不可调用 | pass | 保持注册开关、邀请码、默认用户组/余额、禁用用户网关拒绝 conformance |
 | T03 | Token / API Key 生命周期 | 名称、过期、额度、RPM、TPM、IP、模型白名单、启停、最近使用 | pass | 保持禁用/过期/IP/model allowlist/quota/RPM/TPM conformance |
 | T04 | 用户组 | group 模型/渠道 allowlist、倍率、默认余额、RPM/TPM | pass | 保持用户组 model/channel allowlist、默认余额、倍率、组 RPM/TPM conformance |
 | T05 | 渠道创建 / 编辑 | 类型、BaseURL、Key、多 Key、模型、映射、状态码映射、参数/Header 覆盖 | partial | 补创建后编辑不丢 key、多 key 状态保存、覆盖参数生效测试 |
@@ -73,7 +73,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T23 | 其他供应商 | OpenRouter、DeepSeek、Moonshot、通义、智谱、火山、Cohere | todo | 先做 OpenAI-compatible 类型能力测试与品牌/模型拉取逻辑 |
 | T24 | 预扣 / 结算 / 退款 | 成功按实际结算，失败回补，免费模型不要求余额 | partial | 补并发余额、stream usage、非 token 单位扣费测试 |
 | T25 | 模型 quota | 请求前估算拦截，成功后扣减，不足回滚 | partial | 当前成功后扣减，需补预占/退款模型或明确事务测试 |
-| T26 | RPM / TPM / 风控 | key/user/model/IP 限速、失败封禁、敏感词 | partial | key/user-group RPM/TPM 已覆盖；继续补敏感词、IP 黑白名单、失败封禁 |
+| T26 | RPM / TPM / 风控 | key/user/model/IP 限速、失败封禁、敏感词 | pass | 保持 key/user-group RPM/TPM、IP 黑名单、敏感词、失败次数封禁 conformance |
 | T27 | 请求日志 | request id、attempt/final、上游 id、渠道、provider、group、stream、重试、预扣、错误归因 | pass | 保持 attempt/final conformance；补时间范围筛选 |
 | T28 | 审计日志 | 管理操作、敏感字段脱敏、IP/user agent | partial | 补渠道 key、header override、param override 审计脱敏测试 |
 | T29 | 使用记录 / 账单 | 按用户/key/model/channel/date 聚合，CSV，利润 | partial | 补账单明细、CSV 脱敏、利润一致性测试 |
@@ -123,9 +123,9 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 ## 当前最近一次已知通过项
 
 - `go test ./cmd/marketplace ./internal/...` 通过。
-- `scripts/marketplace_conformance.sh` 通过，覆盖 CQYD live qwen3-4b、mock provider、endpoint matrix、quota/refund、多 key、用户组 model/channel allowlist、用户组倍率、RPM/TPM、request log attempt/final。
+- `scripts/marketplace_conformance.sh` 通过，覆盖 CQYD live qwen3-4b、注册/邀请码/默认用户组、mock provider、endpoint matrix、quota/refund、多 key、用户组 model/channel allowlist、用户组倍率、RPM/TPM、风控 IP/敏感词/失败封禁、request log attempt/final。
 - Marketplace 独立服务 `28083` 健康检查通过。
 
 ## 下一步领取
 
-继续 Batch B 剩余注册/邀请码/风控敏感词与失败封禁；随后进入 Batch C 渠道、Ability、多 Key。每补一个失败测试，先提交 RED，再修复并提交 GREEN。
+进入 Batch C 渠道、Ability、多 Key：补渠道编辑不丢 key、多 Key 状态保存、单 key 401 自动禁用、cooldown 恢复、ability 同步和禁用路由测试。每补一个失败测试，先提交 RED，再修复并提交 GREEN。
