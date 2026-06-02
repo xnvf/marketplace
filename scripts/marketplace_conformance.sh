@@ -22,6 +22,9 @@ tmp_refund_credited=""
 tmp_multikey_key_id=""
 tmp_multikey_channel_id=""
 tmp_multikey_model_id=""
+tmp_singlekey_key_id=""
+tmp_singlekey_channel_id=""
+tmp_singlekey_model_id=""
 tmp_matrix_key_id=""
 tmp_matrix_channel_id=""
 tmp_matrix_model_ids=""
@@ -79,6 +82,15 @@ cleanup() {
   fi
   if [[ -n "${tmp_multikey_model_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${tmp_multikey_model_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_singlekey_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_singlekey_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_singlekey_channel_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${tmp_singlekey_channel_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_singlekey_model_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${tmp_singlekey_model_id}" >/dev/null || true
   fi
   if [[ -n "${tmp_matrix_key_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_matrix_key_id}" >/dev/null || true
@@ -732,6 +744,29 @@ multikey_second_json="$(curl -fsS -H "Authorization: Bearer ${multikey_key}" -H 
   -d "{\"model\":\"${multikey_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"second should use good key\"}],\"max_tokens\":8}" \
   "${base_url}/v1/chat/completions")"
 echo "${multikey_second_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"] and data["choices"][0]["message"]["content"] == "ok", data'
+
+singlekey_model="conformance-singlekey-auth-$(date +%s)"
+singlekey_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-singlekey-auth\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-bad\",\"models\":[\"${singlekey_model}\"],\"model_mapping\":{\"${singlekey_model}\":\"conformance-multikey\"},\"weight\":1,\"priority\":215,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+tmp_singlekey_channel_id="$(printf '%s' "${singlekey_channel_json}" | json_field '["id"]')"
+tmp_singlekey_model_id="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/models" | SINGLEKEY_MODEL="${singlekey_model}" python3 -c 'import json,os,sys; name=os.environ["SINGLEKEY_MODEL"]; data=json.load(sys.stdin); print(next(x["id"] for x in data if x["name"] == name))')"
+singlekey_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-singlekey-auth-key\",\"model_allowlist\":[\"${singlekey_model}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
+  "${base_url}/api/marketplace/keys")"
+tmp_singlekey_key_id="$(printf '%s' "${singlekey_key_json}" | json_field '["id"]')"
+singlekey_key="$(printf '%s' "${singlekey_key_json}" | json_field '["key_value"]')"
+singlekey_status="$(curl -sS -o /tmp/mkt-singlekey-auth.json -w '%{http_code}' -H "Authorization: Bearer ${singlekey_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${singlekey_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"single key auth failure should disable channel\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+require_status "502" "${singlekey_status}" "single-key auth failure proxied"
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/channels" | CHANNEL_ID="${tmp_singlekey_channel_id}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); ch=next(x for x in data if x["id"]==os.environ["CHANNEL_ID"]); assert ch.get("enabled") is False and ch.get("health_status") == "auto_disabled", ch'
+singlekey_models_after="$(curl -fsS -H "Authorization: Bearer ${singlekey_key}" "${base_url}/v1/models")"
+echo "${singlekey_models_after}" | SINGLEKEY_MODEL="${singlekey_model}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); ids=[x.get("id") for x in data.get("data", [])]; assert os.environ["SINGLEKEY_MODEL"] not in ids, data'
+singlekey_second_status="$(curl -sS -o /tmp/mkt-singlekey-after-disable.json -w '%{http_code}' -H "Authorization: Bearer ${singlekey_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${singlekey_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"disabled channel should not route\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+require_status "404" "${singlekey_second_status}" "single-key disabled channel not routable"
 
 matrix_suffix="$(date +%s)"
 matrix_embedding="conformance-embedding-${matrix_suffix}"
