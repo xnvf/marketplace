@@ -4934,12 +4934,22 @@ func (s *Server) handleMarketplaceRequestLogs(w http.ResponseWriter, r *http.Req
 		b := strings.EqualFold(v, "true") || v == "1" || strings.EqualFold(v, "yes")
 		stream = &b
 	}
+	createdFrom, err := parseMarketplaceRequestLogTime(r.URL.Query().Get("created_from"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid created_from")
+		return
+	}
+	createdTo, err := parseMarketplaceRequestLogTime(r.URL.Query().Get("created_to"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid created_to")
+		return
+	}
 	userID := ses.UserID
 	if ses.IsAdmin {
 		userID = r.URL.Query().Get("user_id")
 	}
 	items, err := s.store.ListMarketplaceRequestLogs(r.Context(), shared.MarketplaceRequestLogFilter{
-		UserID: userID, Model: r.URL.Query().Get("model"), ChannelID: r.URL.Query().Get("channel_id"), RequestID: r.URL.Query().Get("request_id"), ErrorType: r.URL.Query().Get("error_type"), Stream: stream, StatusCode: statusCode, Limit: limit, Offset: offset,
+		UserID: userID, Model: r.URL.Query().Get("model"), ChannelID: r.URL.Query().Get("channel_id"), RequestID: r.URL.Query().Get("request_id"), ErrorType: r.URL.Query().Get("error_type"), Stream: stream, StatusCode: statusCode, CreatedFrom: createdFrom, CreatedTo: createdTo, Limit: limit, Offset: offset,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

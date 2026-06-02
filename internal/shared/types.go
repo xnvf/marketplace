@@ -1888,15 +1888,17 @@ type MarketplaceUsage struct {
 }
 
 type MarketplaceRequestLogFilter struct {
-	UserID     string
-	Model      string
-	ChannelID  string
-	RequestID  string
-	ErrorType  string
-	Stream     *bool
-	StatusCode int
-	Limit      int
-	Offset     int
+	UserID      string
+	Model       string
+	ChannelID   string
+	RequestID   string
+	ErrorType   string
+	Stream      *bool
+	StatusCode  int
+	CreatedFrom time.Time
+	CreatedTo   time.Time
+	Limit       int
+	Offset      int
 }
 
 type MarketplaceRequestLog struct {

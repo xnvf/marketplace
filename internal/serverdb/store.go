@@ -5437,6 +5437,14 @@ func (s *Store) ListMarketplaceRequestLogs(ctx context.Context, filter shared.Ma
 		args = append(args, *filter.Stream)
 		conds = append(conds, fmt.Sprintf("l.stream=$%d", len(args)))
 	}
+	if !filter.CreatedFrom.IsZero() {
+		args = append(args, filter.CreatedFrom)
+		conds = append(conds, fmt.Sprintf("l.created_at >= $%d", len(args)))
+	}
+	if !filter.CreatedTo.IsZero() {
+		args = append(args, filter.CreatedTo)
+		conds = append(conds, fmt.Sprintf("l.created_at <= $%d", len(args)))
+	}
 	args = append(args, limit, offset)
 	q := `SELECT l.id,l.request_id,COALESCE(l.upstream_request_id,''),l.user_id,COALESCE(u.username,''),l.key_id,l.model,l.channel_id,l.provider_id,COALESCE(l.provider_name,''),COALESCE(l.channel_name,''),COALESCE(l.user_group_id,''),COALESCE(l.user_group_name,''),COALESCE(l.client_ip,''),COALESCE(l.stream,FALSE),COALESCE(l.retry_count,0),COALESCE(l.phase,'final'),COALESCE(l.attempt_index,0),COALESCE(l.route_reason,''),COALESCE(l.upstream_status_code,0),COALESCE(l.api_key_index,-1),COALESCE(l.precharge_status,''),COALESCE(l.settlement_status,''),l.status_code,l.elapsed_ms,COALESCE(l.error_type,''),l.error_message,l.created_at FROM marketplace_request_logs l LEFT JOIN marketplace_users u ON l.user_id=u.id WHERE ` + strings.Join(conds, " AND ") + fmt.Sprintf(` ORDER BY l.created_at DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
 	rows, err := s.pg.QueryContext(ctx, q, args...)
