@@ -71,7 +71,7 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 | T21 | Gemini adapter | generateContent 模型/鉴权/请求响应转换/stream/safety | pass | 保持 fake fetch/chat/error/stream/safety finish reason conformance |
 | T22 | Ollama adapter | `/api/tags`、`/api/chat` 与 OpenAI chat 转换 | pass | 保持 fake conformance |
 | T23 | 其他供应商 | OpenRouter、DeepSeek、Moonshot、通义、智谱、火山、Cohere | pass | 保持商业 OpenAI-compatible 类型列表、模型拉取、DeepSeek-compatible fake 渠道调用 conformance |
-| T24 | 预扣 / 结算 / 退款 | 成功按实际结算，失败回补，免费模型不要求余额 | partial | 已覆盖失败退款、非 token 单位扣费、Anthropic/Gemini stream usage 结算；余额扣减使用条件更新防超扣，下一步补显式并发余额 conformance |
+| T24 | 预扣 / 结算 / 退款 | 成功按实际结算，失败回补，免费模型不要求余额 | pass | 保持失败退款、非 token 单位扣费、Anthropic/Gemini stream usage 结算；余额并发 conformance 覆盖只允许一次预扣成功并进入上游 |
 | T25 | 模型 quota | 请求前估算拦截，成功后扣减，不足回滚 | pass | 已改为上游调用前原子预占 quota，上游失败释放，成功后按实际 usage 差额结算；conformance 覆盖并发请求只允许一次打到上游 |
 | T26 | RPM / TPM / 风控 | key/user/model/IP 限速、失败封禁、敏感词 | pass | 保持 key/user-group RPM/TPM、IP 黑名单、敏感词、失败次数封禁 conformance |
 | T27 | 请求日志 | request id、attempt/final、上游 id、渠道、provider、group、stream、重试、预扣、错误归因 | pass | 保持 attempt/final conformance；补时间范围筛选 |
@@ -128,4 +128,4 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 
 ## 下一步领取
 
-Batch E 已完成模型 quota 预占/释放/结算与并发上游穿透防护。下一步继续 Batch E：显式并发余额 conformance、账单 CSV 脱敏、充值/兑换码端到端。
+Batch E 已完成余额并发预扣、模型 quota 预占/释放/结算与并发上游穿透防护。下一步继续 Batch E：账单 CSV 脱敏、充值/兑换码端到端。

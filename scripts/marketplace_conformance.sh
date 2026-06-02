@@ -22,6 +22,10 @@ tmp_refund_credited=""
 tmp_concurrency_key_id=""
 tmp_concurrency_channel_id=""
 tmp_concurrency_model_id=""
+tmp_balance_key_id=""
+tmp_balance_channel_id=""
+tmp_balance_model_id=""
+tmp_balance_user_id=""
 tmp_multikey_key_id=""
 tmp_multikey_channel_id=""
 tmp_multikey_model_id=""
@@ -88,6 +92,18 @@ cleanup() {
   fi
   if [[ -n "${tmp_concurrency_model_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${tmp_concurrency_model_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_balance_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_balance_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_balance_channel_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${tmp_balance_channel_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_balance_model_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${tmp_balance_model_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_balance_user_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/users/${tmp_balance_user_id}" >/dev/null || true
   fi
   if [[ -n "${tmp_multikey_key_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_multikey_key_id}" >/dev/null || true
@@ -672,7 +688,7 @@ class Handler(BaseHTTPRequestHandler):
             if upstream_model:
                 with COUNT_LOCK:
                     REQUEST_COUNTS[upstream_model] = REQUEST_COUNTS.get(upstream_model, 0) + 1
-            if upstream_model == "conformance-concurrency":
+            if upstream_model in ("conformance-concurrency", "conformance-balance"):
                 time.sleep(0.5)
             self._json(200, {"id":"chatcmpl-mock","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}})
             return
@@ -750,6 +766,66 @@ PY
 rm -f "${concurrency_status_a}" "${concurrency_status_b}" "${concurrency_body_a}" "${concurrency_body_b}" "${concurrency_counts_file}"
 curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/quotas/${tmp_quota_id}" >/dev/null || true
 tmp_quota_id=""
+
+balance_suffix="$(date +%s)"
+balance_model="conformance-balance-${balance_suffix}"
+balance_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-balance-concurrency\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-good\",\"models\":[\"${balance_model}\"],\"model_mapping\":{\"${balance_model}\":\"conformance-balance\"},\"weight\":1,\"priority\":259,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+tmp_balance_channel_id="$(printf '%s' "${balance_channel_json}" | json_field '["id"]')"
+tmp_balance_model_id="$(curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/models" | BALANCE_MODEL="${balance_model}" python3 -c 'import json,os,sys; name=os.environ["BALANCE_MODEL"]; data=json.load(sys.stdin); print(next(x["id"] for x in data if x["name"] == name))')"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${tmp_balance_model_id}\",\"name\":\"${balance_model}\",\"display_name\":\"${balance_model}\",\"upstream_model_name\":\"conformance-balance\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":500,\"output_price_per_1k\":500,\"supports_stream\":true,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+balance_user="conformance-balance-user-${balance_suffix}"
+balance_pass="conformance-balance-pass-${balance_suffix}"
+balance_user_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${balance_user}\",\"password\":\"${balance_pass}\",\"display_name\":\"Conformance Balance User\"}" \
+  "${base_url}/api/marketplace/users")"
+tmp_balance_user_id="$(printf '%s' "${balance_user_json}" | json_field '["id"]')"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d '{"amount":1,"kind":"conformance_credit","description":"conformance balance concurrency"}' \
+  "${base_url}/api/marketplace/users/${tmp_balance_user_id}/balance" >/dev/null
+curl -fsS -c "${user_cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${balance_user}\",\"password\":\"${balance_pass}\"}" \
+  "${base_url}/api/marketplace/auth/login" >/dev/null
+balance_key_json="$(curl -fsS -b "${user_cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-balance-concurrency-key\",\"model_allowlist\":[\"${balance_model}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
+  "${base_url}/api/marketplace/keys")"
+tmp_balance_key_id="$(printf '%s' "${balance_key_json}" | json_field '["id"]')"
+balance_key="$(printf '%s' "${balance_key_json}" | json_field '["key_value"]')"
+balance_status_a="$(mktemp)"
+balance_status_b="$(mktemp)"
+balance_body_a="$(mktemp)"
+balance_body_b="$(mktemp)"
+(curl -sS -o "${balance_body_a}" -w '%{http_code}' -H "Authorization: Bearer ${balance_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${balance_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":1}" \
+  "${base_url}/v1/chat/completions" > "${balance_status_a}") &
+balance_pid_a=$!
+sleep 0.05
+(curl -sS -o "${balance_body_b}" -w '%{http_code}' -H "Authorization: Bearer ${balance_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${balance_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":1}" \
+  "${base_url}/v1/chat/completions" > "${balance_status_b}") &
+balance_pid_b=$!
+wait "${balance_pid_a}"
+wait "${balance_pid_b}"
+python3 - "${balance_status_a}" "${balance_status_b}" <<'PY'
+import sys
+statuses=[open(sys.argv[1]).read().strip(), open(sys.argv[2]).read().strip()]
+if sorted(statuses) != ["200", "402"]:
+    raise SystemExit(f"FAIL balance concurrency status: {statuses}, want one 200 and one 402")
+PY
+balance_counts_file="$(mktemp)"
+curl -fsS "http://127.0.0.1:${mock_port}/__counts" > "${balance_counts_file}"
+python3 - "${balance_counts_file}" <<'PY'
+import json,sys
+data=json.load(open(sys.argv[1]))
+count=int(data.get("conformance-balance", 0))
+if count != 1:
+    raise SystemExit(f"FAIL balance concurrency upstream count: {count}, want 1")
+PY
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/users" | BALANCE_USER_ID="${tmp_balance_user_id}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); user=next(x for x in data if x["id"]==os.environ["BALANCE_USER_ID"]); assert float(user.get("balance", 0)) >= -0.000001, user'
+rm -f "${balance_status_a}" "${balance_status_b}" "${balance_body_a}" "${balance_body_b}" "${balance_counts_file}"
 
 group_suffix="$(date +%s)"
 group_model="conformance-group-${group_suffix}"

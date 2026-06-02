@@ -80,6 +80,7 @@
 
 - [x] 免费模型不要求正余额。
 - [x] 收费模型正余额检查。
+- [x] 余额并发预扣一致性测试：两个并发收费请求在余额只够一次时只允许一次进入 fake upstream，另一次网关侧 402，用户余额不为负。
 - [x] 失败上游预扣退款 smoke。
 - [x] unlimited model quota deduct consistency 单元测试。
 - [x] usage/bill 基础写入。
@@ -116,4 +117,4 @@ Batch D：端点矩阵和 Adapter。
 
 下一步：
 
-- Batch E：继续补显式并发余额 conformance、账单 CSV 脱敏、充值/兑换码端到端。
+- Batch E：继续补账单 CSV 脱敏、充值/兑换码端到端。
