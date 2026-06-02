@@ -1537,6 +1537,11 @@ func TestMarketplaceProviderAdapterConvertsChatRequests(t *testing.T) {
 	if err != nil || path != "/v1beta/models/gemini-1.5-pro:generateContent" || !strings.Contains(string(out), `"contents"`) {
 		t.Fatalf("gemini conversion path=%s body=%s err=%v", path, string(out), err)
 	}
+	streamBody := []byte(`{"model":"gemini-public","messages":[{"role":"user","content":"hello"}],"max_tokens":8,"stream":true}`)
+	path, out, err = gemini.ConvertRequest("/v1/chat/completions", streamBody, "gemini-1.5-pro")
+	if err != nil || path != "/v1beta/models/gemini-1.5-pro:streamGenerateContent?alt=sse" || !strings.Contains(string(out), `"contents"`) {
+		t.Fatalf("gemini stream conversion path=%s body=%s err=%v", path, string(out), err)
+	}
 	ollama := marketplaceAdapterForProvider("ollama")
 	path, out, err = ollama.ConvertRequest("/v1/chat/completions", body, "llama3")
 	if err != nil || path != "/api/chat" || !strings.Contains(string(out), `"model":"llama3"`) || !strings.Contains(string(out), `"messages"`) {

@@ -399,6 +399,17 @@ func TestConvertClaudeStreamEventToOpenAIChunk(t *testing.T) {
 	}
 }
 
+func TestConvertGeminiStreamLineToOpenAIChunk(t *testing.T) {
+	chunk, ok := geminiStreamLineToOpenAIChunk([]byte(`data: {"candidates":[{"content":{"parts":[{"text":"好"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":2,"totalTokenCount":5}}`), "gemini-public")
+	if !ok || !strings.Contains(string(chunk), `"delta":{"content":"好"}`) || !strings.Contains(string(chunk), `"model":"gemini-public"`) {
+		t.Fatalf("chunk ok=%v body=%s", ok, string(chunk))
+	}
+	chunk, ok = geminiStreamLineToOpenAIChunk([]byte(`data: {"candidates":[{"finishReason":"MAX_TOKENS"}]}`), "gemini-public")
+	if !ok || !strings.Contains(string(chunk), `"finish_reason":"length"`) {
+		t.Fatalf("finish chunk ok=%v body=%s", ok, string(chunk))
+	}
+}
+
 func TestOpenAIRequestWantsStream(t *testing.T) {
 	if !openAIRequestWantsStream([]byte(`{"stream":true}`)) {
 		t.Fatalf("expected stream")
