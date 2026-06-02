@@ -102,7 +102,7 @@
 - [x] request logs 普通用户只能查自己。
 - [x] key list 不返回完整 key。
 - [x] 常见 secret redaction helper 单元测试。
-- [ ] audit logs 对 channel key/header override/param override 脱敏端到端待补。
+- [x] audit logs 对 channel key/header override/param override 脱敏端到端；独立 Marketplace 自动初始化 `audit_events`，前端审计页读取 `/api/marketplace/audit-events`。
 - [ ] CSV 导出脱敏待补。
 - [ ] request logs 时间范围筛选待补。
 
@@ -120,8 +120,8 @@
 
 ## 下一批执行
 
-已完成：注册开关、邀请码必填/次数、默认用户组/余额、禁用用户、禁用 key、过期 key、IP allowlist、key model_allowlist、用户组 channel/model allowlist、用户组倍率、用户组 RPM/TPM、风控 IP 黑名单/敏感词、失败封禁、渠道编辑保密、多 key 状态保存、单 key 自动禁用、ability 禁用/恢复、Batch E 计费/账单/充值、Batch F Playground traceability 和静态缓存修复、T35 批量导入导出 / 批量操作。
+已完成：注册开关、邀请码必填/次数、默认用户组/余额、禁用用户、禁用 key、过期 key、IP allowlist、key model_allowlist、用户组 channel/model allowlist、用户组倍率、用户组 RPM/TPM、风控 IP 黑名单/敏感词、失败封禁、渠道编辑保密、多 key 状态保存、单 key 自动禁用、ability 禁用/恢复、Batch E 计费/账单/充值、Batch F Playground traceability 和静态缓存修复、T35 批量导入导出 / 批量操作、T28 审计日志脱敏端到端。
 
 下一步：
 
-- 继续 T28 审计日志脱敏端到端，或 T27 request logs 时间范围筛选。
+- 继续 T27 request logs 时间范围筛选。
