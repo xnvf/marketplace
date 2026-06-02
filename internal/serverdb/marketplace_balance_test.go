@@ -27,3 +27,28 @@ func TestMarketplaceBalanceStoreMethodContract(t *testing.T) {
 		t.Fatalf("store balance method contract missing")
 	}
 }
+
+func TestMarketplaceBalanceTotalDeltasDoNotTreatRefundAsRecharge(t *testing.T) {
+	cases := []struct {
+		name         string
+		kind         string
+		amount       float64
+		wantRecharge float64
+		wantSpent    float64
+	}{
+		{name: "manual recharge", kind: "recharge", amount: 100, wantRecharge: 100},
+		{name: "redeem credit", kind: "redeem", amount: 20, wantRecharge: 20},
+		{name: "admin positive adjust", kind: "adjust", amount: 5, wantRecharge: 5},
+		{name: "precharge refund", kind: "refund", amount: 0.37, wantRecharge: 0},
+		{name: "settlement refund", kind: "settle_refund", amount: 0.12, wantRecharge: 0},
+		{name: "negative adjust is spend", kind: "adjust", amount: -1.5, wantSpent: 1.5},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			recharge, spent := marketplaceBalanceTotalDeltas(tt.kind, tt.amount)
+			if recharge != tt.wantRecharge || spent != tt.wantSpent {
+				t.Fatalf("deltas = recharge %.4f spent %.4f, want %.4f %.4f", recharge, spent, tt.wantRecharge, tt.wantSpent)
+			}
+		})
+	}
+}
