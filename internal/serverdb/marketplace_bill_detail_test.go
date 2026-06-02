@@ -2,6 +2,7 @@ package serverdb
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"marketplace/internal/shared"
@@ -18,5 +19,15 @@ func TestMarketplaceBillDetailStoreMethodContract(t *testing.T) {
 	var list func(*Store, context.Context, string, int, int) ([]shared.MarketplaceBillDetail, error) = (*Store).ListMarketplaceBillDetails
 	if list == nil {
 		t.Fatalf("store bill detail method missing")
+	}
+}
+
+func TestMarketplaceBillDetailProfitAggregationSQL(t *testing.T) {
+	query := marketplaceBillDetailsSelectSQL()
+	if !strings.Contains(query, "COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0)") {
+		t.Fatalf("bill detail profit should be derived from revenue-cost, query=%s", query)
+	}
+	if strings.Contains(query, "SUM(u.profit)") {
+		t.Fatalf("bill detail profit should not trust stored profit column, query=%s", query)
 	}
 }

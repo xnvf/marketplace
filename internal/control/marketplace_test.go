@@ -1716,14 +1716,14 @@ func TestNormalizeParamOverrideDropsSensitiveFieldsAndRedactsValues(t *testing.T
 
 func TestMarketplaceBillDetailsCSVRedactsDefensively(t *testing.T) {
 	items := []shared.MarketplaceBillDetail{{
-		Date: "2026-05-30", UserID: "u-1", Username: "alice", KeyID: "cqy_svc_95d81fff6ef220915343a0a7", Model: "gpt-4o", ChannelID: "sk-secretsecret",
+		Date: "2026-05-30", UserID: "mktu-95d81fff6ef2", Username: "alice", KeyID: "cqy_svc_95d81fff6ef220915343a0a7", Model: "gpt-4o", ChannelID: "mktc-95d81fff6ef2",
 		Requests: 1, TotalTokens: 10,
 	}}
 	csvText, err := marketplaceBillDetailsCSV(items)
 	if err != nil {
 		t.Fatalf("csv: %v", err)
 	}
-	for _, leaked := range []string{"cqy_svc_95d81fff6ef220915343a0a7", "sk-secretsecret"} {
+	for _, leaked := range []string{"mktu-95d81fff6ef2", "cqy_svc_95d81fff6ef220915343a0a7", "mktc-95d81fff6ef2"} {
 		if strings.Contains(csvText, leaked) {
 			t.Fatalf("csv leaked secret in %s", csvText)
 		}
