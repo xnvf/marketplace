@@ -5520,9 +5520,13 @@ func (s *Server) handleMarketplacePlaygroundRun(w http.ResponseWriter, r *http.R
 		writeErr(w, http.StatusBadRequest, "model and prompt required")
 		return
 	}
-	key, err := s.marketplacePlaygroundKey(r.Context(), ss.UserID)
+	key, err := s.marketplacePlaygroundKey(r.Context(), ss.UserID, req.KeyID)
 	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !key.Enabled {
+		writeErr(w, http.StatusForbidden, "所选密钥已禁用")
 		return
 	}
 	if !isMarketplaceToken(key.KeyValue) {
@@ -5563,6 +5567,8 @@ func (s *Server) handleMarketplacePlaygroundRun(w http.ResponseWriter, r *http.R
 	result := marketplacePlaygroundResult{
 		Model:             req.Model,
 		Content:           content,
+		KeyID:             key.ID,
+		KeyName:           key.Name,
 		RequestID:         rec.Header().Get("X-Request-Id"),
 		UpstreamRequestID: firstNonEmpty(rec.Header().Get("X-Cqyd-Upstream-Request-Id"), proxyReq.Header.Get("X-Cqyd-Upstream-Request-Id")),
 		ElapsedMs:         elapsed,
@@ -5583,6 +5589,7 @@ func (s *Server) handleMarketplacePlaygroundRun(w http.ResponseWriter, r *http.R
 			result.TotalTokens = row.TotalTokens
 			result.TotalCost = row.TotalCost
 			result.TotalRevenue = row.TotalRevenue
+			result.Spend = row.TotalRevenue
 			break
 		}
 	}
@@ -5612,7 +5619,14 @@ func (r *marketplacePlaygroundRecorder) Write(p []byte) (int, error) {
 
 func (r *marketplacePlaygroundRecorder) Flush() {}
 
-func (s *Server) marketplacePlaygroundKey(ctx context.Context, userID string) (shared.MarketplaceKey, error) {
+func (s *Server) marketplacePlaygroundKey(ctx context.Context, userID, keyID string) (shared.MarketplaceKey, error) {
+	if strings.TrimSpace(keyID) != "" {
+		key, err := s.store.GetMarketplaceKey(ctx, strings.TrimSpace(keyID), userID)
+		if err != nil {
+			return shared.MarketplaceKey{}, fmt.Errorf("所选密钥不存在或不属于当前用户")
+		}
+		return key, nil
+	}
 	const playgroundKeyName = "模型体验默认密钥"
 	keys, err := s.store.ListMarketplaceKeys(ctx, userID)
 	if err != nil {

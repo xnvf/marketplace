@@ -272,6 +272,7 @@ func isMarketplaceSensitiveField(field string) bool {
 
 type marketplacePlaygroundRequest struct {
 	Model        string  `json:"model"`
+	KeyID        string  `json:"key_id,omitempty"`
 	SystemPrompt string  `json:"system_prompt"`
 	Prompt       string  `json:"prompt"`
 	Temperature  float64 `json:"temperature"`
@@ -288,6 +289,8 @@ type marketplaceRechargeOrderCreateRequest struct {
 type marketplacePlaygroundResult struct {
 	Model             string  `json:"model"`
 	Content           string  `json:"content"`
+	KeyID             string  `json:"key_id,omitempty"`
+	KeyName           string  `json:"key_name,omitempty"`
 	RequestID         string  `json:"request_id,omitempty"`
 	UpstreamRequestID string  `json:"upstream_request_id,omitempty"`
 	ChannelID         string  `json:"channel_id"`
@@ -296,6 +299,7 @@ type marketplacePlaygroundResult struct {
 	PromptTokens      int     `json:"prompt_tokens"`
 	CompletionTokens  int     `json:"completion_tokens"`
 	TotalTokens       int     `json:"total_tokens"`
+	Spend             float64 `json:"spend"`
 	TotalCost         float64 `json:"total_cost"`
 	TotalRevenue      float64 `json:"total_revenue"`
 	Stream            bool    `json:"stream"`
