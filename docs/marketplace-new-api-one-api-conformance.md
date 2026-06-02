@@ -104,7 +104,7 @@
 - [x] key list 不返回完整 key。
 - [x] 常见 secret redaction helper 单元测试。
 - [x] audit logs 对 channel key/header override/param override 脱敏端到端；独立 Marketplace 自动初始化 `audit_events`，前端审计页读取 `/api/marketplace/audit-events`。
-- [ ] CSV 导出脱敏待补。
+- [x] CSV 导出脱敏接口级 conformance：账单明细 CSV 不导出完整 user/key/channel 长内部 ID。
 - [x] request logs 时间范围筛选。
 
 ### Frontend / Product
@@ -125,4 +125,4 @@
 
 下一步：
 
-- 继续 CSV 导出脱敏和 index.html feature 拆分。
+- 继续 index.html feature 拆分。

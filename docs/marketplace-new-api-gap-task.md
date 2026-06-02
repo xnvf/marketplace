@@ -129,4 +129,4 @@ MARKETPLACE_TEST_MODEL='qwen3-4b' \
 
 ## 下一步领取
 
-Batch F 已完成 T31、T32、T33；T35 批量导入导出 / 批量操作已完成；T28 审计日志脱敏端到端已完成；T27 请求日志时间范围筛选已完成。下一步继续 CSV 导出脱敏和 index.html feature 拆分。
+Batch F 已完成 T31、T32、T33；T35 批量导入导出 / 批量操作已完成；T28 审计日志脱敏端到端已完成；T27 请求日志时间范围筛选已完成；CSV 导出脱敏接口级 conformance 已完成。下一步继续 index.html feature 拆分。
