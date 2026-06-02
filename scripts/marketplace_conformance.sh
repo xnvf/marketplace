@@ -33,6 +33,12 @@ tmp_expired_key_id=""
 tmp_ip_key_id=""
 tmp_allow_key_id=""
 tmp_user_id=""
+tmp_group_key_ids=""
+tmp_group_user_ids=""
+tmp_group_ids=""
+tmp_group_channel_ids=""
+tmp_group_model_ids=""
+group_cookie_file="$(mktemp)"
 
 cleanup() {
   if [[ -n "${tmp_quota_id}" ]]; then
@@ -103,11 +109,37 @@ cleanup() {
   if [[ -n "${tmp_user_id}" ]]; then
     curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/users/${tmp_user_id}" >/dev/null || true
   fi
+  if [[ -n "${tmp_group_key_ids}" ]]; then
+    for key_id in ${tmp_group_key_ids}; do
+      curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${key_id}" >/dev/null || true
+    done
+  fi
+  if [[ -n "${tmp_group_user_ids}" ]]; then
+    for user_id in ${tmp_group_user_ids}; do
+      curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/users/${user_id}" >/dev/null || true
+    done
+  fi
+  if [[ -n "${tmp_group_ids}" ]]; then
+    for group_id in ${tmp_group_ids}; do
+      curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/user-groups/${group_id}" >/dev/null || true
+    done
+  fi
+  if [[ -n "${tmp_group_channel_ids}" ]]; then
+    for channel_id in ${tmp_group_channel_ids}; do
+      curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${channel_id}" >/dev/null || true
+    done
+  fi
+  if [[ -n "${tmp_group_model_ids}" ]]; then
+    for model_id in ${tmp_group_model_ids}; do
+      curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${model_id}" >/dev/null || true
+    done
+  fi
   if [[ -n "${mock_server_pid}" ]]; then
     kill "${mock_server_pid}" >/dev/null 2>&1 || true
   fi
   rm -f "${cookie_file}"
   rm -f "${user_cookie_file}"
+  rm -f "${group_cookie_file}"
   rm -f "${mock_server_file}"
   rm -f "${mock_server_log}"
 }
@@ -464,6 +496,119 @@ if [[ -z "${mock_port}" ]]; then
   echo "FAIL mock upstream did not start" >&2
   exit 1
 fi
+
+group_suffix="$(date +%s)"
+group_model="conformance-group-${group_suffix}"
+group_bad_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-group-blocked\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-bad\",\"models\":[\"${group_model}\"],\"model_mapping\":{\"${group_model}\":\"conformance-multikey\"},\"weight\":1,\"priority\":240,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+group_good_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-group-allowed\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_key\":\"sk-good\",\"models\":[\"${group_model}\"],\"model_mapping\":{\"${group_model}\":\"conformance-multikey\"},\"weight\":1,\"priority\":230,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+group_bad_channel_id="$(printf '%s' "${group_bad_channel_json}" | json_field '["id"]')"
+group_good_channel_id="$(printf '%s' "${group_good_channel_json}" | json_field '["id"]')"
+tmp_group_channel_ids="${tmp_group_channel_ids} ${group_bad_channel_id} ${group_good_channel_id}"
+group_models_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"models\":[\"${group_model}\"],\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":1,\"output_price_per_1k\":1,\"input_cost_per_1k\":0.25,\"output_cost_per_1k\":0.25}" \
+  "${base_url}/api/marketplace/models/import")"
+group_model_id="$(printf '%s' "${group_models_json}" | json_model_id "${group_model}")"
+tmp_group_model_ids="${tmp_group_model_ids} ${group_model_id}"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${group_model_id}\",\"name\":\"${group_model}\",\"display_name\":\"${group_model}\",\"upstream_model_name\":\"conformance-multikey\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":1,\"output_price_per_1k\":1,\"input_cost_per_1k\":0.25,\"output_cost_per_1k\":0.25,\"supports_stream\":true,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+
+group_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance group policy ${group_suffix}\",\"description\":\"group policy conformance\",\"price_ratio\":2,\"model_allowlist\":[\"${group_model}\"],\"channel_allowlist\":[\"${group_good_channel_id}\"],\"rate_limit_per_min\":60,\"tpm\":60000,\"default_balance\":5,\"enabled\":true}" \
+  "${base_url}/api/marketplace/user-groups")"
+group_id="$(printf '%s' "${group_json}" | json_field '["id"]')"
+tmp_group_ids="${tmp_group_ids} ${group_id}"
+group_user="conformance-group-user-${group_suffix}"
+group_pass="conformance-group-pass-${group_suffix}"
+group_user_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${group_user}\",\"password\":\"${group_pass}\",\"display_name\":\"Conformance Group User\",\"group_id\":\"${group_id}\"}" \
+  "${base_url}/api/marketplace/users")"
+group_user_id="$(printf '%s' "${group_user_json}" | json_field '["id"]')"
+tmp_group_user_ids="${tmp_group_user_ids} ${group_user_id}"
+curl -fsS -c "${group_cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${group_user}\",\"password\":\"${group_pass}\"}" \
+  "${base_url}/api/marketplace/auth/login" >/dev/null
+group_key_json="$(curl -fsS -b "${group_cookie_file}" -H 'Content-Type: application/json' \
+  -d '{"name":"conformance-group-key","token_quota":1000000,"rate_limit_per_min":60,"tpm":60000}' \
+  "${base_url}/api/marketplace/keys")"
+group_key_id="$(printf '%s' "${group_key_json}" | json_field '["id"]')"
+group_key="$(printf '%s' "${group_key_json}" | json_field '["key_value"]')"
+tmp_group_key_ids="${tmp_group_key_ids} ${group_key_id}"
+
+group_models_visible="$(curl -fsS -H "Authorization: Bearer ${group_key}" "${base_url}/v1/models")"
+echo "${group_models_visible}" | GROUP_MODEL="${group_model}" LIVE_MODEL="${model_name}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); ids=[x.get("id","") for x in data.get("data",[])]; assert os.environ["GROUP_MODEL"] in ids, data; assert os.environ["LIVE_MODEL"] not in ids, ids'
+group_block_status="$(curl -sS -o /tmp/mkt-group-model-block.json -w '%{http_code}' -H "Authorization: Bearer ${group_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${model_name}\",\"messages\":[{\"role\":\"user\",\"content\":\"x\"}],\"max_tokens\":1}" \
+  "${base_url}/v1/chat/completions")"
+require_status "403" "${group_block_status}" "user group model allowlist rejected"
+grep -q 'model not allowed by user group' /tmp/mkt-group-model-block.json
+group_chat_json="$(curl -fsS -H "Authorization: Bearer ${group_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${group_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"ok\"}],\"max_tokens\":1}" \
+  "${base_url}/v1/chat/completions")"
+echo "${group_chat_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"] and data["usage"]["total_tokens"] == 2, data'
+curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/usage?user_id=${group_user_id}" | GROUP_MODEL="${group_model}" GOOD_CHANNEL="${group_good_channel_id}" python3 -c 'import json,os,sys; data=json.load(sys.stdin); rows=[x for x in data if x.get("model")==os.environ["GROUP_MODEL"]]; assert rows, data; row=rows[0]; assert row.get("channel_id")==os.environ["GOOD_CHANNEL"], row; assert abs(float(row.get("total_revenue",0))-0.004) < 0.000001, row'
+
+rpm_group_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance group rpm ${group_suffix}\",\"price_ratio\":1,\"model_allowlist\":[\"${group_model}\"],\"channel_allowlist\":[\"${group_good_channel_id}\"],\"rate_limit_per_min\":1,\"tpm\":60000,\"default_balance\":5,\"enabled\":true}" \
+  "${base_url}/api/marketplace/user-groups")"
+rpm_group_id="$(printf '%s' "${rpm_group_json}" | json_field '["id"]')"
+tmp_group_ids="${tmp_group_ids} ${rpm_group_id}"
+rpm_user="conformance-rpm-user-${group_suffix}"
+rpm_pass="conformance-rpm-pass-${group_suffix}"
+rpm_user_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${rpm_user}\",\"password\":\"${rpm_pass}\",\"display_name\":\"Conformance RPM User\",\"group_id\":\"${rpm_group_id}\"}" \
+  "${base_url}/api/marketplace/users")"
+rpm_user_id="$(printf '%s' "${rpm_user_json}" | json_field '["id"]')"
+tmp_group_user_ids="${tmp_group_user_ids} ${rpm_user_id}"
+curl -fsS -c "${group_cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${rpm_user}\",\"password\":\"${rpm_pass}\"}" \
+  "${base_url}/api/marketplace/auth/login" >/dev/null
+rpm_key_json="$(curl -fsS -b "${group_cookie_file}" -H 'Content-Type: application/json' \
+  -d '{"name":"conformance-rpm-key","token_quota":1000000,"rate_limit_per_min":60,"tpm":60000}' \
+  "${base_url}/api/marketplace/keys")"
+rpm_key_id="$(printf '%s' "${rpm_key_json}" | json_field '["id"]')"
+rpm_key="$(printf '%s' "${rpm_key_json}" | json_field '["key_value"]')"
+tmp_group_key_ids="${tmp_group_key_ids} ${rpm_key_id}"
+curl -fsS -H "Authorization: Bearer ${rpm_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${group_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"one\"}],\"max_tokens\":1}" \
+  "${base_url}/v1/chat/completions" >/dev/null
+rpm_status="$(curl -sS -o /tmp/mkt-group-rpm.json -w '%{http_code}' -H "Authorization: Bearer ${rpm_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${group_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"two\"}],\"max_tokens\":1}" \
+  "${base_url}/v1/chat/completions")"
+require_status "429" "${rpm_status}" "user group rpm rejected"
+grep -q 'rate limit exceeded' /tmp/mkt-group-rpm.json
+
+tpm_group_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance group tpm ${group_suffix}\",\"price_ratio\":1,\"model_allowlist\":[\"${group_model}\"],\"channel_allowlist\":[\"${group_good_channel_id}\"],\"rate_limit_per_min\":60,\"tpm\":1,\"default_balance\":5,\"enabled\":true}" \
+  "${base_url}/api/marketplace/user-groups")"
+tpm_group_id="$(printf '%s' "${tpm_group_json}" | json_field '["id"]')"
+tmp_group_ids="${tmp_group_ids} ${tpm_group_id}"
+tpm_user="conformance-tpm-user-${group_suffix}"
+tpm_pass="conformance-tpm-pass-${group_suffix}"
+tpm_user_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${tpm_user}\",\"password\":\"${tpm_pass}\",\"display_name\":\"Conformance TPM User\",\"group_id\":\"${tpm_group_id}\"}" \
+  "${base_url}/api/marketplace/users")"
+tpm_user_id="$(printf '%s' "${tpm_user_json}" | json_field '["id"]')"
+tmp_group_user_ids="${tmp_group_user_ids} ${tpm_user_id}"
+curl -fsS -c "${group_cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"${tpm_user}\",\"password\":\"${tpm_pass}\"}" \
+  "${base_url}/api/marketplace/auth/login" >/dev/null
+tpm_key_json="$(curl -fsS -b "${group_cookie_file}" -H 'Content-Type: application/json' \
+  -d '{"name":"conformance-tpm-key","token_quota":1000000,"rate_limit_per_min":60,"tpm":60000}' \
+  "${base_url}/api/marketplace/keys")"
+tpm_key_id="$(printf '%s' "${tpm_key_json}" | json_field '["id"]')"
+tpm_key="$(printf '%s' "${tpm_key_json}" | json_field '["key_value"]')"
+tmp_group_key_ids="${tmp_group_key_ids} ${tpm_key_id}"
+tpm_status="$(curl -sS -o /tmp/mkt-group-tpm.json -w '%{http_code}' -H "Authorization: Bearer ${tpm_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${group_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"this request should exceed one estimated token\"}],\"max_tokens\":8}" \
+  "${base_url}/v1/chat/completions")"
+require_status "429" "${tpm_status}" "user group tpm rejected"
+grep -q 'token rate limit exceeded' /tmp/mkt-group-tpm.json
+
 multikey_model="conformance-multikey-$(date +%s)"
 multikey_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
   -d "{\"name\":\"conformance-multikey\",\"provider_type\":\"openai\",\"base_url\":\"http://127.0.0.1:${mock_port}/v1\",\"api_keys\":[\"sk-bad\",\"sk-good\"],\"api_key_mode\":\"polling\",\"models\":[\"${multikey_model}\"],\"weight\":1,\"priority\":210,\"enabled\":true}" \
