@@ -1593,7 +1593,7 @@ func TestMarketplaceRelayCandidatesBuildsChannelsAndProviderFallback(t *testing.
 	if len(candidates) != 1 {
 		t.Fatalf("candidates = %#v", candidates)
 	}
-	if candidates[0].ChannelID != "allowed" || candidates[0].BaseURL != "https://allowed.example/v1" || candidates[0].APIKey != "sk-allowed" {
+	if candidates[0].ChannelID != "allowed" || candidates[0].ProviderID != "provider" || candidates[0].BaseURL != "https://allowed.example/v1" || candidates[0].APIKey != "sk-allowed" {
 		t.Fatalf("candidate = %#v", candidates[0])
 	}
 	if got := marketplaceCandidateUpstreamModel(candidates[0], resolved, "public-qwen"); got != "qwen-plus" {
