@@ -408,6 +408,10 @@ func TestConvertGeminiStreamLineToOpenAIChunk(t *testing.T) {
 	if !ok || !strings.Contains(string(chunk), `"finish_reason":"length"`) {
 		t.Fatalf("finish chunk ok=%v body=%s", ok, string(chunk))
 	}
+	chunk, ok = geminiStreamLineToOpenAIChunk([]byte(`data: {"candidates":[{"finishReason":"SAFETY"}]}`), "gemini-public")
+	if !ok || !strings.Contains(string(chunk), `"finish_reason":"content_filter"`) {
+		t.Fatalf("safety chunk ok=%v body=%s", ok, string(chunk))
+	}
 }
 
 func TestOpenAIRequestWantsStream(t *testing.T) {
