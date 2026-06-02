@@ -1528,6 +1528,11 @@ func TestMarketplaceProviderAdapterConvertsChatRequests(t *testing.T) {
 	if err != nil || path != "/v1beta/models/gemini-1.5-pro:generateContent" || !strings.Contains(string(out), `"contents"`) {
 		t.Fatalf("gemini conversion path=%s body=%s err=%v", path, string(out), err)
 	}
+	ollama := marketplaceAdapterForProvider("ollama")
+	path, out, err = ollama.ConvertRequest("/v1/chat/completions", body, "llama3")
+	if err != nil || path != "/api/chat" || !strings.Contains(string(out), `"model":"llama3"`) || !strings.Contains(string(out), `"messages"`) {
+		t.Fatalf("ollama conversion path=%s body=%s err=%v", path, string(out), err)
+	}
 }
 
 func TestMarketplaceProviderAdapterAppliesAuth(t *testing.T) {
@@ -1571,6 +1576,11 @@ func TestMarketplaceProviderAdapterConvertsResponses(t *testing.T) {
 	converted, ok, err = marketplaceAdapterForProvider("gemini").ConvertResponseBody("/v1beta/models/gemini-1.5-pro:generateContent", geminiRaw, "gemini-public")
 	if err != nil || !ok || !strings.Contains(string(converted), `"object":"chat.completion"`) || !strings.Contains(string(converted), `"model":"gemini-public"`) {
 		t.Fatalf("gemini response ok=%v body=%s err=%v", ok, string(converted), err)
+	}
+	ollamaRaw := []byte(`{"model":"llama3","message":{"role":"assistant","content":"你好"},"done":true,"prompt_eval_count":5,"eval_count":7}`)
+	converted, ok, err = marketplaceAdapterForProvider("ollama").ConvertResponseBody("/api/chat", ollamaRaw, "ollama-public")
+	if err != nil || !ok || !strings.Contains(string(converted), `"object":"chat.completion"`) || !strings.Contains(string(converted), `"model":"ollama-public"`) || !strings.Contains(string(converted), `"total_tokens":12`) {
+		t.Fatalf("ollama response ok=%v body=%s err=%v", ok, string(converted), err)
 	}
 	openaiRaw := []byte(`{"id":"chatcmpl-1"}`)
 	converted, ok, err = marketplaceAdapterForProvider("openai").ConvertResponseBody("/v1/chat/completions", openaiRaw, "gpt")
