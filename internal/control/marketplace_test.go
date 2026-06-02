@@ -828,6 +828,23 @@ func TestMarketplaceModelCatalogFiltersUserGroupAllowlist(t *testing.T) {
 	}
 }
 
+func TestMarketplaceModelCatalogRespectsVisibilityScope(t *testing.T) {
+	models := []shared.MarketplaceModel{
+		{Name: "public", Enabled: true, VisibilityScope: "public"},
+		{Name: "group-only", Enabled: true, VisibilityScope: "group"},
+		{Name: "private-only", Enabled: true, VisibilityScope: "private"},
+	}
+	normal := marketplaceModelsVisibleToKey(models, shared.MarketplaceKey{}, shared.MarketplaceUserGroup{})
+	if len(normal) != 1 || normal[0].Name != "public" {
+		t.Fatalf("normal user visible models = %#v", normal)
+	}
+	group := shared.MarketplaceUserGroup{ID: "grp", Enabled: true, ModelAllowlist: []string{"group-only"}}
+	groupVisible := marketplaceModelsVisibleToKey(models, shared.MarketplaceKey{}, group)
+	if len(groupVisible) != 2 || groupVisible[0].Name != "public" || groupVisible[1].Name != "group-only" {
+		t.Fatalf("group visible models = %#v", groupVisible)
+	}
+}
+
 func TestMarketplaceModelCatalogFiltersUnroutableModels(t *testing.T) {
 	models := []shared.MarketplaceModel{
 		{Name: "gpt-4o", DisplayName: "GPT-4o", Enabled: true},
