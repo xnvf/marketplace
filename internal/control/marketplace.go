@@ -824,7 +824,7 @@ func marketplaceRelayCandidates(resolved marketplaceModelMappingResolution, requ
 			ParamOverride:  ch.ParamOverride,
 			HeaderOverride: ch.HeaderOverride,
 			ChannelID:      ch.ID,
-			ProviderID:     ch.ID,
+			ProviderID:     strings.TrimSpace(model.ProviderID),
 			Mapping:        ch.ModelMapping,
 			Channel:        ch,
 			ProviderType:   ch.ProviderType,
