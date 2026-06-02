@@ -1781,3 +1781,121 @@ func TestMarketplaceBillDetailsCSVRedactsDefensively(t *testing.T) {
 		}
 	}
 }
+
+func TestMarketplaceModelExportPayloadIsPortable(t *testing.T) {
+	items := []shared.MarketplaceModel{{
+		ID:                   "mktm-internal",
+		Name:                 "qwen3",
+		DisplayName:          "Qwen 3",
+		ProviderID:           "mktp-internal",
+		RateGroupID:          "mktr-internal",
+		UpstreamModelName:    "qwen/qwen3",
+		Aliases:              []string{"qwen-latest"},
+		CapabilityTags:       []string{"chat", "tool"},
+		VisibilityScope:      "public",
+		DefaultParams:        map[string]any{"temperature": 0.2},
+		Type:                 "LLM",
+		ContextLength:        32768,
+		MaxOutputTokens:      4096,
+		SupportsFunctionCall: true,
+		SupportsStream:       true,
+		InputPricePer1K:      0.01,
+		OutputPricePer1K:     0.02,
+		InputCostPer1K:       0.003,
+		OutputCostPer1K:      0.006,
+		BillingUnit:          "token",
+		Enabled:              true,
+	}}
+
+	payload := marketplaceModelExportPayload(items, []string{"qwen3"})
+	if payload.Total != 1 || len(payload.Items) != 1 {
+		t.Fatalf("payload = %#v", payload)
+	}
+	item := payload.Items[0]
+	if item.ID != "" || item.ProviderID != "" || item.RateGroupID != "" {
+		t.Fatalf("export should not carry internal IDs: %#v", item)
+	}
+	if item.Name != "qwen3" || item.DisplayName != "Qwen 3" || item.UpstreamModelName != "qwen/qwen3" || !item.SupportsStream {
+		t.Fatalf("portable fields missing: %#v", item)
+	}
+}
+
+func TestMarketplaceChannelExportPayloadRedactsSecrets(t *testing.T) {
+	items := []shared.MarketplaceChannel{{
+		ID:                "mktc-internal",
+		Name:              "openai",
+		ProviderType:      "openai",
+		BaseURL:           "https://api.example.com/v1",
+		APIKey:            "sk-secretsecret",
+		APIKeys:           []string{"sk-a-secret", "sk-b-secret"},
+		APIKeyMode:        "polling",
+		APIKeySet:         true,
+		Models:            []string{"qwen3"},
+		ModelMapping:      map[string]string{"qwen3": "qwen/qwen3"},
+		StatusCodeMapping: map[string]int{"429": 503},
+		ParamOverride:     map[string]any{"temperature": 0.2},
+		HeaderOverride:    map[string]string{"X-Trace": "on"},
+		Tags:              []string{"prod"},
+		Remark:            "main",
+		Enabled:           true,
+		Weight:            2,
+		Priority:          100,
+	}}
+
+	payload := marketplaceChannelExportPayload(items, []string{"mktc-internal"})
+	if payload.Total != 1 || len(payload.Items) != 1 {
+		t.Fatalf("payload = %#v", payload)
+	}
+	item := payload.Items[0]
+	if item.ID != "" || item.APIKey != "" || len(item.APIKeys) != 0 {
+		t.Fatalf("export should not carry internal IDs or secrets: %#v", item)
+	}
+	if !item.APIKeySet || item.APIKeyMode != "polling" || item.ModelMapping["qwen3"] != "qwen/qwen3" || item.StatusCodeMapping["429"] != 503 {
+		t.Fatalf("portable channel fields missing: %#v", item)
+	}
+	body, _ := json.Marshal(payload)
+	for _, leaked := range []string{"sk-secretsecret", "sk-a-secret", "sk-b-secret", "mktc-internal"} {
+		if strings.Contains(string(body), leaked) {
+			t.Fatalf("channel export leaked %q in %s", leaked, string(body))
+		}
+	}
+}
+
+func TestMarketplaceChannelImportPayloadNormalizesChannels(t *testing.T) {
+	req := marketplaceChannelImportRequest{Channels: []shared.MarketplaceChannel{{
+		ID:                "mktc-source",
+		Name:              " imported ",
+		ProviderType:      "OpenAI",
+		BaseURL:           "https://api.example.com/v1/",
+		APIKey:            "sk-import",
+		APIKeys:           []string{"sk-import", "sk-import-2"},
+		APIKeyMode:        "polling",
+		Models:            []string{" qwen3 ", "qwen3"},
+		ModelMapping:      map[string]string{" qwen3 ": " qwen/qwen3 "},
+		StatusCodeMapping: map[string]int{" 429 ": 503},
+		ParamOverride:     map[string]any{"temperature": 0.2},
+		HeaderOverride:    map[string]string{"X-Trace": " on "},
+		Tags:              []string{" prod "},
+		Remark:            " copied ",
+		Weight:            5,
+		Priority:          10,
+	}}}
+
+	items, err := buildMarketplaceChannelsForImport(req)
+	if err != nil {
+		t.Fatalf("build import: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("items = %#v", items)
+	}
+	ch := items[0]
+	if ch.ID != "" || ch.Name != "imported" || ch.ProviderType != "openai" || ch.BaseURL != "https://api.example.com/v1" {
+		t.Fatalf("basic import normalization failed: %#v", ch)
+	}
+	if !ch.Enabled || ch.HealthStatus == "" || ch.Models[0] != "qwen3" || ch.ModelMapping["qwen3"] != "qwen/qwen3" {
+		t.Fatalf("runtime import fields failed: %#v", ch)
+	}
+	if ch.APIKey != "sk-import" || len(ch.APIKeys) != 2 || ch.APIKeyMode != "polling" || ch.ChannelInfo.MultiKeySize != 2 {
+		t.Fatalf("key import fields failed: %#v", ch)
+	}
+}
