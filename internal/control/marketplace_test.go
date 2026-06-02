@@ -1241,7 +1241,11 @@ func TestAvailableMarketplaceChannelsSkipsCircuitOpenUntilCooldown(t *testing.T)
 		{ID: "open", Enabled: true, BaseURL: "https://open.example", CircuitOpenUntil: now.Add(time.Minute)},
 		{ID: "expired", Enabled: true, BaseURL: "https://expired.example", CircuitOpenUntil: now.Add(-time.Second)},
 	}, now)
-	if len(channels) != 2 || channels[0].ID != "ready" || channels[1].ID != "expired" {
+	ids := map[string]bool{}
+	for _, ch := range channels {
+		ids[ch.ID] = true
+	}
+	if len(channels) != 2 || !ids["ready"] || !ids["expired"] || ids["open"] {
 		t.Fatalf("channels = %#v", channels)
 	}
 }

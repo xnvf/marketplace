@@ -25,6 +25,9 @@ tmp_multikey_model_id=""
 tmp_matrix_key_id=""
 tmp_matrix_channel_id=""
 tmp_matrix_model_ids=""
+tmp_provider_key_id=""
+tmp_provider_channel_ids=""
+tmp_provider_model_ids=""
 tmp_user_id=""
 
 cleanup() {
@@ -65,6 +68,19 @@ cleanup() {
   fi
   if [[ -n "${tmp_matrix_model_ids}" ]]; then
     for model_id in ${tmp_matrix_model_ids}; do
+      curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${model_id}" >/dev/null || true
+    done
+  fi
+  if [[ -n "${tmp_provider_key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${tmp_provider_key_id}" >/dev/null || true
+  fi
+  if [[ -n "${tmp_provider_channel_ids}" ]]; then
+    for channel_id in ${tmp_provider_channel_ids}; do
+      curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${channel_id}" >/dev/null || true
+    done
+  fi
+  if [[ -n "${tmp_provider_model_ids}" ]]; then
+    for model_id in ${tmp_provider_model_ids}; do
       curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${model_id}" >/dev/null || true
     done
   fi
@@ -243,6 +259,7 @@ PY
 cat > "${mock_server_file}" <<'PY'
 import json
 import sys
+from urllib.parse import parse_qs, urlparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 class Handler(BaseHTTPRequestHandler):
@@ -267,12 +284,48 @@ class Handler(BaseHTTPRequestHandler):
                 {"id":"conformance-rerank","object":"model"}
             ]})
             return
+        parsed = urlparse(self.path)
+        if parsed.path.rstrip("/") == "/v1beta/models":
+            if parse_qs(parsed.query).get("key", [""])[0] != "gemini-fake-key":
+                self._json(401, {"error":{"message":"missing gemini key"}})
+                return
+            self._json(200, {"models":[{"name":"models/conformance-gemini"}]})
+            return
+        if self.path.rstrip("/") == "/api/tags":
+            self._json(200, {"models":[{"name":"conformance-ollama"}]})
+            return
+        if self.path.rstrip("/") == "/anthropic/v1/models":
+            if self.headers.get("x-api-key") != "anthropic-fake-key":
+                self._json(401, {"error":{"message":"missing anthropic key"}})
+                return
+            self._json(200, {"data":[{"id":"conformance-claude"}]})
+            return
         self._json(404, {"error":{"message":"not found"}})
 
     def do_POST(self):
         auth = self.headers.get("Authorization", "")
         length = int(self.headers.get("Content-Length", "0") or "0")
         body = self.rfile.read(length)
+        parsed = urlparse(self.path)
+        if parsed.path.rstrip("/") == "/anthropic/v1/messages":
+            if self.headers.get("x-api-key") != "anthropic-fake-key" or not self.headers.get("anthropic-version"):
+                self._json(401, {"error":{"message":"missing anthropic auth"}})
+                return
+            payload = json.loads(body.decode() or "{}")
+            if payload.get("model") != "conformance-claude":
+                self._json(400, {"error":{"message":"wrong anthropic model"}})
+                return
+            self._json(200, {"id":"msg_mock","model":"conformance-claude","content":[{"type":"text","text":"claude ok"}],"usage":{"input_tokens":4,"output_tokens":3},"stop_reason":"end_turn"})
+            return
+        if parsed.path.rstrip("/") == "/v1beta/models/conformance-gemini:generateContent":
+            if parse_qs(parsed.query).get("key", [""])[0] != "gemini-fake-key":
+                self._json(401, {"error":{"message":"missing gemini key"}})
+                return
+            self._json(200, {"candidates":[{"content":{"parts":[{"text":"gemini ok"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":6,"candidatesTokenCount":2,"totalTokenCount":8}})
+            return
+        if parsed.path.rstrip("/") == "/api/chat":
+            self._json(200, {"model":"conformance-ollama","message":{"role":"assistant","content":"ollama ok"},"done":True,"prompt_eval_count":5,"eval_count":2})
+            return
         if auth == "Bearer sk-bad":
             self._json(401, {"error":{"message":"invalid api key","type":"invalid_request_error"}})
             return
@@ -403,5 +456,72 @@ rerank_json="$(curl -fsS -H "Authorization: Bearer ${matrix_key}" -H 'Content-Ty
 echo "${rerank_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert len(data["results"]) == 2 and data["usage"]["total_tokens"] == 5, data'
 
 curl -fsS -b "${cookie_file}" "${base_url}/api/marketplace/request-logs?model=${matrix_audio}&limit=10" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert any(x.get("status_code")==200 and x.get("model") for x in data), data'
+
+provider_suffix="$(date +%s)"
+provider_claude="conformance-claude-${provider_suffix}"
+provider_gemini="conformance-gemini-${provider_suffix}"
+provider_ollama="conformance-ollama-${provider_suffix}"
+provider_models_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"models\":[\"${provider_claude}\",\"${provider_gemini}\",\"${provider_ollama}\"],\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"unit_price\":0}" \
+  "${base_url}/api/marketplace/models/import")"
+tmp_provider_model_ids="$(printf '%s' "${provider_models_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); print(" ".join(x["id"] for x in data.get("items", [])))')"
+provider_claude_id="$(printf '%s' "${provider_models_json}" | json_model_id "${provider_claude}")"
+provider_gemini_id="$(printf '%s' "${provider_models_json}" | json_model_id "${provider_gemini}")"
+provider_ollama_id="$(printf '%s' "${provider_models_json}" | json_model_id "${provider_ollama}")"
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${provider_claude_id}\",\"name\":\"${provider_claude}\",\"display_name\":\"${provider_claude}\",\"upstream_model_name\":\"conformance-claude\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"supports_stream\":true,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${provider_gemini_id}\",\"name\":\"${provider_gemini}\",\"display_name\":\"${provider_gemini}\",\"upstream_model_name\":\"conformance-gemini\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"supports_stream\":true,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' -X PUT \
+  -d "{\"id\":\"${provider_ollama_id}\",\"name\":\"${provider_ollama}\",\"display_name\":\"${provider_ollama}\",\"upstream_model_name\":\"conformance-ollama\",\"type\":\"LLM\",\"billing_unit\":\"token\",\"input_price_per_1k\":0,\"output_price_per_1k\":0,\"supports_stream\":true,\"enabled\":true}" \
+  "${base_url}/api/marketplace/models/update" >/dev/null
+
+anthropic_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-anthropic\",\"provider_type\":\"anthropic\",\"base_url\":\"http://127.0.0.1:${mock_port}/anthropic\",\"api_key\":\"anthropic-fake-key\",\"models\":[\"${provider_claude}\"],\"model_mapping\":{\"${provider_claude}\":\"conformance-claude\"},\"weight\":1,\"priority\":230,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+gemini_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-gemini\",\"provider_type\":\"gemini\",\"base_url\":\"http://127.0.0.1:${mock_port}\",\"api_key\":\"gemini-fake-key\",\"models\":[\"${provider_gemini}\"],\"model_mapping\":{\"${provider_gemini}\":\"conformance-gemini\"},\"weight\":1,\"priority\":230,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+ollama_channel_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-ollama\",\"provider_type\":\"ollama\",\"base_url\":\"http://127.0.0.1:${mock_port}\",\"api_key\":\"ollama-fake-key\",\"models\":[\"${provider_ollama}\"],\"model_mapping\":{\"${provider_ollama}\":\"conformance-ollama\"},\"weight\":1,\"priority\":230,\"enabled\":true}" \
+  "${base_url}/api/marketplace/channels")"
+anthropic_channel_id="$(printf '%s' "${anthropic_channel_json}" | json_field '["id"]')"
+gemini_channel_id="$(printf '%s' "${gemini_channel_json}" | json_field '["id"]')"
+ollama_channel_id="$(printf '%s' "${ollama_channel_json}" | json_field '["id"]')"
+tmp_provider_channel_ids="${anthropic_channel_id} ${gemini_channel_id} ${ollama_channel_id}"
+
+provider_key_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"conformance-provider-key\",\"model_allowlist\":[\"${provider_claude}\",\"${provider_gemini}\",\"${provider_ollama}\"],\"token_quota\":1000000,\"rate_limit_per_min\":60,\"tpm\":60000}" \
+  "${base_url}/api/marketplace/keys")"
+tmp_provider_key_id="$(printf '%s' "${provider_key_json}" | json_field '["id"]')"
+provider_key="$(printf '%s' "${provider_key_json}" | json_field '["key_value"]')"
+
+anthropic_fetch_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"base_url\":\"http://127.0.0.1:${mock_port}/anthropic\",\"api_key\":\"anthropic-fake-key\",\"provider_type\":\"anthropic\"}" \
+  "${base_url}/api/marketplace/channels/fetch-models")"
+echo "${anthropic_fetch_json}" | grep -q 'conformance-claude'
+gemini_fetch_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"base_url\":\"http://127.0.0.1:${mock_port}\",\"api_key\":\"gemini-fake-key\",\"provider_type\":\"gemini\"}" \
+  "${base_url}/api/marketplace/channels/fetch-models")"
+echo "${gemini_fetch_json}" | grep -q 'conformance-gemini'
+ollama_fetch_json="$(curl -fsS -b "${cookie_file}" -H 'Content-Type: application/json' \
+  -d "{\"base_url\":\"http://127.0.0.1:${mock_port}\",\"api_key\":\"ollama-fake-key\",\"provider_type\":\"ollama\"}" \
+  "${base_url}/api/marketplace/channels/fetch-models")"
+echo "${ollama_fetch_json}" | grep -q 'conformance-ollama'
+
+anthropic_json="$(curl -fsS -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${provider_claude}\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":16}" \
+  "${base_url}/v1/chat/completions")"
+echo "${anthropic_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"][0]["message"]["content"] == "claude ok" and data["usage"]["total_tokens"] == 7, data'
+gemini_json="$(curl -fsS -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${provider_gemini}\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":16}" \
+  "${base_url}/v1/chat/completions")"
+echo "${gemini_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"][0]["message"]["content"] == "gemini ok" and data["usage"]["total_tokens"] == 8, data'
+ollama_json="$(curl -fsS -H "Authorization: Bearer ${provider_key}" -H 'Content-Type: application/json' \
+  -d "{\"model\":\"${provider_ollama}\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"max_tokens\":16}" \
+  "${base_url}/v1/chat/completions")"
+echo "${ollama_json}" | python3 -c 'import json,sys; data=json.load(sys.stdin); assert data["choices"][0]["message"]["content"] == "ollama ok" and data["usage"]["total_tokens"] == 7, data'
 
 echo "marketplace conformance smoke passed: ${base_url} model=${model_name}"
