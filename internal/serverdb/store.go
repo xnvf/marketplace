@@ -4792,6 +4792,25 @@ func normalizeMarketplaceBalanceKind(kind string, amount float64) string {
 	return "adjust"
 }
 
+func marketplaceBalanceTotalDeltas(kind string, amount float64) (float64, float64) {
+	kind = normalizeMarketplaceBalanceKind(kind, amount)
+	switch kind {
+	case "recharge", "redeem":
+		if amount > 0 {
+			return amount, 0
+		}
+	case "refund", "settle_refund":
+		return 0, 0
+	}
+	if amount > 0 && kind == "adjust" {
+		return amount, 0
+	}
+	if amount < 0 {
+		return 0, -amount
+	}
+	return 0, 0
+}
+
 func (s *Store) AdjustMarketplaceUserBalance(ctx context.Context, userID string, amount float64, kind, description, operatorID string) (shared.MarketplaceBalanceTransaction, error) {
 	if strings.TrimSpace(userID) == "" {
 		return shared.MarketplaceBalanceTransaction{}, fmt.Errorf("user_id required")
@@ -4805,7 +4824,9 @@ func (s *Store) AdjustMarketplaceUserBalance(ctx context.Context, userID string,
 	}
 	defer tx.Rollback()
 
-	res, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET balance=balance+$2,total_recharged=total_recharged+CASE WHEN $2>0 THEN $2 ELSE 0 END,total_spent=total_spent+CASE WHEN $2<0 THEN -$2 ELSE 0 END WHERE id=$1 AND disabled=false`, userID, amount)
+	normalizedKind := normalizeMarketplaceBalanceKind(kind, amount)
+	rechargeDelta, spentDelta := marketplaceBalanceTotalDeltas(normalizedKind, amount)
+	res, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET balance=balance+$2,total_recharged=total_recharged+$3,total_spent=total_spent+$4 WHERE id=$1 AND disabled=false`, userID, amount, rechargeDelta, spentDelta)
 	if err != nil {
 		return shared.MarketplaceBalanceTransaction{}, err
 	}
@@ -4822,7 +4843,7 @@ func (s *Store) AdjustMarketplaceUserBalance(ctx context.Context, userID string,
 		UserID:       userID,
 		Amount:       amount,
 		BalanceAfter: balanceAfter,
-		Kind:         normalizeMarketplaceBalanceKind(kind, amount),
+		Kind:         normalizedKind,
 		Description:  strings.TrimSpace(description),
 		OperatorID:   strings.TrimSpace(operatorID),
 		CreatedAt:    time.Now().UTC(),
