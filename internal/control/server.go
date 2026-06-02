@@ -5704,6 +5704,9 @@ func (s *Server) handleMarketplaceChannelByID(w http.ResponseWriter, r *http.Req
 		if _, ok := raw["api_keys"]; !ok || len(c.APIKeys) == 0 {
 			c.APIKeys = existing.APIKeys
 		}
+		if _, ok := raw["api_key_states"]; !ok {
+			c.APIKeyStates = existing.APIKeyStates
+		}
 		if strings.TrimSpace(c.APIKeyMode) == "" {
 			c.APIKeyMode = existing.APIKeyMode
 		}
