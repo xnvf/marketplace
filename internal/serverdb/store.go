@@ -5619,7 +5619,7 @@ func (s *Store) ListMarketplaceUsagePaged(ctx context.Context, userID string, li
 	if offset < 0 {
 		offset = 0
 	}
-	q := `SELECT u.id,u.user_id,u.key_id,u.model,u.provider_id,u.channel_id,u.prompt_tokens,u.completion_tokens,u.total_tokens,u.billing_unit,u.billable_units,u.unit_cost,u.unit_revenue,u.cached_tokens,u.input_cost,u.output_cost,u.total_cost,u.input_revenue,u.output_revenue,u.total_revenue,u.profit,u.is_cached,u.created_at,COALESCE(mu.username,'') FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`
+	q := `SELECT u.id,u.user_id,u.key_id,COALESCE(mk.name,''),u.model,u.provider_id,u.channel_id,u.prompt_tokens,u.completion_tokens,u.total_tokens,u.billing_unit,u.billable_units,u.unit_cost,u.unit_revenue,u.cached_tokens,u.input_cost,u.output_cost,u.total_cost,u.input_revenue,u.output_revenue,u.total_revenue,u.profit,u.is_cached,u.created_at,COALESCE(mu.username,'') FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id LEFT JOIN marketplace_keys mk ON u.key_id=mk.id`
 	var rows *sql.Rows
 	var err error
 	if userID != "" {
@@ -5635,7 +5635,7 @@ func (s *Store) ListMarketplaceUsagePaged(ctx context.Context, userID string, li
 	for rows.Next() {
 		var u shared.MarketplaceUsage
 		var ca time.Time
-		if err := rows.Scan(&u.ID, &u.UserID, &u.KeyID, &u.Model, &u.ProviderID, &u.ChannelID, &u.PromptTokens, &u.CompletionTokens, &u.TotalTokens, &u.BillingUnit, &u.BillableUnits, &u.UnitCost, &u.UnitRevenue, &u.CachedTokens, &u.InputCost, &u.OutputCost, &u.TotalCost, &u.InputRevenue, &u.OutputRevenue, &u.TotalRevenue, &u.Profit, &u.IsCached, &ca, &u.Username); err != nil {
+		if err := rows.Scan(&u.ID, &u.UserID, &u.KeyID, &u.KeyName, &u.Model, &u.ProviderID, &u.ChannelID, &u.PromptTokens, &u.CompletionTokens, &u.TotalTokens, &u.BillingUnit, &u.BillableUnits, &u.UnitCost, &u.UnitRevenue, &u.CachedTokens, &u.InputCost, &u.OutputCost, &u.TotalCost, &u.InputRevenue, &u.OutputRevenue, &u.TotalRevenue, &u.Profit, &u.IsCached, &ca, &u.Username); err != nil {
 			return nil, err
 		}
 		u.CreatedAt = ca
@@ -6759,11 +6759,11 @@ func (s *Store) ListMarketplaceBillsPaged(ctx context.Context, userID string, ye
 func marketplaceBillDetailsSelectSQL(groupBy string) (string, string) {
 	switch strings.TrimSpace(strings.ToLower(groupBy)) {
 	case "key":
-		return `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),u.key_id,'' AS model,'' AS channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`, `usage_date,u.user_id,mu.username,u.key_id`
+		return `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),u.key_id,COALESCE(MAX(mk.name),''),'' AS model,'' AS channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id LEFT JOIN marketplace_keys mk ON u.key_id=mk.id`, `usage_date,u.user_id,mu.username,u.key_id`
 	case "model":
-		return `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),'' AS key_id,u.model,'' AS channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`, `usage_date,u.user_id,mu.username,u.model`
+		return `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),'' AS key_id,'' AS key_name,u.model,'' AS channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`, `usage_date,u.user_id,mu.username,u.model`
 	default:
-		return `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),u.key_id,u.model,u.channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id`, `usage_date,u.user_id,mu.username,u.key_id,u.model,u.channel_id`
+		return `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS usage_date,u.user_id,COALESCE(mu.username,''),u.key_id,COALESCE(MAX(mk.name),''),u.model,u.channel_id,COUNT(*) AS requests,COALESCE(SUM(u.total_tokens),0),COALESCE(SUM(u.total_cost),0),COALESCE(SUM(u.total_revenue),0),COALESCE(SUM(u.total_revenue),0)-COALESCE(SUM(u.total_cost),0) FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id LEFT JOIN marketplace_keys mk ON u.key_id=mk.id`, `usage_date,u.user_id,mu.username,u.key_id,u.model,u.channel_id`
 	}
 }
 
@@ -6813,7 +6813,7 @@ func (s *Store) ListMarketplaceBillDetailsPaged(ctx context.Context, userID stri
 	var out []shared.MarketplaceBillDetail
 	for rows.Next() {
 		var item shared.MarketplaceBillDetail
-		if err := rows.Scan(&item.Date, &item.UserID, &item.Username, &item.KeyID, &item.Model, &item.ChannelID, &item.Requests, &item.TotalTokens, &item.TotalCost, &item.TotalRevenue, &item.Profit); err != nil {
+		if err := rows.Scan(&item.Date, &item.UserID, &item.Username, &item.KeyID, &item.KeyName, &item.Model, &item.ChannelID, &item.Requests, &item.TotalTokens, &item.TotalCost, &item.TotalRevenue, &item.Profit); err != nil {
 			return nil, err
 		}
 		out = append(out, item)

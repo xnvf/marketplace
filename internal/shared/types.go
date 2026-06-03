@@ -1866,6 +1866,7 @@ type MarketplaceUsage struct {
 	ID               string    `json:"id"`
 	UserID           string    `json:"user_id"`
 	KeyID            string    `json:"key_id"`
+	KeyName          string    `json:"key_name,omitempty"`
 	Model            string    `json:"model"`
 	ProviderID       string    `json:"provider_id,omitempty"`
 	ChannelID        string    `json:"channel_id,omitempty"`
@@ -1953,6 +1954,7 @@ type MarketplaceBillDetail struct {
 	UserID       string  `json:"user_id"`
 	Username     string  `json:"username,omitempty"`
 	KeyID        string  `json:"key_id"`
+	KeyName      string  `json:"key_name,omitempty"`
 	Model        string  `json:"model"`
 	ChannelID    string  `json:"channel_id"`
 	Requests     int     `json:"requests"`
