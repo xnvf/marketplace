@@ -2,11 +2,12 @@ package control
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
-	"math/rand"
+	"math/big"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -1690,6 +1691,17 @@ func randomizeMarketplaceChannelTier(channels []shared.MarketplaceChannel) {
 	}
 }
 
+func marketplaceSecureRandInt(max int) int {
+	if max <= 1 {
+		return 0
+	}
+	n, err := rand.Int(rand.Reader, big.NewInt(int64(max)))
+	if err != nil {
+		return 0
+	}
+	return int(n.Int64())
+}
+
 func weightedMarketplaceChannelIndex(channels []shared.MarketplaceChannel) int {
 	if len(channels) <= 1 {
 		return 0
@@ -1705,7 +1717,7 @@ func weightedMarketplaceChannelIndex(channels []shared.MarketplaceChannel) int {
 	if total <= 0 {
 		return 0
 	}
-	pick := rand.Intn(total)
+	pick := marketplaceSecureRandInt(total)
 	for idx, ch := range channels {
 		weight := ch.Weight
 		if weight <= 0 {

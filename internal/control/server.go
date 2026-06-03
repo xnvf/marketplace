@@ -111,7 +111,6 @@ func NewServer(cfg config.ServerConfig) (*Server, error) {
 		if tlsErr != nil {
 			return nil, fmt.Errorf("init tls: %w", tlsErr)
 		}
-		transport.TLSClientConfig = tlsutil.InsecureClientTLS()
 	}
 	return &Server{
 		cfg: cfg,
@@ -176,7 +175,6 @@ func NewMarketplaceServer(cfg config.MarketplaceConfig) (*Server, error) {
 		if tlsErr != nil {
 			return nil, fmt.Errorf("init tls: %w", tlsErr)
 		}
-		transport.TLSClientConfig = tlsutil.InsecureClientTLS()
 	}
 	return &Server{
 		cfg: serverCfg,
@@ -1430,7 +1428,7 @@ func (s *Server) handleLoginAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if verifyPassword(payload.Password, dbUser.PasswordHash) {
-			s.auth.SetSession(w, dbUser.Username)
+			s.auth.SetSession(w, r, dbUser.Username)
 			writeJSON(w, map[string]any{"ok": true, "username": dbUser.Username, "display_name": dbUser.DisplayName})
 			return
 		}
@@ -1438,19 +1436,19 @@ func (s *Server) handleLoginAPI(w http.ResponseWriter, r *http.Request) {
 	// 2. Runtime auth fallback
 	if ru != "" && username == ru {
 		if rp != "" && payload.Password == rp {
-			s.auth.SetSession(w, ru)
+			s.auth.SetSession(w, r, ru)
 			writeJSON(w, map[string]any{"ok": true, "username": ru})
 			return
 		}
 		if rp == "" && payload.Password == s.cfg.AuthPassword {
-			s.auth.SetSession(w, ru)
+			s.auth.SetSession(w, r, ru)
 			writeJSON(w, map[string]any{"ok": true, "username": ru})
 			return
 		}
 	}
 	// 3. Config file auth fallback
 	if username != "" && username == s.cfg.AuthUsername && payload.Password == s.cfg.AuthPassword {
-		s.auth.SetSession(w, s.cfg.AuthUsername)
+		s.auth.SetSession(w, r, s.cfg.AuthUsername)
 		writeJSON(w, map[string]any{"ok": true, "username": s.cfg.AuthUsername})
 		return
 	}
@@ -1619,7 +1617,7 @@ func (s *Server) handleAdminEnvFile(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "content required", http.StatusBadRequest)
 			return
 		}
-		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -3772,7 +3770,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 			username = "oidc-user"
 		}
 		s.ensureOIDCUser(username)
-		s.auth.SetSession(w, username)
+		s.auth.SetSession(w, r, username)
 		http.Redirect(w, r, "/admin/", http.StatusFound)
 		return
 	}
@@ -3792,7 +3790,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		username = "oidc-user"
 	}
 	s.ensureOIDCUser(username)
-	s.auth.SetSession(w, username)
+	s.auth.SetSession(w, r, username)
 	http.Redirect(w, r, "/admin/", http.StatusFound)
 }
 
@@ -4457,12 +4455,23 @@ func (s *Server) mktSessionToken() string {
 	return fmt.Sprintf("%x", b)
 }
 
+func requestIsHTTPS(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if r.TLS != nil {
+		return true
+	}
+	proto := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")))
+	return proto == "https"
+}
+
 func marketplaceSessionTokenHash(token string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
 	return fmt.Sprintf("%x", sum[:])
 }
 
-func (s *Server) mktSetSession(w http.ResponseWriter, userID, username string, isAdmin bool) {
+func (s *Server) mktSetSession(w http.ResponseWriter, r *http.Request, userID, username string, isAdmin bool) {
 	token := s.mktSessionToken()
 	expires := time.Now().Add(12 * time.Hour)
 	ss := marketplaceSession{UserID: userID, Username: username, IsAdmin: isAdmin, Expires: expires}
@@ -4470,7 +4479,7 @@ func (s *Server) mktSetSession(w http.ResponseWriter, userID, username string, i
 	mktSessions.Lock()
 	mktSessions.m[token] = ss
 	mktSessions.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: "mkt_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 43200})
+	http.SetCookie(w, &http.Cookie{Name: "mkt_session", Value: token, Path: "/", HttpOnly: true, Secure: requestIsHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: 43200})
 }
 
 func (s *Server) mktGetSession(r *http.Request) (marketplaceSession, bool) {
@@ -4507,7 +4516,7 @@ func (s *Server) mktClearSession(w http.ResponseWriter, r *http.Request) {
 		mktSessions.Unlock()
 		_ = s.store.DeleteMarketplaceSession(r.Context(), marketplaceSessionTokenHash(c.Value))
 	}
-	http.SetCookie(w, &http.Cookie{Name: "mkt_session", Value: "", Path: "/", MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: "mkt_session", Value: "", Path: "/", HttpOnly: true, Secure: requestIsHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: -1})
 }
 
 func (s *Server) authMktAPI(fn http.HandlerFunc) http.HandlerFunc {
@@ -4555,7 +4564,7 @@ func (s *Server) handleMarketplaceLogin(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
-	s.mktSetSession(w, u.ID, u.Username, u.IsAdmin)
+	s.mktSetSession(w, r, u.ID, u.Username, u.IsAdmin)
 	writeJSON(w, marketplaceUserSessionPayload(u, true))
 }
 
@@ -4613,7 +4622,7 @@ func (s *Server) handleMarketplaceRegister(w http.ResponseWriter, r *http.Reques
 		_, _ = s.store.AdjustMarketplaceUserBalance(r.Context(), u.ID, settings.DefaultBalance, "register_default", "注册默认余额", "system")
 		u.Balance += settings.DefaultBalance
 	}
-	s.mktSetSession(w, u.ID, u.Username, u.IsAdmin)
+	s.mktSetSession(w, r, u.ID, u.Username, u.IsAdmin)
 	writeJSON(w, marketplaceUserSessionPayload(u, true))
 }
 

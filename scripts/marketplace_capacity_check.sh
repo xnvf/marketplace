@@ -25,6 +25,21 @@ load_env_file() {
   done < "${file}"
 }
 
+load_systemd_environment() {
+  command -v systemctl >/dev/null 2>&1 || return 0
+  systemctl is-active marketplace >/dev/null 2>&1 || return 0
+  local env_text token key value
+  env_text="$(systemctl show marketplace --property=Environment --value 2>/dev/null || true)"
+  [[ -n "${env_text}" ]] || return 0
+  for token in ${env_text}; do
+    [[ "${token}" == MARKETPLACE_*"="* ]] || continue
+    key="${token%%=*}"
+    value="${token#*=}"
+    [[ "${key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    export "${key}=${value}"
+  done
+}
+
 get_env_value() {
   local name="$1" def="$2" value=""
   value="${!name:-}"
@@ -39,6 +54,7 @@ warn() { printf 'WARN  %s\n' "$1" >&2; }
 ok() { printf 'OK    %s\n' "$1"; }
 
 load_env_file "${env_file}"
+load_systemd_environment
 
 status="$(curl -fsS "${base_url}/api/health" 2>/dev/null || true)"
 if [[ "${status}" == *'"status": "ok"'* || "${status}" == *'"status":"ok"'* ]]; then
@@ -50,9 +66,24 @@ fi
 max_open="$(get_env_value MARKETPLACE_POSTGRES_MAX_OPEN_CONNS 64)"
 max_idle="$(get_env_value MARKETPLACE_POSTGRES_MAX_IDLE_CONNS 32)"
 max_life="$(get_env_value MARKETPLACE_POSTGRES_CONN_MAX_LIFETIME_MINUTES 30)"
+upstream_idle="$(get_env_value MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS 20000)"
+upstream_idle_host="$(get_env_value MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST 10000)"
+upstream_max_host="$(get_env_value MARKETPLACE_UPSTREAM_MAX_CONNS_PER_HOST 0)"
+upstream_idle_timeout="$(get_env_value MARKETPLACE_UPSTREAM_IDLE_CONN_TIMEOUT_SECONDS 90)"
 print_kv "MARKETPLACE_POSTGRES_MAX_OPEN_CONNS" "${max_open}"
 print_kv "MARKETPLACE_POSTGRES_MAX_IDLE_CONNS" "${max_idle}"
 print_kv "MARKETPLACE_POSTGRES_CONN_MAX_LIFETIME" "${max_life} min"
+print_kv "MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS" "${upstream_idle}"
+print_kv "MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST" "${upstream_idle_host}"
+print_kv "MARKETPLACE_UPSTREAM_MAX_CONNS_PER_HOST" "${upstream_max_host}"
+print_kv "MARKETPLACE_UPSTREAM_IDLE_CONN_TIMEOUT" "${upstream_idle_timeout} sec"
+
+if [[ "${upstream_idle}" =~ ^[0-9]+$ ]] && (( upstream_idle < 20000 )); then
+  warn "MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS is below the 10k concurrency baseline of 20000"
+fi
+if [[ "${upstream_idle_host}" =~ ^[0-9]+$ ]] && (( upstream_idle_host < 10000 )); then
+  warn "MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST is below the 10k concurrency baseline of 10000"
+fi
 
 fd_limit="$(ulimit -n)"
 print_kv "shell nofile limit" "${fd_limit}"
@@ -121,4 +152,23 @@ Watch during load:
   journalctl -u marketplace -f
   docker stats cqyd-marketplace-postgres
   docker exec -it cqyd-marketplace-postgres psql -U <user> -d <db> -c "select count(*), state from pg_stat_activity group by state;"
+EOF
+
+cat <<'EOF'
+
+Recommended systemd service hardening/capacity override:
+  systemctl edit marketplace
+
+  [Service]
+  LimitNOFILE=1048576
+  TasksMax=65535
+  Environment=MARKETPLACE_POSTGRES_MAX_OPEN_CONNS=512
+  Environment=MARKETPLACE_POSTGRES_MAX_IDLE_CONNS=256
+  Environment=MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS=20000
+  Environment=MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST=10000
+  Environment=MARKETPLACE_UPSTREAM_MAX_CONNS_PER_HOST=0
+
+Then reload and restart:
+  systemctl daemon-reload
+  systemctl restart marketplace
 EOF

@@ -1,0 +1,38 @@
+package control
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestMarketplaceSecurityAuditScriptContract(t *testing.T) {
+	bodyBytes, err := os.ReadFile("../../scripts/marketplace_security_audit.sh")
+	if err != nil {
+		t.Fatalf("security audit script missing: %v", err)
+	}
+	body := string(bodyBytes)
+	for _, token := range []string{
+		"govulncheck", "gosec", "go test", "shellcheck", "node --check", "secret", "MARKETPLACE_ALLOW_PRIVATE_UPSTREAMS", "docker-compose.yml", "marketplace_security_smoke.sh", "GOTOOLCHAIN", "go1.25.11", "-severity=medium",
+	} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("security audit script missing coverage token %s", token)
+		}
+	}
+	if !strings.Contains(body, "--strict") || !strings.Contains(body, "MARKETPLACE_SECURITY_STRICT") {
+		t.Fatalf("security audit script should support strict failure mode")
+	}
+}
+
+func TestMarketplaceCapacityScriptTenKContract(t *testing.T) {
+	bodyBytes, err := os.ReadFile("../../scripts/marketplace_capacity_check.sh")
+	if err != nil {
+		t.Fatalf("capacity script missing: %v", err)
+	}
+	body := string(bodyBytes)
+	for _, token := range []string{"10000", "LimitNOFILE=1048576", "MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS", "MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST", "ulimit", "postgres max_connections"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("capacity script missing 10k readiness token %s", token)
+		}
+	}
+}

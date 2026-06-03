@@ -10,7 +10,6 @@ import (
 	"encoding/pem"
 	"math/big"
 	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"time"
@@ -100,14 +99,4 @@ func LoadOrGenerate(cfg Config) (*tls.Config, error) {
 		return nil, err
 	}
 	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
-}
-
-func InsecureClientTLS() *tls.Config {
-	return &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}
-}
-
-func InsecureTransport() *http.Transport {
-	return &http.Transport{
-		TLSClientConfig: InsecureClientTLS(),
-	}
 }

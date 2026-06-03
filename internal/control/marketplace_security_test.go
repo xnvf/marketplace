@@ -3,6 +3,7 @@ package control
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"marketplace/internal/shared"
 )
@@ -54,5 +55,23 @@ func TestValidateMarketplaceUpstreamBaseURLAllowPrivateStillValidatesURLShape(t 
 		if err := validateMarketplaceUpstreamBaseURL(raw); err == nil {
 			t.Fatalf("expected malformed/unsafe url %s to stay rejected", raw)
 		}
+	}
+}
+
+func TestMarketplaceSecureTransportPoolSettingsSupportTenKConcurrency(t *testing.T) {
+	settings := marketplaceSecureTransportPoolSettings()
+	if settings.MaxIdleConns < 20000 || settings.MaxIdleConnsPerHost < 10000 {
+		t.Fatalf("transport pool too small for 10k gateway concurrency: %#v", settings)
+	}
+	if settings.IdleConnTimeout < 60*time.Second {
+		t.Fatalf("idle timeout too low for connection reuse: %#v", settings)
+	}
+
+	t.Setenv("MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS", "30000")
+	t.Setenv("MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST", "15000")
+	t.Setenv("MARKETPLACE_UPSTREAM_IDLE_CONN_TIMEOUT_SECONDS", "120")
+	settings = marketplaceSecureTransportPoolSettings()
+	if settings.MaxIdleConns != 30000 || settings.MaxIdleConnsPerHost != 15000 || settings.IdleConnTimeout != 120*time.Second {
+		t.Fatalf("transport pool env overrides not applied: %#v", settings)
 	}
 }

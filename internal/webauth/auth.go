@@ -137,6 +137,7 @@ func (m *Manager) HandleLoginAPI(w http.ResponseWriter, r *http.Request) {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   requestIsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		Expires:  expires,
 		MaxAge:   int(m.cfg.SessionTTL.Seconds()),
@@ -163,6 +164,7 @@ func (m *Manager) HandleLogoutAPI(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   requestIsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		Expires:  time.Unix(0, 0),
 		MaxAge:   -1,
@@ -183,7 +185,7 @@ func (m *Manager) HandleSessionUser(r *http.Request) (string, bool) {
 	return m.currentUser(r)
 }
 
-func (m *Manager) SetSession(w http.ResponseWriter, username string) {
+func (m *Manager) SetSession(w http.ResponseWriter, r *http.Request, username string) {
 	m.mu.Lock()
 	token := randomSessionToken()
 	m.sessions[token] = session{Username: username, Expires: time.Now().Add(m.cfg.SessionTTL)}
@@ -193,9 +195,21 @@ func (m *Manager) SetSession(w http.ResponseWriter, username string) {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   requestIsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(m.cfg.SessionTTL / time.Second),
 	})
+}
+
+func requestIsHTTPS(r *http.Request) bool {
+	if r == nil {
+		return false
+	}
+	if r.TLS != nil {
+		return true
+	}
+	proto := strings.ToLower(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")))
+	return proto == "https"
 }
 
 func randomSessionToken() string { b := make([]byte, 16); rand.Read(b); return fmt.Sprintf("%x", b) }

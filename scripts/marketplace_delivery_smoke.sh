@@ -14,10 +14,18 @@ model_id=""
 key_id=""
 service_key=""
 cleanup() {
-  [[ -n "${key_id}" ]] && curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${key_id}" >/dev/null 2>&1 || true
-  [[ -n "${channel_id}" ]] && curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${channel_id}" >/dev/null 2>&1 || true
-  [[ -n "${model_id}" ]] && curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${model_id}" >/dev/null 2>&1 || true
-  [[ -n "${mock_pid}" ]] && kill "${mock_pid}" >/dev/null 2>&1 || true
+  if [[ -n "${key_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/keys/${key_id}" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${channel_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/channels/${channel_id}" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${model_id}" ]]; then
+    curl -fsS -b "${cookie_file}" -X DELETE "${base_url}/api/marketplace/models/${model_id}" >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${mock_pid}" ]]; then
+    kill "${mock_pid}" >/dev/null 2>&1 || true
+  fi
   rm -f "${cookie_file}" "${mock_log}"
 }
 trap cleanup EXIT

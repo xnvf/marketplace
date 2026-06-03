@@ -1704,9 +1704,9 @@ anthropic_error_status="$(curl -sS -o /tmp/mkt-anthropic-error.json -w '%{http_c
   -d "{\"model\":\"${provider_claude}\",\"messages\":[{\"role\":\"user\",\"content\":\"provider error\"}],\"max_tokens\":16}" \
   "${base_url}/v1/chat/completions")"
 require_status "400" "${anthropic_error_status}" "anthropic provider error normalized"
-python3 - <<'PYASSERT' < /tmp/mkt-anthropic-error.json
+python3 - /tmp/mkt-anthropic-error.json <<'PYASSERT'
 import json,sys
-data=json.load(sys.stdin)
+data=json.load(open(sys.argv[1]))
 err=data.get("error", {})
 assert err.get("message") == "anthropic provider error", data
 assert err.get("type") == "invalid_request_error", data
@@ -1716,9 +1716,9 @@ gemini_error_status="$(curl -sS -o /tmp/mkt-gemini-error.json -w '%{http_code}' 
   -d "{\"model\":\"${provider_gemini}\",\"messages\":[{\"role\":\"user\",\"content\":\"provider error\"}],\"max_tokens\":16}" \
   "${base_url}/v1/chat/completions")"
 require_status "400" "${gemini_error_status}" "gemini provider error normalized"
-python3 - <<'PYASSERT' < /tmp/mkt-gemini-error.json
+python3 - /tmp/mkt-gemini-error.json <<'PYASSERT'
 import json,sys
-data=json.load(sys.stdin)
+data=json.load(open(sys.argv[1]))
 err=data.get("error", {})
 assert err.get("message") == "gemini provider error", data
 assert err.get("type") == "invalid_request_error", data

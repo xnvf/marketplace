@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -91,15 +92,45 @@ var marketplaceSecureTransportState struct {
 	transport *http.Transport
 }
 
+type marketplaceTransportPoolSettings struct {
+	MaxIdleConns        int
+	MaxIdleConnsPerHost int
+	MaxConnsPerHost     int
+	IdleConnTimeout     time.Duration
+}
+
+func marketplaceSecureTransportPoolSettings() marketplaceTransportPoolSettings {
+	return marketplaceTransportPoolSettings{
+		MaxIdleConns:        marketplaceEnvInt("MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS", 20000),
+		MaxIdleConnsPerHost: marketplaceEnvInt("MARKETPLACE_UPSTREAM_MAX_IDLE_CONNS_PER_HOST", 10000),
+		MaxConnsPerHost:     marketplaceEnvInt("MARKETPLACE_UPSTREAM_MAX_CONNS_PER_HOST", 0),
+		IdleConnTimeout:     time.Duration(marketplaceEnvInt("MARKETPLACE_UPSTREAM_IDLE_CONN_TIMEOUT_SECONDS", 90)) * time.Second,
+	}
+}
+
+func marketplaceEnvInt(name string, def int) int {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return def
+	}
+	return v
+}
+
 func marketplaceSecureTransport() *http.Transport {
 	marketplaceSecureTransportState.once.Do(func() {
+		pool := marketplaceSecureTransportPoolSettings()
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12}
 		transport.Proxy = http.ProxyFromEnvironment
 		transport.DialContext = marketplaceSecureDialContext
-		transport.MaxIdleConns = 4096
-		transport.MaxIdleConnsPerHost = 1024
-		transport.IdleConnTimeout = 90 * time.Second
+		transport.MaxIdleConns = pool.MaxIdleConns
+		transport.MaxIdleConnsPerHost = pool.MaxIdleConnsPerHost
+		transport.MaxConnsPerHost = pool.MaxConnsPerHost
+		transport.IdleConnTimeout = pool.IdleConnTimeout
 		marketplaceSecureTransportState.transport = transport
 	})
 	return marketplaceSecureTransportState.transport
