@@ -392,6 +392,7 @@ func (s *Store) initMarketplacePostgres(ctx context.Context) error {
 		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_created ON marketplace_request_logs (created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_request_id ON marketplace_request_logs (request_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_user ON marketplace_request_logs (user_id, created_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_key ON marketplace_request_logs (key_id, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_model ON marketplace_request_logs (model, created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_channel ON marketplace_request_logs (channel_id, created_at DESC)`,
 		`CREATE TABLE IF NOT EXISTS marketplace_usage (
@@ -1410,6 +1411,7 @@ func (s *Store) initPostgres(ctx context.Context) error {
 	s.pg.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_created ON marketplace_request_logs (created_at DESC)`)
 	s.pg.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_request_id ON marketplace_request_logs (request_id)`)
 	s.pg.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_user ON marketplace_request_logs (user_id, created_at DESC)`)
+	s.pg.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_key ON marketplace_request_logs (key_id, created_at DESC)`)
 	s.pg.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_model ON marketplace_request_logs (model, created_at DESC)`)
 	s.pg.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_channel ON marketplace_request_logs (channel_id, created_at DESC)`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_usage ADD COLUMN IF NOT EXISTS provider_id TEXT NOT NULL DEFAULT ''`)
@@ -5602,6 +5604,10 @@ func (s *Store) ListMarketplaceRequestLogs(ctx context.Context, filter shared.Ma
 	if strings.TrimSpace(filter.UserID) != "" {
 		args = append(args, strings.TrimSpace(filter.UserID))
 		conds = append(conds, fmt.Sprintf("l.user_id=$%d", len(args)))
+	}
+	if strings.TrimSpace(filter.KeyID) != "" {
+		args = append(args, strings.TrimSpace(filter.KeyID))
+		conds = append(conds, fmt.Sprintf("l.key_id=$%d", len(args)))
 	}
 	if strings.TrimSpace(filter.Model) != "" {
 		args = append(args, strings.TrimSpace(filter.Model))

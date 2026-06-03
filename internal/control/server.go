@@ -5013,7 +5013,7 @@ func (s *Server) handleMarketplaceRequestLogs(w http.ResponseWriter, r *http.Req
 		userID = r.URL.Query().Get("user_id")
 	}
 	items, err := s.store.ListMarketplaceRequestLogs(r.Context(), shared.MarketplaceRequestLogFilter{
-		UserID: userID, Model: r.URL.Query().Get("model"), ChannelID: r.URL.Query().Get("channel_id"), RequestID: r.URL.Query().Get("request_id"), ErrorType: r.URL.Query().Get("error_type"), Stream: stream, StatusCode: statusCode, CreatedFrom: createdFrom, CreatedTo: createdTo, Limit: limit, Offset: offset,
+		UserID: userID, KeyID: r.URL.Query().Get("key_id"), Model: r.URL.Query().Get("model"), ChannelID: r.URL.Query().Get("channel_id"), RequestID: r.URL.Query().Get("request_id"), ErrorType: r.URL.Query().Get("error_type"), Stream: stream, StatusCode: statusCode, CreatedFrom: createdFrom, CreatedTo: createdTo, Limit: limit, Offset: offset,
 	})
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

@@ -1591,6 +1591,33 @@ func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("frontend missing pricing template token %s", token)
+		}
+	}
+	if !strings.Contains(body, "模型资产不和渠道模型一一绑定") {
+		t.Fatalf("channel model discovery should explain channel-model to model-asset mapping")
+	}
+	if strings.Contains(body, "p.url?' · '") || strings.Contains(body, "res.url||''") || strings.Contains(body, "source:res.source||''") {
+		t.Fatalf("channel model discovery UI should not expose provider /models URL")
+	}
+	if strings.Contains(body, "async function fetchModels(){") && strings.Contains(body, "S.channelModels={models:res.models||[],selected:selected,total:res.total||0,url") {
+		t.Fatalf("fetchModels still stores provider URL in UI state")
+	}
+}
+
+func TestMarketplaceFrontendUsageRecordsModuleContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{"usage-records", "使用记录", "loadUsageRecords", "client_ip", "Key 使用记录"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("frontend missing usage records token %s", token)
+		}
+	}
+}
+
 func marketplaceFrontendBundleForTest(t *testing.T) string {
 	t.Helper()
 	files := []string{

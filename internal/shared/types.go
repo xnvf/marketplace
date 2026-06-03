@@ -1892,6 +1892,7 @@ type MarketplaceUsage struct {
 
 type MarketplaceRequestLogFilter struct {
 	UserID      string
+	KeyID       string
 	Model       string
 	ChannelID   string
 	RequestID   string
