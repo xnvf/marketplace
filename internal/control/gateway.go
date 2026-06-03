@@ -64,6 +64,7 @@ type openAIUsage struct {
 	CompletionTokens int64
 	TotalTokens      int64
 	CachedTokens     int64
+	CacheWriteTokens int64
 }
 
 type openAIModelList struct {
@@ -154,16 +155,26 @@ func openAIUsageFromResponse(data []byte) openAIUsage {
 func openAIUsageFromJSON(data []byte) (openAIUsage, bool) {
 	var payload struct {
 		Usage struct {
-			PromptTokens        int64 `json:"prompt_tokens"`
-			CompletionTokens    int64 `json:"completion_tokens"`
-			InputTokens         int64 `json:"input_tokens"`
-			OutputTokens        int64 `json:"output_tokens"`
-			TotalTokens         int64 `json:"total_tokens"`
-			PromptTokensDetails struct {
-				CachedTokens int64 `json:"cached_tokens"`
+			PromptTokens             int64 `json:"prompt_tokens"`
+			CompletionTokens         int64 `json:"completion_tokens"`
+			InputTokens              int64 `json:"input_tokens"`
+			OutputTokens             int64 `json:"output_tokens"`
+			TotalTokens              int64 `json:"total_tokens"`
+			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
+			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
+			PromptTokensDetails      struct {
+				CachedTokens        int64 `json:"cached_tokens"`
+				CacheReadTokens     int64 `json:"cache_read_tokens"`
+				CacheCreationTokens int64 `json:"cache_creation_tokens"`
 			} `json:"prompt_tokens_details"`
+			InputTokensDetails struct {
+				CachedTokens        int64 `json:"cached_tokens"`
+				CacheReadTokens     int64 `json:"cache_read_tokens"`
+				CacheCreationTokens int64 `json:"cache_creation_tokens"`
+			} `json:"input_tokens_details"`
 			InputTokenDetails struct {
-				CacheRead int64 `json:"cache_read"`
+				CacheRead     int64 `json:"cache_read"`
+				CacheCreation int64 `json:"cache_creation"`
 			} `json:"input_token_details"`
 		} `json:"usage"`
 	}
@@ -172,7 +183,29 @@ func openAIUsageFromJSON(data []byte) (openAIUsage, bool) {
 	}
 	cachedTokens := payload.Usage.PromptTokensDetails.CachedTokens
 	if cachedTokens == 0 {
+		cachedTokens = payload.Usage.PromptTokensDetails.CacheReadTokens
+	}
+	if cachedTokens == 0 {
+		cachedTokens = payload.Usage.InputTokensDetails.CachedTokens
+	}
+	if cachedTokens == 0 {
+		cachedTokens = payload.Usage.InputTokensDetails.CacheReadTokens
+	}
+	if cachedTokens == 0 {
 		cachedTokens = payload.Usage.InputTokenDetails.CacheRead
+	}
+	if cachedTokens == 0 {
+		cachedTokens = payload.Usage.CacheReadInputTokens
+	}
+	cacheWriteTokens := payload.Usage.PromptTokensDetails.CacheCreationTokens
+	if cacheWriteTokens == 0 {
+		cacheWriteTokens = payload.Usage.InputTokensDetails.CacheCreationTokens
+	}
+	if cacheWriteTokens == 0 {
+		cacheWriteTokens = payload.Usage.InputTokenDetails.CacheCreation
+	}
+	if cacheWriteTokens == 0 {
+		cacheWriteTokens = payload.Usage.CacheCreationInputTokens
 	}
 	promptTokens := payload.Usage.PromptTokens
 	if promptTokens == 0 {
@@ -187,6 +220,7 @@ func openAIUsageFromJSON(data []byte) (openAIUsage, bool) {
 		CompletionTokens: completionTokens,
 		TotalTokens:      payload.Usage.TotalTokens,
 		CachedTokens:     cachedTokens,
+		CacheWriteTokens: cacheWriteTokens,
 	}
 	if usage.TotalTokens == 0 {
 		usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
@@ -1477,7 +1511,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			UserID: key.UserID, KeyID: key.ID, Model: resolved.InternalModel,
 			ProviderID: providerID, ChannelID: channelID,
 			PromptTokens: promptTk, CompletionTokens: compTk, TotalTokens: totalTk,
-			BillingUnit: charge.BillingUnit, BillableUnits: charge.BillableUnits, UnitCost: charge.UnitCost, UnitRevenue: charge.UnitRevenue, CachedTokens: charge.CachedTokens,
+			BillingUnit: charge.BillingUnit, BillableUnits: charge.BillableUnits, UnitCost: charge.UnitCost, UnitRevenue: charge.UnitRevenue, CachedTokens: charge.CachedTokens, CacheWriteTokens: charge.CacheWriteTokens,
 			InputCost: charge.InputCost, OutputCost: charge.OutputCost, TotalCost: charge.TotalCost,
 			InputRevenue: charge.InputRevenue, OutputRevenue: charge.OutputRevenue, TotalRevenue: charge.TotalRevenue, Profit: charge.Profit, IsCached: charge.IsCached,
 		})

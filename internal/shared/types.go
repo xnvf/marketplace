@@ -1773,16 +1773,20 @@ type MarketplaceRateGroup struct {
 }
 
 type MarketplaceModelBatchUpdate struct {
-	Enabled          *bool
-	InputPricePer1K  *float64
-	OutputPricePer1K *float64
-	InputCostPer1K   *float64
-	OutputCostPer1K  *float64
-	UnitPrice        *float64
-	UnitCost         *float64
-	BillingUnit      string
-	RateGroupID      string
-	VisibilityScope  string
+	Enabled              *bool
+	InputPricePer1K      *float64
+	CacheWritePricePer1K *float64
+	CacheReadPricePer1K  *float64
+	OutputPricePer1K     *float64
+	InputCostPer1K       *float64
+	CacheWriteCostPer1K  *float64
+	CacheReadCostPer1K   *float64
+	OutputCostPer1K      *float64
+	UnitPrice            *float64
+	UnitCost             *float64
+	BillingUnit          string
+	RateGroupID          string
+	VisibilityScope      string
 }
 
 type MarketplaceAbility struct {
@@ -1823,8 +1827,12 @@ type MarketplaceModel struct {
 	SupportsStream       bool           `json:"supports_stream"`
 	PricePer1K           float64        `json:"price_per_1k"`
 	InputPricePer1K      float64        `json:"input_price_per_1k"`
+	CacheWritePricePer1K float64        `json:"cache_write_price_per_1k"`
+	CacheReadPricePer1K  float64        `json:"cache_read_price_per_1k"`
 	OutputPricePer1K     float64        `json:"output_price_per_1k"`
 	InputCostPer1K       float64        `json:"input_cost_per_1k"`
+	CacheWriteCostPer1K  float64        `json:"cache_write_cost_per_1k"`
+	CacheReadCostPer1K   float64        `json:"cache_read_cost_per_1k"`
 	OutputCostPer1K      float64        `json:"output_cost_per_1k"`
 	BillingUnit          string         `json:"billing_unit"`
 	UnitPrice            float64        `json:"unit_price"`
@@ -1878,6 +1886,7 @@ type MarketplaceUsage struct {
 	UnitCost         float64   `json:"unit_cost"`
 	UnitRevenue      float64   `json:"unit_revenue"`
 	CachedTokens     int       `json:"cached_tokens"`
+	CacheWriteTokens int       `json:"cache_write_tokens"`
 	InputCost        float64   `json:"input_cost"`
 	OutputCost       float64   `json:"output_cost"`
 	TotalCost        float64   `json:"total_cost"`

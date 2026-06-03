@@ -1091,6 +1091,26 @@ func TestMarketplaceChargeCalculatorDiscountsCachedPromptTokens(t *testing.T) {
 	}
 }
 
+func TestMarketplaceChargeCalculatorUsesFourPartCachePricing(t *testing.T) {
+	resp := []byte(`{"usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500,"prompt_tokens_details":{"cached_tokens":400}}}`)
+	usage := openAIUsageFromResponse(resp)
+	charge := calculateMarketplaceUsageCharge(shared.MarketplaceModel{
+		Type: "llm", InputPricePer1K: 0.01, CacheReadPricePer1K: 0.001, OutputPricePer1K: 0.03,
+		InputCostPer1K: 0.002, CacheReadCostPer1K: 0.0002, OutputCostPer1K: 0.004,
+	}, int(usage.PromptTokens), int(usage.CompletionTokens), nil, resp)
+
+	if !charge.IsCached || charge.CachedTokens != 400 {
+		t.Fatalf("cache fields = %#v", charge)
+	}
+	// Revenue: 600 normal input at 0.01/1k, 400 cache-read at 0.001/1k, 500 output at 0.03/1k.
+	if !almostEqual(charge.InputRevenue, 0.0064) || !almostEqual(charge.OutputRevenue, 0.015) || !almostEqual(charge.TotalRevenue, 0.0214) {
+		t.Fatalf("four-part revenue = input %.6f output %.6f total %.6f", charge.InputRevenue, charge.OutputRevenue, charge.TotalRevenue)
+	}
+	if !almostEqual(charge.InputCost, 0.00128) || !almostEqual(charge.OutputCost, 0.002) || !almostEqual(charge.TotalCost, 0.00328) {
+		t.Fatalf("four-part cost = input %.6f output %.6f total %.6f", charge.InputCost, charge.OutputCost, charge.TotalCost)
+	}
+}
+
 func TestMarketplaceUsageCostRevenueProfitContract(t *testing.T) {
 	u := shared.MarketplaceUsage{
 		InputCost:     0.004,
@@ -1615,6 +1635,29 @@ func TestMarketplaceFrontendUsageRecordsModuleContract(t *testing.T) {
 		if !strings.Contains(body, token) {
 			t.Fatalf("frontend missing usage records token %s", token)
 		}
+	}
+	start := strings.Index(body, "function pgUsageRecords()")
+	end := strings.Index(body, "async function loadUsageRecords")
+	if start < 0 || end <= start {
+		t.Fatalf("usage records module not found")
+	}
+	if strings.Contains(body[start:end], "<th>请求</th>") {
+		t.Fatalf("usage records should not expose marketplace request id as the primary usage column")
+	}
+}
+
+func TestMarketplaceFrontendPlaygroundLocalRefreshAndReasoningContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{"renderChatMessage", "reasoning-box", "updatePlaygroundKey", "updatePlaygroundModel", "reasoning_content"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("frontend missing playground token %s", token)
+		}
+	}
+	if strings.Contains(body, "id=\"plKey\" onchange=\"S.playKeyID=this.value;S.playgroundResult={};r()") {
+		t.Fatalf("key selection must update local playground state without full page render")
+	}
+	if strings.Contains(body, "id=\"plModel\" onchange=\"S.playModel=this.value;chatHist=[];S.playgroundResult={};r()") {
+		t.Fatalf("model selection must not clear the page conversation or full-render")
 	}
 }
 

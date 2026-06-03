@@ -4771,7 +4771,7 @@ func (s *Server) handleMarketplaceModelBatch(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, "ids required")
 		return
 	}
-	if req.Enabled == nil && req.InputPricePer1K == nil && req.OutputPricePer1K == nil && req.InputCostPer1K == nil && req.OutputCostPer1K == nil && req.InputPricePerMillion == nil && req.OutputPricePerMillion == nil && req.InputCostPerMillion == nil && req.OutputCostPerMillion == nil && req.UnitPrice == nil && req.UnitCost == nil && strings.TrimSpace(req.BillingUnit) == "" && strings.TrimSpace(req.RateGroupID) == "" && strings.TrimSpace(req.VisibilityScope) == "" {
+	if req.Enabled == nil && req.InputPricePer1K == nil && req.CacheWritePricePer1K == nil && req.CacheReadPricePer1K == nil && req.OutputPricePer1K == nil && req.InputCostPer1K == nil && req.CacheWriteCostPer1K == nil && req.CacheReadCostPer1K == nil && req.OutputCostPer1K == nil && req.InputPricePerMillion == nil && req.CacheWritePricePerMillion == nil && req.CacheReadPricePerMillion == nil && req.OutputPricePerMillion == nil && req.InputCostPerMillion == nil && req.CacheWriteCostPerMillion == nil && req.CacheReadCostPerMillion == nil && req.OutputCostPerMillion == nil && req.UnitPrice == nil && req.UnitCost == nil && strings.TrimSpace(req.BillingUnit) == "" && strings.TrimSpace(req.RateGroupID) == "" && strings.TrimSpace(req.VisibilityScope) == "" {
 		writeErr(w, http.StatusBadRequest, "batch change required")
 		return
 	}
@@ -5630,12 +5630,17 @@ func (s *Server) handleMarketplacePlaygroundRun(w http.ResponseWriter, r *http.R
 	_ = json.Unmarshal(raw, &parsed)
 	usage := openAIUsageFromResponse(raw)
 	content := marketplacePlaygroundContent(parsed)
+	reasoning := marketplacePlaygroundReasoning(parsed)
 	if content == "" && req.Stream {
 		content = marketplacePlaygroundStreamContent(raw)
+	}
+	if reasoning == "" && req.Stream {
+		reasoning = marketplacePlaygroundStreamReasoning(raw)
 	}
 	result := marketplacePlaygroundResult{
 		Model:             req.Model,
 		Content:           content,
+		ReasoningContent:  reasoning,
 		KeyID:             key.ID,
 		KeyName:           key.Name,
 		RequestID:         rec.Header().Get("X-Request-Id"),
@@ -5742,6 +5747,27 @@ func marketplacePlaygroundStreamContent(raw []byte) string {
 	return strings.Join(parts, "")
 }
 
+func marketplacePlaygroundStreamReasoning(raw []byte) string {
+	lines := strings.Split(string(raw), "\n")
+	parts := []string{}
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if payload == "" || payload == "[DONE]" {
+			continue
+		}
+		var item map[string]any
+		if json.Unmarshal([]byte(payload), &item) != nil {
+			continue
+		}
+		parts = append(parts, marketplacePlaygroundReasoning(item))
+	}
+	return strings.TrimSpace(strings.Join(parts, ""))
+}
+
 func marketplacePlaygroundContent(parsed map[string]any) string {
 	choices, _ := parsed["choices"].([]any)
 	if len(choices) == 0 {
@@ -5759,6 +5785,34 @@ func marketplacePlaygroundContent(parsed map[string]any) string {
 	}
 	if text, ok := choice["text"].(string); ok {
 		return text
+	}
+	return ""
+}
+
+func marketplacePlaygroundReasoning(parsed map[string]any) string {
+	choices, _ := parsed["choices"].([]any)
+	if len(choices) == 0 {
+		return ""
+	}
+	choice, _ := choices[0].(map[string]any)
+	for _, key := range []string{"message", "delta"} {
+		if msg, ok := choice[key].(map[string]any); ok {
+			if text := firstStringField(msg, "reasoning_content", "reasoning", "thinking", "reasoningText"); strings.TrimSpace(text) != "" {
+				return strings.TrimSpace(text)
+			}
+		}
+	}
+	if text := firstStringField(choice, "reasoning_content", "reasoning", "thinking"); strings.TrimSpace(text) != "" {
+		return strings.TrimSpace(text)
+	}
+	return ""
+}
+
+func firstStringField(m map[string]any, names ...string) string {
+	for _, name := range names {
+		if value, ok := m[name].(string); ok && strings.TrimSpace(value) != "" {
+			return value
+		}
 	}
 	return ""
 }
