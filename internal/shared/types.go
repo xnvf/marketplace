@@ -1717,47 +1717,55 @@ type MarketplaceChannelAPIKeyState struct {
 	LastUsedAt     time.Time `json:"last_used_at,omitempty"`
 }
 
+type MarketplaceChannelModelOption struct {
+	Type             string   `json:"type"`
+	InputModalities  []string `json:"input_modalities"`
+	OutputModalities []string `json:"output_modalities"`
+}
+
 type MarketplaceChannel struct {
-	ID                    string                          `json:"id"`
-	Name                  string                          `json:"name"`
-	ProviderType          string                          `json:"provider_type"`
-	BaseURL               string                          `json:"base_url"`
-	APIKey                string                          `json:"-"`
-	APIKeys               []string                        `json:"-"`
-	APIKeyStates          []MarketplaceChannelAPIKeyState `json:"api_key_states,omitempty"`
-	APIKeySet             bool                            `json:"api_key_set"`
-	APIKeyMode            string                          `json:"api_key_mode,omitempty"`
-	ModelsJSON            string                          `json:"models_json"`
-	Models                []string                        `json:"models"`
-	ModelMappingJSON      string                          `json:"model_mapping_json,omitempty"`
-	ModelMapping          map[string]string               `json:"model_mapping"`
-	StatusCodeMappingJSON string                          `json:"status_code_mapping_json,omitempty"`
-	StatusCodeMapping     map[string]int                  `json:"status_code_mapping,omitempty"`
-	ParamOverrideJSON     string                          `json:"param_override_json,omitempty"`
-	ParamOverride         map[string]any                  `json:"param_override,omitempty"`
-	HeaderOverrideJSON    string                          `json:"header_override_json,omitempty"`
-	HeaderOverride        map[string]string               `json:"header_override,omitempty"`
-	TagsJSON              string                          `json:"tags_json,omitempty"`
-	Tags                  []string                        `json:"tags,omitempty"`
-	Remark                string                          `json:"remark,omitempty"`
-	ChannelInfo           MarketplaceChannelInfo          `json:"channel_info"`
-	Enabled               bool                            `json:"enabled"`
-	Weight                int                             `json:"weight"`
-	Priority              int                             `json:"priority"`
-	HealthStatus          string                          `json:"health_status"`
-	ConsecutiveFailures   int                             `json:"consecutive_failures"`
-	CircuitOpenUntil      time.Time                       `json:"circuit_open_until,omitempty"`
-	LastError             string                          `json:"last_error"`
-	LastHealthCheck       time.Time                       `json:"last_health_check,omitempty"`
-	LastLatencyMs         int64                           `json:"last_latency_ms"`
-	SuccessCount          int64                           `json:"success_count"`
-	FailureCount          int64                           `json:"failure_count"`
-	SuccessRate           float64                         `json:"success_rate"`
-	FailureRate           float64                         `json:"failure_rate"`
-	LastBalance           float64                         `json:"last_balance"`
-	LastBalanceCheckedAt  time.Time                       `json:"last_balance_checked_at,omitempty"`
-	CreatedAt             time.Time                       `json:"created_at"`
-	UpdatedAt             time.Time                       `json:"updated_at"`
+	ID                    string                                   `json:"id"`
+	Name                  string                                   `json:"name"`
+	ProviderType          string                                   `json:"provider_type"`
+	BaseURL               string                                   `json:"base_url"`
+	APIKey                string                                   `json:"-"`
+	APIKeys               []string                                 `json:"-"`
+	APIKeyStates          []MarketplaceChannelAPIKeyState          `json:"api_key_states,omitempty"`
+	APIKeySet             bool                                     `json:"api_key_set"`
+	APIKeyMode            string                                   `json:"api_key_mode,omitempty"`
+	ModelsJSON            string                                   `json:"models_json"`
+	Models                []string                                 `json:"models"`
+	ModelOptionsJSON      string                                   `json:"model_options_json,omitempty"`
+	ModelOptions          map[string]MarketplaceChannelModelOption `json:"model_options,omitempty"`
+	ModelMappingJSON      string                                   `json:"model_mapping_json,omitempty"`
+	ModelMapping          map[string]string                        `json:"model_mapping"`
+	StatusCodeMappingJSON string                                   `json:"status_code_mapping_json,omitempty"`
+	StatusCodeMapping     map[string]int                           `json:"status_code_mapping,omitempty"`
+	ParamOverrideJSON     string                                   `json:"param_override_json,omitempty"`
+	ParamOverride         map[string]any                           `json:"param_override,omitempty"`
+	HeaderOverrideJSON    string                                   `json:"header_override_json,omitempty"`
+	HeaderOverride        map[string]string                        `json:"header_override,omitempty"`
+	TagsJSON              string                                   `json:"tags_json,omitempty"`
+	Tags                  []string                                 `json:"tags,omitempty"`
+	Remark                string                                   `json:"remark,omitempty"`
+	ChannelInfo           MarketplaceChannelInfo                   `json:"channel_info"`
+	Enabled               bool                                     `json:"enabled"`
+	Weight                int                                      `json:"weight"`
+	Priority              int                                      `json:"priority"`
+	HealthStatus          string                                   `json:"health_status"`
+	ConsecutiveFailures   int                                      `json:"consecutive_failures"`
+	CircuitOpenUntil      time.Time                                `json:"circuit_open_until,omitempty"`
+	LastError             string                                   `json:"last_error"`
+	LastHealthCheck       time.Time                                `json:"last_health_check,omitempty"`
+	LastLatencyMs         int64                                    `json:"last_latency_ms"`
+	SuccessCount          int64                                    `json:"success_count"`
+	FailureCount          int64                                    `json:"failure_count"`
+	SuccessRate           float64                                  `json:"success_rate"`
+	FailureRate           float64                                  `json:"failure_rate"`
+	LastBalance           float64                                  `json:"last_balance"`
+	LastBalanceCheckedAt  time.Time                                `json:"last_balance_checked_at,omitempty"`
+	CreatedAt             time.Time                                `json:"created_at"`
+	UpdatedAt             time.Time                                `json:"updated_at"`
 }
 
 func (c *MarketplaceChannel) UnmarshalJSON(data []byte) error {

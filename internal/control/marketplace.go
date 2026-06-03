@@ -18,35 +18,44 @@ import (
 	"marketplace/internal/shared"
 )
 
+type marketplaceModelImportOption struct {
+	Type             string   `json:"type"`
+	InputModalities  []string `json:"input_modalities"`
+	OutputModalities []string `json:"output_modalities"`
+}
+
 type marketplaceModelImportRequest struct {
-	Models                    []string       `json:"models"`
-	ProviderID                string         `json:"provider_id"`
-	RateGroupID               string         `json:"rate_group_id"`
-	Type                      string         `json:"type"`
-	InputPricePer1K           float64        `json:"input_price_per_1k"`
-	CacheWritePricePer1K      float64        `json:"cache_write_price_per_1k"`
-	CacheReadPricePer1K       float64        `json:"cache_read_price_per_1k"`
-	OutputPricePer1K          float64        `json:"output_price_per_1k"`
-	InputCostPer1K            float64        `json:"input_cost_per_1k"`
-	CacheWriteCostPer1K       float64        `json:"cache_write_cost_per_1k"`
-	CacheReadCostPer1K        float64        `json:"cache_read_cost_per_1k"`
-	OutputCostPer1K           float64        `json:"output_cost_per_1k"`
-	InputPricePerMillion      float64        `json:"input_price_per_million"`
-	CacheWritePricePerMillion float64        `json:"cache_write_price_per_million"`
-	CacheReadPricePerMillion  float64        `json:"cache_read_price_per_million"`
-	OutputPricePerMillion     float64        `json:"output_price_per_million"`
-	InputCostPerMillion       float64        `json:"input_cost_per_million"`
-	CacheWriteCostPerMillion  float64        `json:"cache_write_cost_per_million"`
-	CacheReadCostPerMillion   float64        `json:"cache_read_cost_per_million"`
-	OutputCostPerMillion      float64        `json:"output_cost_per_million"`
-	BillingUnit               string         `json:"billing_unit"`
-	UnitPrice                 float64        `json:"unit_price"`
-	UnitCost                  float64        `json:"unit_cost"`
-	ContextLength             int            `json:"context_length"`
-	MaxOutputTokens           int            `json:"max_output_tokens"`
-	CapabilityTags            []string       `json:"capability_tags"`
-	VisibilityScope           string         `json:"visibility_scope"`
-	DefaultParams             map[string]any `json:"default_params"`
+	Models                    []string                                `json:"models"`
+	ProviderID                string                                  `json:"provider_id"`
+	RateGroupID               string                                  `json:"rate_group_id"`
+	Type                      string                                  `json:"type"`
+	InputModalities           []string                                `json:"input_modalities"`
+	OutputModalities          []string                                `json:"output_modalities"`
+	ModelOptions              map[string]marketplaceModelImportOption `json:"model_options"`
+	InputPricePer1K           float64                                 `json:"input_price_per_1k"`
+	CacheWritePricePer1K      float64                                 `json:"cache_write_price_per_1k"`
+	CacheReadPricePer1K       float64                                 `json:"cache_read_price_per_1k"`
+	OutputPricePer1K          float64                                 `json:"output_price_per_1k"`
+	InputCostPer1K            float64                                 `json:"input_cost_per_1k"`
+	CacheWriteCostPer1K       float64                                 `json:"cache_write_cost_per_1k"`
+	CacheReadCostPer1K        float64                                 `json:"cache_read_cost_per_1k"`
+	OutputCostPer1K           float64                                 `json:"output_cost_per_1k"`
+	InputPricePerMillion      float64                                 `json:"input_price_per_million"`
+	CacheWritePricePerMillion float64                                 `json:"cache_write_price_per_million"`
+	CacheReadPricePerMillion  float64                                 `json:"cache_read_price_per_million"`
+	OutputPricePerMillion     float64                                 `json:"output_price_per_million"`
+	InputCostPerMillion       float64                                 `json:"input_cost_per_million"`
+	CacheWriteCostPerMillion  float64                                 `json:"cache_write_cost_per_million"`
+	CacheReadCostPerMillion   float64                                 `json:"cache_read_cost_per_million"`
+	OutputCostPerMillion      float64                                 `json:"output_cost_per_million"`
+	BillingUnit               string                                  `json:"billing_unit"`
+	UnitPrice                 float64                                 `json:"unit_price"`
+	UnitCost                  float64                                 `json:"unit_cost"`
+	ContextLength             int                                     `json:"context_length"`
+	MaxOutputTokens           int                                     `json:"max_output_tokens"`
+	CapabilityTags            []string                                `json:"capability_tags"`
+	VisibilityScope           string                                  `json:"visibility_scope"`
+	DefaultParams             map[string]any                          `json:"default_params"`
 }
 
 type marketplaceModelBatchRequest struct {
@@ -140,6 +149,7 @@ func marketplaceChannelAuditDetail(c shared.MarketplaceChannel) map[string]any {
 		"api_key_set":         marketplaceChannelHasConfiguredSecret(c),
 		"api_key_mode":        c.APIKeyMode,
 		"models":              c.Models,
+		"model_options":       c.ModelOptions,
 		"model_mapping":       c.ModelMapping,
 		"status_code_mapping": c.StatusCodeMapping,
 		"param_override":      c.ParamOverride,
@@ -572,6 +582,7 @@ func normalizeMarketplaceChannelPayload(c shared.MarketplaceChannel, create bool
 		return c, err
 	}
 	c.Models = normalizeStringList(c.Models)
+	c.ModelOptions = normalizeMarketplaceChannelModelOptions(c.Models, c.ModelOptions)
 	c.ModelMapping = normalizeStringMap(c.ModelMapping)
 	c.StatusCodeMapping = normalizeStatusCodeMapping(c.StatusCodeMapping)
 	c.ParamOverride = normalizeParamOverride(c.ParamOverride)
@@ -598,6 +609,8 @@ func normalizeMarketplaceChannelPayload(c shared.MarketplaceChannel, create bool
 	}
 	modelsJSON, _ := json.Marshal(c.Models)
 	c.ModelsJSON = string(modelsJSON)
+	modelOptionsJSON, _ := json.Marshal(c.ModelOptions)
+	c.ModelOptionsJSON = string(modelOptionsJSON)
 	mappingJSON, _ := json.Marshal(c.ModelMapping)
 	c.ModelMappingJSON = string(mappingJSON)
 	statusJSON, _ := json.Marshal(c.StatusCodeMapping)
@@ -609,6 +622,31 @@ func normalizeMarketplaceChannelPayload(c shared.MarketplaceChannel, create bool
 	tagsJSON, _ := json.Marshal(c.Tags)
 	c.TagsJSON = string(tagsJSON)
 	return c, nil
+}
+
+func normalizeMarketplaceChannelModelOptions(models []string, options map[string]shared.MarketplaceChannelModelOption) map[string]shared.MarketplaceChannelModelOption {
+	out := map[string]shared.MarketplaceChannelModelOption{}
+	if len(models) == 0 {
+		return out
+	}
+	for _, name := range models {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		option := options[name]
+		input := normalizeMarketplaceModalities(strings.Join(option.InputModalities, ","))
+		output := normalizeMarketplaceModalities(strings.Join(option.OutputModalities, ","))
+		if len(option.InputModalities) == 0 && len(option.OutputModalities) == 0 && strings.TrimSpace(option.Type) == "" {
+			input, output = inferMarketplaceModelModalitiesFromName(name)
+		}
+		out[name] = shared.MarketplaceChannelModelOption{
+			Type:             normalizeMarketplaceModalType(option.Type, input, output),
+			InputModalities:  input,
+			OutputModalities: output,
+		}
+	}
+	return out
 }
 
 const (
@@ -693,6 +731,24 @@ func normalizeStringList(values []string) []string {
 		out = append(out, trimmed)
 	}
 	return out
+}
+
+func stringSliceContains(values []string, target string) bool {
+	target = strings.ToLower(strings.TrimSpace(target))
+	for _, value := range values {
+		if strings.ToLower(strings.TrimSpace(value)) == target {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUniqueString(values []string, value string) []string {
+	value = strings.TrimSpace(value)
+	if value == "" || stringSliceContains(values, value) {
+		return values
+	}
+	return append(values, value)
 }
 
 func normalizeStringMap(values map[string]string) map[string]string {
@@ -958,10 +1014,6 @@ func decodeMarketplaceModelCreateRequest(r *http.Request) (shared.MarketplaceMod
 func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared.MarketplaceModel {
 	names := normalizeStringList(req.Models)
 	out := make([]shared.MarketplaceModel, 0, len(names))
-	modelType := strings.TrimSpace(req.Type)
-	if modelType == "" {
-		modelType = "LLM"
-	}
 	inputPrice := firstPositiveFloat(req.InputPricePer1K, marketplacePerMillionToPer1K(req.InputPricePerMillion))
 	cacheWritePrice := firstPositiveFloat(req.CacheWritePricePer1K, marketplacePerMillionToPer1K(req.CacheWritePricePerMillion))
 	cacheReadPrice := firstPositiveFloat(req.CacheReadPricePer1K, marketplacePerMillionToPer1K(req.CacheReadPricePerMillion))
@@ -971,19 +1023,25 @@ func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared
 	cacheReadCost := firstPositiveFloat(req.CacheReadCostPer1K, marketplacePerMillionToPer1K(req.CacheReadCostPerMillion))
 	outputCost := firstPositiveFloat(req.OutputCostPer1K, marketplacePerMillionToPer1K(req.OutputCostPerMillion))
 	for _, name := range names {
+		option := req.ModelOptions[name]
+		inputModalities := normalizeMarketplaceModalities(firstNonEmpty(strings.Join(option.InputModalities, ","), strings.Join(req.InputModalities, ","), "text"))
+		outputModalities := normalizeMarketplaceModalities(firstNonEmpty(strings.Join(option.OutputModalities, ","), strings.Join(req.OutputModalities, ","), "text"))
+		modelType := normalizeMarketplaceModalType(firstNonEmpty(option.Type, req.Type), inputModalities, outputModalities)
+		capabilityTags := marketplaceCapabilityTagsWithModalities(req.CapabilityTags, inputModalities, outputModalities)
 		out = append(out, shared.MarketplaceModel{
 			Name:                 name,
 			DisplayName:          name,
 			ProviderID:           strings.TrimSpace(req.ProviderID),
 			RateGroupID:          strings.TrimSpace(req.RateGroupID),
 			UpstreamModelName:    name,
-			CapabilityTags:       normalizeStringList(req.CapabilityTags),
+			CapabilityTags:       capabilityTags,
 			VisibilityScope:      normalizeMarketplaceModelVisibility(req.VisibilityScope),
 			DefaultParams:        normalizeMarketplaceModelDefaultParams(req.DefaultParams),
 			Type:                 modelType,
 			ContextLength:        req.ContextLength,
 			MaxOutputTokens:      req.MaxOutputTokens,
-			SupportsStream:       true,
+			SupportsVision:       stringSliceContains(inputModalities, "image"),
+			SupportsStream:       stringSliceContains(outputModalities, "text"),
 			InputPricePer1K:      inputPrice,
 			CacheWritePricePer1K: cacheWritePrice,
 			CacheReadPricePer1K:  cacheReadPrice,
@@ -992,11 +1050,81 @@ func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared
 			CacheWriteCostPer1K:  cacheWriteCost,
 			CacheReadCostPer1K:   cacheReadCost,
 			OutputCostPer1K:      outputCost,
-			BillingUnit:          normalizeMarketplaceBillingUnit(req.Type, req.BillingUnit),
+			BillingUnit:          normalizeMarketplaceBillingUnit(modelType, req.BillingUnit),
 			UnitPrice:            req.UnitPrice,
 			UnitCost:             req.UnitCost,
 			Enabled:              true,
 		})
+	}
+	return out
+}
+
+func normalizeMarketplaceModalities(raw string) []string {
+	allowed := map[string]bool{"text": true, "image": true, "audio": true, "video": true, "embedding": true, "rerank": true, "json": true}
+	out := []string{}
+	for _, item := range normalizeStringList(strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '|' || r == '/' || r == ' ' })) {
+		item = strings.ToLower(strings.TrimSpace(item))
+		switch item {
+		case "txt", "chat", "llm":
+			item = "text"
+		case "vision":
+			item = "image"
+		}
+		if allowed[item] && !stringSliceContains(out, item) {
+			out = append(out, item)
+		}
+	}
+	if len(out) == 0 {
+		out = []string{"text"}
+	}
+	return out
+}
+
+func inferMarketplaceModelModalitiesFromName(name string) ([]string, []string) {
+	n := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case strings.Contains(n, "rerank") || strings.Contains(n, "reranker") || strings.Contains(n, "ranker"):
+		return []string{"text"}, []string{"rerank"}
+	case strings.Contains(n, "embed") || strings.Contains(n, "embedding") || strings.Contains(n, "bge") || strings.Contains(n, "gte"):
+		return []string{"text"}, []string{"embedding"}
+	case strings.Contains(n, "tts") || strings.Contains(n, "speech") || strings.Contains(n, "voice"):
+		return []string{"text"}, []string{"audio"}
+	case strings.Contains(n, "whisper") || strings.Contains(n, "asr") || strings.Contains(n, "transcribe"):
+		return []string{"audio"}, []string{"text"}
+	case strings.Contains(n, "vision") || strings.Contains(n, "vl") || strings.Contains(n, "glm-4v") || strings.Contains(n, "gpt-4o") || strings.Contains(n, "ocr") || strings.Contains(n, "image"):
+		return []string{"image", "text"}, []string{"text"}
+	default:
+		return []string{"text"}, []string{"text"}
+	}
+}
+
+func normalizeMarketplaceModalType(explicit string, inputModalities, outputModalities []string) string {
+	if value := strings.TrimSpace(explicit); value != "" {
+		return value
+	}
+	switch {
+	case stringSliceContains(outputModalities, "embedding") || stringSliceContains(inputModalities, "embedding"):
+		return "embedding"
+	case stringSliceContains(outputModalities, "rerank") || stringSliceContains(inputModalities, "rerank"):
+		return "rerank"
+	case stringSliceContains(outputModalities, "image"):
+		return "image"
+	case stringSliceContains(inputModalities, "audio") || stringSliceContains(outputModalities, "audio"):
+		return "audio"
+	case stringSliceContains(inputModalities, "image") || stringSliceContains(inputModalities, "video"):
+		return "vision"
+	default:
+		return "LLM"
+	}
+}
+
+func marketplaceCapabilityTagsWithModalities(base []string, inputModalities, outputModalities []string) []string {
+	out := normalizeStringList(base)
+	for _, item := range inputModalities {
+		out = appendUniqueString(out, "input:"+item)
+	}
+	for _, item := range outputModalities {
+		out = appendUniqueString(out, "output:"+item)
 	}
 	return out
 }
@@ -1094,18 +1222,29 @@ func buildMarketplaceModelsFromChannelSync(ch shared.MarketplaceChannel, names [
 	if providerType == "" {
 		providerType = "openai"
 	}
-	tags := normalizeStringList([]string{"api", providerType, "chat", "stream"})
+	baseTags := normalizeStringList([]string{"api", providerType})
 	out := make([]shared.MarketplaceModel, 0, len(names))
+	channelOptions := normalizeMarketplaceChannelModelOptions(names, ch.ModelOptions)
 	for _, name := range names {
+		option := channelOptions[name]
+		inputModalities := normalizeMarketplaceModalities(strings.Join(option.InputModalities, ","))
+		outputModalities := normalizeMarketplaceModalities(strings.Join(option.OutputModalities, ","))
+		modelType := normalizeMarketplaceModalType(option.Type, inputModalities, outputModalities)
+		tags := marketplaceCapabilityTagsWithModalities(baseTags, inputModalities, outputModalities)
+		if stringSliceContains(outputModalities, "text") {
+			tags = appendUniqueString(tags, "chat")
+			tags = appendUniqueString(tags, "stream")
+		}
 		out = append(out, shared.MarketplaceModel{
 			Name:              name,
 			DisplayName:       name,
 			UpstreamModelName: name,
 			CapabilityTags:    tags,
 			VisibilityScope:   "public",
-			Type:              "LLM",
-			SupportsStream:    true,
-			BillingUnit:       "token",
+			Type:              modelType,
+			SupportsVision:    stringSliceContains(inputModalities, "image"),
+			SupportsStream:    stringSliceContains(outputModalities, "text"),
+			BillingUnit:       normalizeMarketplaceBillingUnit(modelType, ""),
 			Enabled:           true,
 		})
 	}

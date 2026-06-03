@@ -46,6 +46,12 @@ func TestNormalizeMarketplaceChannelCreateDefaultsEnabledAndSerializesModels(t *
 	if normalized.ModelMappingJSON != `{"gpt-4":"gpt-4-turbo"}` {
 		t.Fatalf("ModelMappingJSON = %q", normalized.ModelMappingJSON)
 	}
+	if normalized.ModelOptions["gpt-4"].Type != "LLM" || !stringSliceContains(normalized.ModelOptions["gpt-4"].InputModalities, "text") || !stringSliceContains(normalized.ModelOptions["gpt-4"].OutputModalities, "text") {
+		t.Fatalf("ModelOptions were not inferred for text model: %#v", normalized.ModelOptions)
+	}
+	if !strings.Contains(normalized.ModelOptionsJSON, "gpt-4") || !strings.Contains(normalized.ModelOptionsJSON, "input_modalities") {
+		t.Fatalf("ModelOptionsJSON = %q", normalized.ModelOptionsJSON)
+	}
 	if normalized.Weight != 1 {
 		t.Fatalf("weight = %d, want default 1", normalized.Weight)
 	}
@@ -355,8 +361,10 @@ func TestBuildMarketplaceModelsForImportCarriesCommercialMetadata(t *testing.T) 
 	if got.ProviderID != "provider-openai" || got.VisibilityScope != "group" {
 		t.Fatalf("commercial scope not preserved: %#v", got)
 	}
-	if len(got.CapabilityTags) != 2 || got.CapabilityTags[0] != "chat" || got.CapabilityTags[1] != "vision" {
-		t.Fatalf("capability tags not normalized: %#v", got.CapabilityTags)
+	for _, tag := range []string{"chat", "vision", "input:text", "output:text"} {
+		if !stringSliceContains(got.CapabilityTags, tag) {
+			t.Fatalf("capability tags missing %s: %#v", tag, got.CapabilityTags)
+		}
 	}
 	if _, ok := got.DefaultParams["stream"]; ok || got.DefaultParams["temperature"] == nil {
 		t.Fatalf("default params not sanitized: %#v", got.DefaultParams)
@@ -1631,7 +1639,7 @@ func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
 
 func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T) {
 	body := marketplaceFrontendBundleForTest(t)
-	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading", "vendor-tabs", "renderVendorTabs", "modelPriceHTML", "brandIconPath", "priceTemplateDrawerHost", "openPriceTemplateDrawer", "renderModelSquareBody", "renderModelAssetVendorBody"} {
+	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading", "vendor-tabs", "renderVendorTabs", "modelPriceHTML", "brandIconPath", "priceTemplateDrawerHost", "openPriceTemplateDrawer", "renderModelSquareBody", "renderModelAssetVendorBody", "inferModelModalities", "setFetchedModelModality", "modelTypeFromModalities", "channelModelOptionsForPayload", "modality-controls", "model_options", "input_modalities", "output_modalities"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("frontend missing pricing template token %s", token)
 		}
@@ -1647,6 +1655,50 @@ func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T
 	}
 	if strings.Contains(body, "'入 '+money") || strings.Contains(body, " / 写 ") || strings.Contains(body, " / 读 ") || strings.Contains(body, " / 出 ") {
 		t.Fatalf("model pricing UI should use explicit four-part labels, not compressed 入/写/读/出 strings")
+	}
+}
+
+func TestBuildMarketplaceModelsForImportPreservesModalities(t *testing.T) {
+	models := buildMarketplaceModelsForImport(marketplaceModelImportRequest{
+		Models:         []string{"text-embedding-3-small", "qwen-vl-plus"},
+		CapabilityTags: []string{"api"},
+		ModelOptions: map[string]marketplaceModelImportOption{
+			"text-embedding-3-small": {
+				InputModalities:  []string{"text"},
+				OutputModalities: []string{"embedding"},
+			},
+			"qwen-vl-plus": {
+				InputModalities:  []string{"image", "text"},
+				OutputModalities: []string{"text"},
+			},
+		},
+	})
+	if len(models) != 2 {
+		t.Fatalf("models len = %d", len(models))
+	}
+	if models[0].Type != "embedding" || models[0].SupportsStream || !stringSliceContains(models[0].CapabilityTags, "input:text") || !stringSliceContains(models[0].CapabilityTags, "output:embedding") {
+		t.Fatalf("embedding model modalities not preserved: %#v", models[0])
+	}
+	if models[1].Type != "vision" || !models[1].SupportsVision || !models[1].SupportsStream || !stringSliceContains(models[1].CapabilityTags, "input:image") || !stringSliceContains(models[1].CapabilityTags, "output:text") {
+		t.Fatalf("vision model modalities not preserved: %#v", models[1])
+	}
+}
+
+func TestBuildMarketplaceModelsFromChannelSyncInfersModalities(t *testing.T) {
+	models := buildMarketplaceModelsFromChannelSync(shared.MarketplaceChannel{ProviderType: "openai", ModelOptions: map[string]shared.MarketplaceChannelModelOption{
+		"qwen-vl-plus": {Type: "LLM", InputModalities: []string{"text"}, OutputModalities: []string{"text"}},
+	}}, []string{"text-embedding-3-small", "qwen-vl-plus", "bge-reranker-v2"})
+	if len(models) != 3 {
+		t.Fatalf("models len = %d", len(models))
+	}
+	if models[0].Type != "embedding" || models[0].SupportsStream || models[0].BillingUnit != "token" || !stringSliceContains(models[0].CapabilityTags, "output:embedding") {
+		t.Fatalf("embedding sync model = %#v", models[0])
+	}
+	if models[1].Type != "LLM" || models[1].SupportsVision || !models[1].SupportsStream || !stringSliceContains(models[1].CapabilityTags, "input:text") {
+		t.Fatalf("explicit channel option should override inferred vision sync model = %#v", models[1])
+	}
+	if models[2].Type != "rerank" || models[2].BillingUnit != "request" || models[2].SupportsStream || !stringSliceContains(models[2].CapabilityTags, "output:rerank") {
+		t.Fatalf("rerank sync model = %#v", models[2])
 	}
 }
 

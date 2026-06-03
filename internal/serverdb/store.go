@@ -233,6 +233,7 @@ func (s *Store) initMarketplacePostgres(ctx context.Context) error {
 			api_keys_json TEXT NOT NULL DEFAULT '[]',
 			api_key_mode TEXT NOT NULL DEFAULT 'random',
 			models_json TEXT NOT NULL DEFAULT '[]',
+			model_options_json TEXT NOT NULL DEFAULT '{}',
 			model_mapping_json TEXT NOT NULL DEFAULT '{}',
 			status_code_mapping_json TEXT NOT NULL DEFAULT '{}',
 			param_override_json TEXT NOT NULL DEFAULT '{}',
@@ -537,6 +538,7 @@ func (s *Store) ensureMarketplacePostgresCompat(ctx context.Context) error {
 		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS tags_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS remark TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS model_mapping_json TEXT NOT NULL DEFAULT '{}'`,
+		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS model_options_json TEXT NOT NULL DEFAULT '{}'`,
 		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS consecutive_failures INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS circuit_open_until TIMESTAMPTZ`,
 		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT ''`,
@@ -1099,6 +1101,7 @@ func (s *Store) initPostgres(ctx context.Context) error {
 			base_url TEXT NOT NULL DEFAULT '',
 			api_key TEXT NOT NULL DEFAULT '',
 			models_json TEXT NOT NULL DEFAULT '[]',
+			model_options_json TEXT NOT NULL DEFAULT '{}',
 			model_mapping_json TEXT NOT NULL DEFAULT '{}',
 			enabled BOOLEAN NOT NULL DEFAULT TRUE,
 			weight INTEGER NOT NULL DEFAULT 1,
@@ -1361,6 +1364,7 @@ func (s *Store) initPostgres(ctx context.Context) error {
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS tags_json TEXT NOT NULL DEFAULT '[]'`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS remark TEXT NOT NULL DEFAULT ''`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS model_mapping_json TEXT NOT NULL DEFAULT '{}'`)
+	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS model_options_json TEXT NOT NULL DEFAULT '{}'`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS consecutive_failures INTEGER NOT NULL DEFAULT 0`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS circuit_open_until TIMESTAMPTZ`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS last_error TEXT NOT NULL DEFAULT ''`)
@@ -5930,7 +5934,7 @@ func marketplaceChannelColumns(includeAPIKey bool) string {
 	if includeAPIKey {
 		cols += `,api_key,api_keys_json`
 	}
-	return cols + `,api_key_mode,models_json,model_mapping_json,status_code_mapping_json,param_override_json,header_override_json,tags_json,remark,enabled,weight,priority,health_status,consecutive_failures,circuit_open_until,last_error,last_health_check,last_latency_ms,success_count,failure_count,last_balance,last_balance_checked_at,created_at,updated_at`
+	return cols + `,api_key_mode,models_json,model_options_json,model_mapping_json,status_code_mapping_json,param_override_json,header_override_json,tags_json,remark,enabled,weight,priority,health_status,consecutive_failures,circuit_open_until,last_error,last_health_check,last_latency_ms,success_count,failure_count,last_balance,last_balance_checked_at,created_at,updated_at`
 }
 
 type marketplaceStoredAPIKeysPayload struct {
@@ -6005,6 +6009,7 @@ func refreshStoredMarketplaceChannelAPIKeyInfo(c *shared.MarketplaceChannel) {
 
 func scanMarketplaceChannel(row interface{ Scan(dest ...any) error }, c *shared.MarketplaceChannel, includeAPIKey bool) error {
 	var modelsJSON string
+	var modelOptionsJSON string
 	var mappingJSON string
 	var apiKeysJSON string
 	var statusJSON string
@@ -6016,9 +6021,9 @@ func scanMarketplaceChannel(row interface{ Scan(dest ...any) error }, c *shared.
 	var lastBalanceCheckedAt sql.NullTime
 	var err error
 	if includeAPIKey {
-		err = row.Scan(&c.ID, &c.Name, &c.ProviderType, &c.BaseURL, &c.APIKey, &apiKeysJSON, &c.APIKeyMode, &modelsJSON, &mappingJSON, &statusJSON, &paramJSON, &headerJSON, &tagsJSON, &c.Remark, &c.Enabled, &c.Weight, &c.Priority, &c.HealthStatus, &c.ConsecutiveFailures, &circuitOpenUntil, &c.LastError, &lastHealthCheck, &c.LastLatencyMs, &c.SuccessCount, &c.FailureCount, &c.LastBalance, &lastBalanceCheckedAt, &c.CreatedAt, &c.UpdatedAt)
+		err = row.Scan(&c.ID, &c.Name, &c.ProviderType, &c.BaseURL, &c.APIKey, &apiKeysJSON, &c.APIKeyMode, &modelsJSON, &modelOptionsJSON, &mappingJSON, &statusJSON, &paramJSON, &headerJSON, &tagsJSON, &c.Remark, &c.Enabled, &c.Weight, &c.Priority, &c.HealthStatus, &c.ConsecutiveFailures, &circuitOpenUntil, &c.LastError, &lastHealthCheck, &c.LastLatencyMs, &c.SuccessCount, &c.FailureCount, &c.LastBalance, &lastBalanceCheckedAt, &c.CreatedAt, &c.UpdatedAt)
 	} else {
-		err = row.Scan(&c.ID, &c.Name, &c.ProviderType, &c.BaseURL, &c.APIKeyMode, &modelsJSON, &mappingJSON, &statusJSON, &paramJSON, &headerJSON, &tagsJSON, &c.Remark, &c.Enabled, &c.Weight, &c.Priority, &c.HealthStatus, &c.ConsecutiveFailures, &circuitOpenUntil, &c.LastError, &lastHealthCheck, &c.LastLatencyMs, &c.SuccessCount, &c.FailureCount, &c.LastBalance, &lastBalanceCheckedAt, &c.CreatedAt, &c.UpdatedAt)
+		err = row.Scan(&c.ID, &c.Name, &c.ProviderType, &c.BaseURL, &c.APIKeyMode, &modelsJSON, &modelOptionsJSON, &mappingJSON, &statusJSON, &paramJSON, &headerJSON, &tagsJSON, &c.Remark, &c.Enabled, &c.Weight, &c.Priority, &c.HealthStatus, &c.ConsecutiveFailures, &circuitOpenUntil, &c.LastError, &lastHealthCheck, &c.LastLatencyMs, &c.SuccessCount, &c.FailureCount, &c.LastBalance, &lastBalanceCheckedAt, &c.CreatedAt, &c.UpdatedAt)
 	}
 	if err != nil {
 		return err
@@ -6026,6 +6031,10 @@ func scanMarketplaceChannel(row interface{ Scan(dest ...any) error }, c *shared.
 	c.ModelsJSON = modelsJSON
 	if modelsJSON != "" {
 		json.Unmarshal([]byte(modelsJSON), &c.Models)
+	}
+	c.ModelOptionsJSON = modelOptionsJSON
+	if modelOptionsJSON != "" {
+		json.Unmarshal([]byte(modelOptionsJSON), &c.ModelOptions)
 	}
 	if includeAPIKey {
 		unmarshalMarketplaceStoredAPIKeys(apiKeysJSON, c)
@@ -6090,6 +6099,8 @@ func (s *Store) CreateMarketplaceChannel(ctx context.Context, c shared.Marketpla
 	c.ID = "mktc-" + randomToken()[:12]
 	modelsJSON, _ := json.Marshal(c.Models)
 	c.ModelsJSON = string(modelsJSON)
+	modelOptionsJSON, _ := json.Marshal(c.ModelOptions)
+	c.ModelOptionsJSON = string(modelOptionsJSON)
 	mappingJSON, _ := json.Marshal(c.ModelMapping)
 	c.ModelMappingJSON = string(mappingJSON)
 	apiKeysJSON := marshalMarketplaceStoredAPIKeys(c)
@@ -6097,8 +6108,8 @@ func (s *Store) CreateMarketplaceChannel(ctx context.Context, c shared.Marketpla
 	paramJSON, _ := json.Marshal(c.ParamOverride)
 	headerJSON, _ := json.Marshal(c.HeaderOverride)
 	tagsJSON, _ := json.Marshal(c.Tags)
-	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_channels (id,name,provider_type,base_url,api_key,api_keys_json,api_key_mode,models_json,model_mapping_json,status_code_mapping_json,param_override_json,header_override_json,tags_json,remark,enabled,weight,priority,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,NOW(),NOW())`,
-		c.ID, c.Name, c.ProviderType, c.BaseURL, c.APIKey, apiKeysJSON, c.APIKeyMode, c.ModelsJSON, c.ModelMappingJSON, string(statusJSON), string(paramJSON), string(headerJSON), string(tagsJSON), c.Remark, c.Enabled, c.Weight, c.Priority)
+	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_channels (id,name,provider_type,base_url,api_key,api_keys_json,api_key_mode,models_json,model_options_json,model_mapping_json,status_code_mapping_json,param_override_json,header_override_json,tags_json,remark,enabled,weight,priority,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,NOW(),NOW())`,
+		c.ID, c.Name, c.ProviderType, c.BaseURL, c.APIKey, apiKeysJSON, c.APIKeyMode, c.ModelsJSON, c.ModelOptionsJSON, c.ModelMappingJSON, string(statusJSON), string(paramJSON), string(headerJSON), string(tagsJSON), c.Remark, c.Enabled, c.Weight, c.Priority)
 	if err == nil {
 		_ = s.SyncMarketplaceAbilities(ctx)
 	}
@@ -6116,14 +6127,15 @@ func (s *Store) CloneMarketplaceChannel(ctx context.Context, id string, clone fu
 
 func (s *Store) UpdateMarketplaceChannel(ctx context.Context, c shared.MarketplaceChannel) error {
 	modelsJSON, _ := json.Marshal(c.Models)
+	modelOptionsJSON, _ := json.Marshal(c.ModelOptions)
 	mappingJSON, _ := json.Marshal(c.ModelMapping)
 	apiKeysJSON := marshalMarketplaceStoredAPIKeys(c)
 	statusJSON, _ := json.Marshal(c.StatusCodeMapping)
 	paramJSON, _ := json.Marshal(c.ParamOverride)
 	headerJSON, _ := json.Marshal(c.HeaderOverride)
 	tagsJSON, _ := json.Marshal(c.Tags)
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_channels SET name=$2,provider_type=$3,base_url=$4,api_key=$5,api_keys_json=$6,api_key_mode=$7,models_json=$8,model_mapping_json=$9,status_code_mapping_json=$10,param_override_json=$11,header_override_json=$12,tags_json=$13,remark=$14,enabled=$15,weight=$16,priority=$17,health_status=$18,consecutive_failures=$19,circuit_open_until=$20,last_error=$21,last_health_check=$22,updated_at=NOW() WHERE id=$1`,
-		c.ID, c.Name, c.ProviderType, c.BaseURL, c.APIKey, apiKeysJSON, c.APIKeyMode, string(modelsJSON), string(mappingJSON), string(statusJSON), string(paramJSON), string(headerJSON), string(tagsJSON), c.Remark, c.Enabled, c.Weight, c.Priority, c.HealthStatus, c.ConsecutiveFailures, nullableTime(c.CircuitOpenUntil), c.LastError, nullableTime(c.LastHealthCheck))
+	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_channels SET name=$2,provider_type=$3,base_url=$4,api_key=$5,api_keys_json=$6,api_key_mode=$7,models_json=$8,model_options_json=$9,model_mapping_json=$10,status_code_mapping_json=$11,param_override_json=$12,header_override_json=$13,tags_json=$14,remark=$15,enabled=$16,weight=$17,priority=$18,health_status=$19,consecutive_failures=$20,circuit_open_until=$21,last_error=$22,last_health_check=$23,updated_at=NOW() WHERE id=$1`,
+		c.ID, c.Name, c.ProviderType, c.BaseURL, c.APIKey, apiKeysJSON, c.APIKeyMode, string(modelsJSON), string(modelOptionsJSON), string(mappingJSON), string(statusJSON), string(paramJSON), string(headerJSON), string(tagsJSON), c.Remark, c.Enabled, c.Weight, c.Priority, c.HealthStatus, c.ConsecutiveFailures, nullableTime(c.CircuitOpenUntil), c.LastError, nullableTime(c.LastHealthCheck))
 	if err == nil {
 		_ = s.SyncMarketplaceAbilities(ctx)
 	}
