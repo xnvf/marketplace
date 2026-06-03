@@ -1785,6 +1785,9 @@ func marketplaceModelInputModalities(model shared.MarketplaceModel) []string {
 		if tag == "video" {
 			allowed = appendUniqueString(allowed, "video")
 		}
+		if tag == "audio" {
+			allowed = appendUniqueString(allowed, "audio")
+		}
 	}
 	modelType := strings.ToLower(strings.TrimSpace(model.Type))
 	if model.SupportsVision || modelType == "vision" || modelType == "image" {
@@ -1792,6 +1795,9 @@ func marketplaceModelInputModalities(model shared.MarketplaceModel) []string {
 	}
 	if modelType == "video" {
 		allowed = appendUniqueString(allowed, "video")
+	}
+	if modelType == "audio" {
+		allowed = appendUniqueString(allowed, "audio")
 	}
 	return normalizeStringList(allowed)
 }
@@ -1917,9 +1923,54 @@ func openAIMediaURLFromPart(part map[string]any, keys ...string) string {
 			if urlValue := strings.TrimSpace(stringValue(v["video_url"])); urlValue != "" {
 				return urlValue
 			}
+			if urlValue := strings.TrimSpace(stringValue(v["audio_url"])); urlValue != "" {
+				return urlValue
+			}
 		}
 	}
 	return ""
+}
+
+func openAIAudioInlineDataFromPart(part map[string]any) (string, string, bool) {
+	value, ok := part["input_audio"]
+	if !ok {
+		value = part["audio"]
+	}
+	switch v := value.(type) {
+	case string:
+		if strings.TrimSpace(v) == "" {
+			return "", "", false
+		}
+		if mimeType, data, ok := openAIDataURLParts(v); ok {
+			return mimeType, data, true
+		}
+		return "audio/mpeg", strings.TrimSpace(v), true
+	case map[string]any:
+		data := strings.TrimSpace(stringValue(v["data"]))
+		if data == "" {
+			return "", "", false
+		}
+		format := strings.ToLower(strings.TrimSpace(firstNonEmpty(stringValue(v["format"]), stringValue(v["mime_type"]), stringValue(v["mimeType"]))))
+		if strings.HasPrefix(format, "audio/") {
+			return format, data, true
+		}
+		switch format {
+		case "wav", "wave":
+			return "audio/wav", data, true
+		case "mp3", "mpeg":
+			return "audio/mpeg", data, true
+		case "m4a":
+			return "audio/mp4", data, true
+		case "ogg":
+			return "audio/ogg", data, true
+		case "flac":
+			return "audio/flac", data, true
+		default:
+			return "audio/mpeg", data, true
+		}
+	default:
+		return "", "", false
+	}
 }
 
 func inferMarketplaceMediaMime(raw, fallback string) string {
@@ -2039,6 +2090,8 @@ func openAIContentToClaudeBlocks(content any) ([]map[string]any, error) {
 				}
 			case "video_url", "input_video":
 				return nil, fmt.Errorf("claude adapter does not support video input")
+			case "audio_url", "input_audio":
+				return nil, fmt.Errorf("claude adapter does not support audio input")
 			}
 		}
 		return blocks, nil
@@ -2454,6 +2507,14 @@ func openAIContentToGeminiParts(content any) []geminiRequestPart {
 		}
 		parts = append(parts, geminiRequestPart{FileData: &geminiRequestFileData{MimeType: inferMarketplaceMediaMime(urlValue, fallbackMime), FileURI: urlValue}})
 	}
+	addInlineAudio := func(m map[string]any) bool {
+		mimeType, data, ok := openAIAudioInlineDataFromPart(m)
+		if !ok {
+			return false
+		}
+		parts = append(parts, geminiRequestPart{InlineData: &geminiRequestInlineData{MimeType: mimeType, Data: data}})
+		return true
+	}
 	switch value := content.(type) {
 	case string:
 		if strings.TrimSpace(value) != "" {
@@ -2479,8 +2540,12 @@ func openAIContentToGeminiParts(content any) []geminiRequestPart {
 				addMedia(openAIMediaURLFromPart(m, "image_url", "input_image"), "image/png")
 			case "video_url", "input_video":
 				addMedia(openAIMediaURLFromPart(m, "video_url", "input_video"), "video/mp4")
-			case "audio_url", "input_audio":
-				addMedia(openAIMediaURLFromPart(m, "audio_url", "input_audio"), "audio/mpeg")
+			case "audio_url":
+				addMedia(openAIMediaURLFromPart(m, "audio_url"), "audio/mpeg")
+			case "input_audio":
+				if !addInlineAudio(m) {
+					addMedia(openAIMediaURLFromPart(m, "input_audio"), "audio/mpeg")
+				}
 			}
 		}
 	}

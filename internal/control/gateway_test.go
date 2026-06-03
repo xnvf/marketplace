@@ -338,6 +338,36 @@ func TestOpenAIRequestInputModalitiesDetectsChatImagesAndVideos(t *testing.T) {
 	}
 }
 
+func TestOpenAIRequestInputModalitiesDetectsChatAudioAndMultipartAudio(t *testing.T) {
+	body := []byte(`{"model":"audio-chat","messages":[{"role":"user","content":[{"type":"text","text":"转写这段音频"},{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}]}]}`)
+	got := openAIRequestInputModalities("/v1/chat/completions", "application/json", body)
+	for _, want := range []string{"text", "audio"} {
+		if !stringSliceContains(got, want) {
+			t.Fatalf("modalities = %#v, missing %s", got, want)
+		}
+	}
+
+	var buf bytes.Buffer
+	writer := multipart.NewWriter(&buf)
+	if err := writer.WriteField("model", "whisper-1"); err != nil {
+		t.Fatal(err)
+	}
+	part, err := writer.CreateFormFile("file", "audio.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("RIFF....WAVE")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got = openAIRequestInputModalities("/v1/audio/transcriptions", writer.FormDataContentType(), buf.Bytes())
+	if len(got) != 1 || got[0] != "audio" {
+		t.Fatalf("multipart audio modalities = %#v", got)
+	}
+}
+
 func TestMarketplaceModelSupportsInputModalities(t *testing.T) {
 	textOnly := shared.MarketplaceModel{Name: "qwen", Type: "LLM", CapabilityTags: []string{"input:text"}}
 	if err := marketplaceModelSupportsInputModalities(textOnly, []string{"text"}); err != nil {
@@ -358,6 +388,14 @@ func TestMarketplaceModelSupportsInputModalities(t *testing.T) {
 	video := shared.MarketplaceModel{Name: "video", Type: "video", CapabilityTags: []string{"input:text", "input:video"}}
 	if err := marketplaceModelSupportsInputModalities(video, []string{"text", "video"}); err != nil {
 		t.Fatalf("video model should allow video: %v", err)
+	}
+
+	audio := shared.MarketplaceModel{Name: "whisper", Type: "audio"}
+	if err := marketplaceModelSupportsInputModalities(audio, []string{"audio"}); err != nil {
+		t.Fatalf("audio model should allow audio: %v", err)
+	}
+	if err := marketplaceModelSupportsInputModalities(textOnly, []string{"audio"}); err == nil || !strings.Contains(err.Error(), "audio") {
+		t.Fatalf("text model should reject audio, got %v", err)
 	}
 }
 
@@ -386,10 +424,10 @@ func TestMarketplaceRelayCandidatesSupportingInputModalitiesUsesChannelOptions(t
 }
 
 func TestMarketplaceAdapterSupportsInputModalitiesByProvider(t *testing.T) {
-	if err := marketplaceAdapterSupportsInputModalities(marketplaceAdapterForProvider("openai"), []string{"text", "image", "video"}); err != nil {
+	if err := marketplaceAdapterSupportsInputModalities(marketplaceAdapterForProvider("openai"), []string{"text", "image", "video", "audio"}); err != nil {
 		t.Fatalf("openai-compatible should pass multimodal inputs: %v", err)
 	}
-	if err := marketplaceAdapterSupportsInputModalities(marketplaceAdapterForProvider("gemini"), []string{"text", "image", "video"}); err != nil {
+	if err := marketplaceAdapterSupportsInputModalities(marketplaceAdapterForProvider("gemini"), []string{"text", "image", "video", "audio"}); err != nil {
 		t.Fatalf("gemini should pass multimodal inputs: %v", err)
 	}
 	if err := marketplaceAdapterSupportsInputModalities(marketplaceAdapterForProvider("claude"), []string{"text", "image"}); err != nil {
@@ -397,6 +435,9 @@ func TestMarketplaceAdapterSupportsInputModalitiesByProvider(t *testing.T) {
 	}
 	if err := marketplaceAdapterSupportsInputModalities(marketplaceAdapterForProvider("claude"), []string{"video"}); err == nil || !strings.Contains(err.Error(), "video") {
 		t.Fatalf("claude should reject video, got %v", err)
+	}
+	if err := marketplaceAdapterSupportsInputModalities(marketplaceAdapterForProvider("claude"), []string{"audio"}); err == nil || !strings.Contains(err.Error(), "audio") {
+		t.Fatalf("claude should reject audio, got %v", err)
 	}
 }
 
@@ -432,6 +473,49 @@ func TestConvertOpenAIChatRequestToClaudeMessagesRejectsVideo(t *testing.T) {
 	_, err := openAIChatRequestToClaudeMessages(body, "claude-3-5-sonnet-20241022")
 	if err == nil || !strings.Contains(err.Error(), "video") {
 		t.Fatalf("expected video rejection, got %v", err)
+	}
+}
+
+func TestConvertOpenAIChatRequestToClaudeMessagesRejectsAudio(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}}]}]}`)
+	_, err := openAIChatRequestToClaudeMessages(body, "claude-3-5-sonnet-20241022")
+	if err == nil || !strings.Contains(err.Error(), "audio") {
+		t.Fatalf("expected audio rejection, got %v", err)
+	}
+}
+
+func TestConvertOpenAIChatRequestToGeminiGenerateContentPreservesAudio(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"转写"},{"type":"input_audio","input_audio":{"data":"UklGRg==","format":"wav"}},{"type":"audio_url","audio_url":{"url":"https://cdn.example.com/demo.mp3"}}]}]}`)
+	out, err := openAIChatRequestToGeminiGenerateContent(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Contents []struct {
+			Parts []struct {
+				Text       string `json:"text"`
+				InlineData *struct {
+					MimeType string `json:"mimeType"`
+					Data     string `json:"data"`
+				} `json:"inlineData"`
+				FileData *struct {
+					MimeType string `json:"mimeType"`
+					FileURI  string `json:"fileUri"`
+				} `json:"fileData"`
+			} `json:"parts"`
+		} `json:"contents"`
+	}
+	if err := json.Unmarshal(out, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Contents) != 1 || len(payload.Contents[0].Parts) != 3 {
+		t.Fatalf("payload = %#v", payload)
+	}
+	if payload.Contents[0].Parts[1].InlineData == nil || payload.Contents[0].Parts[1].InlineData.MimeType != "audio/wav" || payload.Contents[0].Parts[1].InlineData.Data != "UklGRg==" {
+		t.Fatalf("inline audio part = %#v", payload.Contents[0].Parts[1])
+	}
+	if payload.Contents[0].Parts[2].FileData == nil || payload.Contents[0].Parts[2].FileData.MimeType != "audio/mpeg" || payload.Contents[0].Parts[2].FileData.FileURI != "https://cdn.example.com/demo.mp3" {
+		t.Fatalf("file audio part = %#v", payload.Contents[0].Parts[2])
 	}
 }
 
