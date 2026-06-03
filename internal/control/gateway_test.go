@@ -328,6 +328,151 @@ func TestMarketplaceProxyRequestURLNormalizesVersionedBase(t *testing.T) {
 	}
 }
 
+func TestOpenAIRequestInputModalitiesDetectsChatImagesAndVideos(t *testing.T) {
+	body := []byte(`{"model":"vision-video","messages":[{"role":"user","content":[{"type":"text","text":"看一下"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AAA="}},{"type":"video_url","video_url":{"url":"https://cdn.example.com/demo.mp4"}}]}]}`)
+	got := openAIRequestInputModalities("/v1/chat/completions", "application/json", body)
+	for _, want := range []string{"text", "image", "video"} {
+		if !stringSliceContains(got, want) {
+			t.Fatalf("modalities = %#v, missing %s", got, want)
+		}
+	}
+}
+
+func TestMarketplaceModelSupportsInputModalities(t *testing.T) {
+	textOnly := shared.MarketplaceModel{Name: "qwen", Type: "LLM", CapabilityTags: []string{"input:text"}}
+	if err := marketplaceModelSupportsInputModalities(textOnly, []string{"text"}); err != nil {
+		t.Fatalf("text model should allow text: %v", err)
+	}
+	if err := marketplaceModelSupportsInputModalities(textOnly, []string{"text", "image"}); err == nil || !strings.Contains(err.Error(), "image") {
+		t.Fatalf("text model should reject image, got %v", err)
+	}
+
+	vision := shared.MarketplaceModel{Name: "qwen-vl", Type: "vision", SupportsVision: true, CapabilityTags: []string{"input:text", "input:image"}}
+	if err := marketplaceModelSupportsInputModalities(vision, []string{"text", "image"}); err != nil {
+		t.Fatalf("vision model should allow image: %v", err)
+	}
+	if err := marketplaceModelSupportsInputModalities(vision, []string{"video"}); err == nil || !strings.Contains(err.Error(), "video") {
+		t.Fatalf("vision model should reject video, got %v", err)
+	}
+
+	video := shared.MarketplaceModel{Name: "video", Type: "video", CapabilityTags: []string{"input:text", "input:video"}}
+	if err := marketplaceModelSupportsInputModalities(video, []string{"text", "video"}); err != nil {
+		t.Fatalf("video model should allow video: %v", err)
+	}
+}
+
+func TestMarketplaceRelayCandidatesSupportingInputModalitiesUsesChannelOptions(t *testing.T) {
+	resolved := marketplaceModelMappingResolution{InternalModel: "qwen-vl", UpstreamModel: "qwen-vl"}
+	candidates := []marketplaceRelayCandidate{{
+		ChannelID:    "text-only",
+		ProviderType: "openai",
+		RouteReason:  "channel",
+		Mapping:      map[string]string{},
+		Channel:      shared.MarketplaceChannel{ID: "text-only", Name: "文字渠道", ModelOptions: map[string]shared.MarketplaceChannelModelOption{"qwen-vl": {InputModalities: []string{"text"}}}},
+	}, {
+		ChannelID:    "vision",
+		ProviderType: "openai",
+		RouteReason:  "channel",
+		Mapping:      map[string]string{},
+		Channel:      shared.MarketplaceChannel{ID: "vision", Name: "视觉渠道", ModelOptions: map[string]shared.MarketplaceChannelModelOption{"qwen-vl": {InputModalities: []string{"text", "image"}}}},
+	}}
+	filtered, errText := marketplaceRelayCandidatesSupportingInputModalities(candidates, resolved, "qwen-vl", []string{"text", "image"})
+	if len(filtered) != 1 || filtered[0].ChannelID != "vision" {
+		t.Fatalf("filtered = %#v err=%s", filtered, errText)
+	}
+	if !strings.Contains(errText, "image") {
+		t.Fatalf("expected rejected channel reason to mention image, got %q", errText)
+	}
+}
+
+func TestMarketplaceAdapterSupportsInputModalitiesByProvider(t *testing.T) {
+	if err := marketplaceAdapterSupportsInputModalities(marketplaceAdapterForProvider("openai"), []string{"text", "image", "video"}); err != nil {
+		t.Fatalf("openai-compatible should pass multimodal inputs: %v", err)
+	}
+	if err := marketplaceAdapterSupportsInputModalities(marketplaceAdapterForProvider("gemini"), []string{"text", "image", "video"}); err != nil {
+		t.Fatalf("gemini should pass multimodal inputs: %v", err)
+	}
+	if err := marketplaceAdapterSupportsInputModalities(marketplaceAdapterForProvider("claude"), []string{"text", "image"}); err != nil {
+		t.Fatalf("claude should pass image inputs: %v", err)
+	}
+	if err := marketplaceAdapterSupportsInputModalities(marketplaceAdapterForProvider("claude"), []string{"video"}); err == nil || !strings.Contains(err.Error(), "video") {
+		t.Fatalf("claude should reject video, got %v", err)
+	}
+}
+
+func TestConvertOpenAIChatRequestToClaudeMessagesPreservesImageBlocks(t *testing.T) {
+	body := []byte(`{"model":"claude-public","messages":[{"role":"user","content":[{"type":"text","text":"描述图片"},{"type":"image_url","image_url":{"url":"data:image/png;base64,QUJD"}}]}]}`)
+	out, err := openAIChatRequestToClaudeMessages(body, "claude-3-5-sonnet-20241022")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Messages []struct {
+			Role    string           `json:"role"`
+			Content []map[string]any `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(out, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Messages) != 1 || len(payload.Messages[0].Content) != 2 {
+		t.Fatalf("messages = %#v", payload.Messages)
+	}
+	if payload.Messages[0].Content[0]["type"] != "text" || payload.Messages[0].Content[0]["text"] != "描述图片" {
+		t.Fatalf("text block = %#v", payload.Messages[0].Content[0])
+	}
+	source, ok := payload.Messages[0].Content[1]["source"].(map[string]any)
+	if payload.Messages[0].Content[1]["type"] != "image" || !ok || source["type"] != "base64" || source["media_type"] != "image/png" || source["data"] != "QUJD" {
+		t.Fatalf("image block = %#v", payload.Messages[0].Content[1])
+	}
+}
+
+func TestConvertOpenAIChatRequestToClaudeMessagesRejectsVideo(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":[{"type":"video_url","video_url":{"url":"https://cdn.example.com/a.mp4"}}]}]}`)
+	_, err := openAIChatRequestToClaudeMessages(body, "claude-3-5-sonnet-20241022")
+	if err == nil || !strings.Contains(err.Error(), "video") {
+		t.Fatalf("expected video rejection, got %v", err)
+	}
+}
+
+func TestConvertOpenAIChatRequestToGeminiGenerateContentPreservesImageAndVideo(t *testing.T) {
+	body := []byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"分析"},{"type":"image_url","image_url":{"url":"data:image/png;base64,SU1H"}},{"type":"video_url","video_url":{"url":"https://cdn.example.com/demo.mp4"}}]}]}`)
+	out, err := openAIChatRequestToGeminiGenerateContent(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload struct {
+		Contents []struct {
+			Parts []struct {
+				Text       string `json:"text"`
+				InlineData *struct {
+					MimeType string `json:"mimeType"`
+					Data     string `json:"data"`
+				} `json:"inlineData"`
+				FileData *struct {
+					MimeType string `json:"mimeType"`
+					FileURI  string `json:"fileUri"`
+				} `json:"fileData"`
+			} `json:"parts"`
+		} `json:"contents"`
+	}
+	if err := json.Unmarshal(out, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.Contents) != 1 || len(payload.Contents[0].Parts) != 3 {
+		t.Fatalf("payload = %#v", payload)
+	}
+	if payload.Contents[0].Parts[0].Text != "分析" {
+		t.Fatalf("text part = %#v", payload.Contents[0].Parts[0])
+	}
+	if payload.Contents[0].Parts[1].InlineData == nil || payload.Contents[0].Parts[1].InlineData.MimeType != "image/png" || payload.Contents[0].Parts[1].InlineData.Data != "SU1H" {
+		t.Fatalf("image part = %#v", payload.Contents[0].Parts[1])
+	}
+	if payload.Contents[0].Parts[2].FileData == nil || payload.Contents[0].Parts[2].FileData.MimeType != "video/mp4" || payload.Contents[0].Parts[2].FileData.FileURI != "https://cdn.example.com/demo.mp4" {
+		t.Fatalf("video part = %#v", payload.Contents[0].Parts[2])
+	}
+}
+
 func TestConvertOpenAIChatRequestToClaudeMessages(t *testing.T) {
 	body := []byte(`{"model":"claude-public","messages":[{"role":"system","content":"你是助手"},{"role":"user","content":"你好"}],"max_tokens":128,"temperature":0.2}`)
 	out, err := openAIChatRequestToClaudeMessages(body, "claude-3-5-sonnet-20241022")

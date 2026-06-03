@@ -79,6 +79,22 @@ type openAIModel struct {
 	OwnedBy string `json:"owned_by"`
 }
 
+type geminiRequestInlineData struct {
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
+}
+
+type geminiRequestFileData struct {
+	MimeType string `json:"mimeType"`
+	FileURI  string `json:"fileUri"`
+}
+
+type geminiRequestPart struct {
+	Text       string                   `json:"text,omitempty"`
+	InlineData *geminiRequestInlineData `json:"inlineData,omitempty"`
+	FileData   *geminiRequestFileData   `json:"fileData,omitempty"`
+}
+
 type gatewayServiceContext struct {
 	Key     shared.AIServiceKey
 	Service shared.AIServiceInstance
@@ -1218,6 +1234,20 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		writeOpenAIError(w, http.StatusNotFound, "model not found: "+resolved.InternalModel, "invalid_request_error")
 		return
 	}
+	requestInputModalities := openAIRequestInputModalities(r.URL.Path, contentType, body)
+	if err := marketplaceModelSupportsInputModalities(mktModel, requestInputModalities); err != nil {
+		logRequest(http.StatusBadRequest, err.Error())
+		writeOpenAIError(w, http.StatusBadRequest, err.Error(), "invalid_request_error")
+		return
+	}
+	provider, pErr := s.store.GetMarketplaceProvider(r.Context(), mktModel.ProviderID)
+	tries := marketplaceRelayCandidates(resolved, modelName, channels, mktModel, provider, pErr == nil, userGroup)
+	tries, routeModalityErr := marketplaceRelayCandidatesSupportingInputModalities(tries, resolved, modelName, requestInputModalities)
+	if len(tries) == 0 {
+		logRequest(http.StatusNotFound, firstNonEmpty(routeModalityErr, "model not available: "+modelName))
+		writeOpenAIError(w, http.StatusNotFound, firstNonEmpty(routeModalityErr, "model not available: "+modelName), "invalid_request_error")
+		return
+	}
 	reservedQuotaTokens := int(requestTokenEstimate)
 	quotaReserved := false
 	if quotaOK, quotaErr := s.store.ReserveMarketplaceQuota(r.Context(), key.UserID, resolved.InternalModel, reservedQuotaTokens); quotaErr != nil {
@@ -1283,17 +1313,6 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 	var upstreamURL, apiKey, channelID, providerID string
 	var upstreamErr error
 
-	provider, pErr := s.store.GetMarketplaceProvider(r.Context(), mktModel.ProviderID)
-	tries := marketplaceRelayCandidates(resolved, modelName, channels, mktModel, provider, pErr == nil, userGroup)
-
-	if len(tries) == 0 {
-		releaseQuotaReservation()
-		refundPrecharge("no available upstream")
-		logRequest(http.StatusNotFound, "model not available: "+modelName)
-		writeOpenAIError(w, http.StatusNotFound, "model not available: "+modelName, "invalid_request_error")
-		return
-	}
-
 	policy := marketplaceRetryPolicyFromSystemSettings(systemSettings)
 	channelFailureThreshold := marketplaceChannelFailureThreshold(systemSettings)
 	client := marketplaceSecureHTTPClient(policy.RequestTimeout)
@@ -1332,6 +1351,14 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		adapter := marketplaceAdapterForProvider(try.ProviderType)
 		if !adapter.Supports(capability) {
 			upstreamErr = fmt.Errorf("provider %s does not support %s", try.ProviderType, capability)
+			continue
+		}
+		if err := marketplaceChannelSupportsInputModalities(try.Channel, upstreamModel, resolved.InternalModel, modelName, requestInputModalities); err != nil {
+			upstreamErr = err
+			continue
+		}
+		if err := marketplaceAdapterSupportsInputModalities(adapter, requestInputModalities); err != nil {
+			upstreamErr = err
 			continue
 		}
 		convertedPath, convertedBody, convErr := adapter.ConvertRequest(targetPath, reqBody, upstreamModel)
@@ -1580,12 +1607,343 @@ func openAIContentText(content any) string {
 			}
 			if text, ok := m["text"].(string); ok {
 				parts = append(parts, text)
+				continue
+			}
+			if text, ok := m["input_text"].(string); ok {
+				parts = append(parts, text)
 			}
 		}
 		return strings.Join(parts, "")
+	case map[string]any:
+		if text, ok := value["text"].(string); ok {
+			return text
+		}
+		if text, ok := value["input_text"].(string); ok {
+			return text
+		}
+		if inner, ok := value["content"]; ok {
+			return openAIContentText(inner)
+		}
+		return ""
 	default:
 		return ""
 	}
+}
+
+func openAIRequestInputModalities(path, contentType string, body []byte) []string {
+	mods := map[string]struct{}{}
+	add := func(value string) {
+		value = strings.ToLower(strings.TrimSpace(value))
+		if value != "" {
+			mods[value] = struct{}{}
+		}
+	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "multipart/form-data") {
+		switch marketplaceCapabilityFromPath(path) {
+		case "audio":
+			add("audio")
+		case "image":
+			add("text")
+			add("image")
+		default:
+			add("text")
+		}
+		return sortedMarketplaceModalities(mods)
+	}
+	var payload struct {
+		Messages []struct {
+			Content any `json:"content"`
+		} `json:"messages"`
+		Input  any `json:"input"`
+		Prompt any `json:"prompt"`
+	}
+	_ = json.Unmarshal(body, &payload)
+	for _, msg := range payload.Messages {
+		for _, mod := range openAIContentModalities(msg.Content) {
+			add(mod)
+		}
+	}
+	for _, mod := range openAIContentModalities(payload.Input) {
+		add(mod)
+	}
+	for _, mod := range openAIContentModalities(payload.Prompt) {
+		add(mod)
+	}
+	if len(mods) == 0 {
+		add("text")
+	}
+	return sortedMarketplaceModalities(mods)
+}
+
+func sortedMarketplaceModalities(mods map[string]struct{}) []string {
+	order := []string{"text", "image", "video", "audio", "embedding", "rerank"}
+	out := make([]string, 0, len(mods))
+	for _, item := range order {
+		if _, ok := mods[item]; ok {
+			out = append(out, item)
+			delete(mods, item)
+		}
+	}
+	for item := range mods {
+		out = append(out, item)
+	}
+	return normalizeStringList(out)
+}
+
+func openAIContentModalities(content any) []string {
+	mods := map[string]struct{}{}
+	add := func(value string) {
+		value = strings.ToLower(strings.TrimSpace(value))
+		if value != "" {
+			mods[value] = struct{}{}
+		}
+	}
+	var walk func(any)
+	walk = func(value any) {
+		switch v := value.(type) {
+		case string:
+			add("text")
+		case []any:
+			for _, item := range v {
+				walk(item)
+			}
+		case map[string]any:
+			typeName := strings.ToLower(strings.TrimSpace(stringValue(v["type"])))
+			switch typeName {
+			case "text", "input_text":
+				add("text")
+			case "image_url", "input_image":
+				add("image")
+			case "video_url", "input_video":
+				add("video")
+			case "audio_url", "input_audio":
+				add("audio")
+			}
+			if _, ok := v["text"]; ok {
+				add("text")
+			}
+			if _, ok := v["input_text"]; ok {
+				add("text")
+			}
+			if _, ok := v["image_url"]; ok {
+				add("image")
+			}
+			if _, ok := v["video_url"]; ok {
+				add("video")
+			}
+			if _, ok := v["input_image"]; ok {
+				add("image")
+			}
+			if _, ok := v["input_video"]; ok {
+				add("video")
+			}
+			if content, ok := v["content"]; ok {
+				walk(content)
+			}
+			if mimeType := strings.ToLower(strings.TrimSpace(stringValue(v["mime_type"]))); strings.HasPrefix(mimeType, "image/") {
+				add("image")
+			} else if strings.HasPrefix(mimeType, "video/") {
+				add("video")
+			} else if strings.HasPrefix(mimeType, "audio/") {
+				add("audio")
+			}
+		}
+	}
+	walk(content)
+	return sortedMarketplaceModalities(mods)
+}
+
+func stringValue(value any) string {
+	if s, ok := value.(string); ok {
+		return s
+	}
+	return ""
+}
+
+func marketplaceModelSupportsInputModalities(model shared.MarketplaceModel, required []string) error {
+	allowed := marketplaceModelInputModalities(model)
+	for _, item := range required {
+		item = strings.ToLower(strings.TrimSpace(item))
+		if item == "" || stringSliceContains(allowed, item) {
+			continue
+		}
+		return fmt.Errorf("model %s does not support %s input", firstNonEmpty(model.DisplayName, model.Name), item)
+	}
+	return nil
+}
+
+func marketplaceModelInputModalities(model shared.MarketplaceModel) []string {
+	allowed := []string{"text"}
+	for _, tag := range model.CapabilityTags {
+		tag = strings.ToLower(strings.TrimSpace(tag))
+		if strings.HasPrefix(tag, "input:") {
+			allowed = appendUniqueString(allowed, strings.TrimSpace(strings.TrimPrefix(tag, "input:")))
+		}
+		if tag == "vision" || tag == "image" {
+			allowed = appendUniqueString(allowed, "image")
+		}
+		if tag == "video" {
+			allowed = appendUniqueString(allowed, "video")
+		}
+	}
+	modelType := strings.ToLower(strings.TrimSpace(model.Type))
+	if model.SupportsVision || modelType == "vision" || modelType == "image" {
+		allowed = appendUniqueString(allowed, "image")
+	}
+	if modelType == "video" {
+		allowed = appendUniqueString(allowed, "video")
+	}
+	return normalizeStringList(allowed)
+}
+
+func marketplaceRelayCandidatesSupportingInputModalities(candidates []marketplaceRelayCandidate, resolved marketplaceModelMappingResolution, requestedModel string, required []string) ([]marketplaceRelayCandidate, string) {
+	out := make([]marketplaceRelayCandidate, 0, len(candidates))
+	lastErr := ""
+	for _, candidate := range candidates {
+		upstreamModel := marketplaceCandidateUpstreamModel(candidate, resolved, requestedModel)
+		adapter := marketplaceAdapterForProvider(candidate.ProviderType)
+		if err := marketplaceChannelSupportsInputModalities(candidate.Channel, upstreamModel, resolved.InternalModel, requestedModel, required); err != nil {
+			lastErr = err.Error()
+			continue
+		}
+		if err := marketplaceAdapterSupportsInputModalities(adapter, required); err != nil {
+			lastErr = err.Error()
+			continue
+		}
+		out = append(out, candidate)
+	}
+	return out, lastErr
+}
+
+func marketplaceChannelSupportsInputModalities(ch shared.MarketplaceChannel, upstreamModel, internalModel, requestedModel string, required []string) error {
+	if ch.ModelOptions == nil || len(ch.ModelOptions) == 0 {
+		return nil
+	}
+	option, ok := marketplaceChannelModelOptionFor(ch.ModelOptions, upstreamModel, internalModel, requestedModel)
+	if !ok || len(option.InputModalities) == 0 {
+		return nil
+	}
+	allowed := normalizeStringList(option.InputModalities)
+	if len(allowed) == 0 {
+		return nil
+	}
+	for _, item := range required {
+		item = strings.ToLower(strings.TrimSpace(item))
+		if item == "" || stringSliceContains(allowed, item) {
+			continue
+		}
+		return fmt.Errorf("channel %s model %s does not support %s input", firstNonEmpty(ch.Name, ch.ID), firstNonEmpty(upstreamModel, internalModel, requestedModel), item)
+	}
+	return nil
+}
+
+func marketplaceChannelModelOptionFor(options map[string]shared.MarketplaceChannelModelOption, names ...string) (shared.MarketplaceChannelModelOption, bool) {
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		for key, option := range options {
+			if strings.EqualFold(strings.TrimSpace(key), name) {
+				return option, true
+			}
+		}
+	}
+	return shared.MarketplaceChannelModelOption{}, false
+}
+
+func marketplaceAdapterSupportsInputModalities(adapter marketplaceProviderAdapter, required []string) error {
+	allowed := []string{"text"}
+	provider := ""
+	if concrete, ok := adapter.(marketplaceAdapter); ok {
+		provider = concrete.provider
+	}
+	switch adapter.Name() {
+	case "claude":
+		allowed = []string{"text", "image"}
+	case "gemini":
+		allowed = []string{"text", "image", "video", "audio"}
+	default:
+		if strings.EqualFold(provider, "ollama") {
+			allowed = []string{"text", "image"}
+		} else {
+			allowed = []string{"text", "image", "video", "audio"}
+		}
+	}
+	for _, item := range required {
+		item = strings.ToLower(strings.TrimSpace(item))
+		if item == "" || stringSliceContains(allowed, item) {
+			continue
+		}
+		return fmt.Errorf("provider %s does not support %s input", firstNonEmpty(adapter.Name(), provider), item)
+	}
+	return nil
+}
+
+func openAIDataURLParts(raw string) (string, string, bool) {
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(strings.ToLower(raw), "data:") {
+		return "", "", false
+	}
+	header, data, ok := strings.Cut(strings.TrimPrefix(raw, "data:"), ",")
+	if !ok {
+		return "", "", false
+	}
+	mimeType := strings.TrimSpace(strings.Split(header, ";")[0])
+	if mimeType == "" {
+		mimeType = "application/octet-stream"
+	}
+	return mimeType, data, true
+}
+
+func openAIMediaURLFromPart(part map[string]any, keys ...string) string {
+	for _, key := range keys {
+		value, ok := part[key]
+		if !ok {
+			continue
+		}
+		switch v := value.(type) {
+		case string:
+			if strings.TrimSpace(v) != "" {
+				return strings.TrimSpace(v)
+			}
+		case map[string]any:
+			if urlValue := strings.TrimSpace(stringValue(v["url"])); urlValue != "" {
+				return urlValue
+			}
+			if urlValue := strings.TrimSpace(stringValue(v["image_url"])); urlValue != "" {
+				return urlValue
+			}
+			if urlValue := strings.TrimSpace(stringValue(v["video_url"])); urlValue != "" {
+				return urlValue
+			}
+		}
+	}
+	return ""
+}
+
+func inferMarketplaceMediaMime(raw, fallback string) string {
+	if mimeType, _, ok := openAIDataURLParts(raw); ok {
+		return mimeType
+	}
+	low := strings.ToLower(strings.TrimSpace(raw))
+	for suffix, mimeType := range map[string]string{
+		".png":  "image/png",
+		".jpg":  "image/jpeg",
+		".jpeg": "image/jpeg",
+		".webp": "image/webp",
+		".gif":  "image/gif",
+		".mp4":  "video/mp4",
+		".mov":  "video/quicktime",
+		".webm": "video/webm",
+		".mp3":  "audio/mpeg",
+		".wav":  "audio/wav",
+	} {
+		if strings.Contains(low, suffix) {
+			return mimeType
+		}
+	}
+	return fallback
 }
 
 func openAIChatRequestToClaudeMessages(body []byte, upstreamModel string) ([]byte, error) {
@@ -1607,7 +1965,7 @@ func openAIChatRequestToClaudeMessages(body []byte, upstreamModel string) ([]byt
 	}
 	type claudeMessage struct {
 		Role    string `json:"role"`
-		Content string `json:"content"`
+		Content any    `json:"content"`
 	}
 	out := struct {
 		Model       string          `json:"model"`
@@ -1627,10 +1985,66 @@ func openAIChatRequestToClaudeMessages(body []byte, upstreamModel string) ([]byt
 				out.System += "\n" + content
 			}
 		case "assistant", "user":
-			out.Messages = append(out.Messages, claudeMessage{Role: msg.Role, Content: content})
+			if _, ok := msg.Content.(string); ok {
+				out.Messages = append(out.Messages, claudeMessage{Role: msg.Role, Content: content})
+				continue
+			}
+			blocks, err := openAIContentToClaudeBlocks(msg.Content)
+			if err != nil {
+				return nil, err
+			}
+			if len(blocks) == 0 && content != "" {
+				out.Messages = append(out.Messages, claudeMessage{Role: msg.Role, Content: content})
+			} else {
+				out.Messages = append(out.Messages, claudeMessage{Role: msg.Role, Content: blocks})
+			}
 		}
 	}
 	return json.Marshal(out)
+}
+
+func openAIContentToClaudeBlocks(content any) ([]map[string]any, error) {
+	switch value := content.(type) {
+	case string:
+		if strings.TrimSpace(value) == "" {
+			return nil, nil
+		}
+		return []map[string]any{{"type": "text", "text": value}}, nil
+	case []any:
+		blocks := make([]map[string]any, 0, len(value))
+		for _, item := range value {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			typeName := strings.ToLower(strings.TrimSpace(stringValue(m["type"])))
+			if typeName == "" && m["text"] != nil {
+				typeName = "text"
+			}
+			switch typeName {
+			case "text", "input_text":
+				text := firstNonEmpty(stringValue(m["text"]), stringValue(m["input_text"]))
+				if strings.TrimSpace(text) != "" {
+					blocks = append(blocks, map[string]any{"type": "text", "text": text})
+				}
+			case "image_url", "input_image":
+				urlValue := openAIMediaURLFromPart(m, "image_url", "input_image")
+				if urlValue == "" {
+					continue
+				}
+				if mimeType, data, ok := openAIDataURLParts(urlValue); ok {
+					blocks = append(blocks, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": mimeType, "data": data}})
+				} else {
+					blocks = append(blocks, map[string]any{"type": "image", "source": map[string]any{"type": "url", "url": urlValue}})
+				}
+			case "video_url", "input_video":
+				return nil, fmt.Errorf("claude adapter does not support video input")
+			}
+		}
+		return blocks, nil
+	default:
+		return nil, nil
+	}
 }
 
 func claudeMessagesResponseToOpenAIChat(body []byte, publicModel string) ([]byte, error) {
@@ -1983,39 +2397,36 @@ func openAIChatRequestToGeminiGenerateContent(body []byte) ([]byte, error) {
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, err
 	}
-	type part struct {
-		Text string `json:"text"`
-	}
 	type content struct {
-		Role  string `json:"role"`
-		Parts []part `json:"parts"`
+		Role  string              `json:"role"`
+		Parts []geminiRequestPart `json:"parts"`
 	}
 	out := struct {
 		SystemInstruction *struct {
-			Parts []part `json:"parts"`
+			Parts []geminiRequestPart `json:"parts"`
 		} `json:"systemInstruction,omitempty"`
 		Contents         []content      `json:"contents"`
 		GenerationConfig map[string]any `json:"generationConfig,omitempty"`
 	}{}
 	for _, msg := range req.Messages {
-		text := openAIContentText(msg.Content)
-		if text == "" {
+		parts := openAIContentToGeminiParts(msg.Content)
+		if len(parts) == 0 {
 			continue
 		}
 		if msg.Role == "system" {
 			if out.SystemInstruction == nil {
 				out.SystemInstruction = &struct {
-					Parts []part `json:"parts"`
+					Parts []geminiRequestPart `json:"parts"`
 				}{}
 			}
-			out.SystemInstruction.Parts = append(out.SystemInstruction.Parts, part{Text: text})
+			out.SystemInstruction.Parts = append(out.SystemInstruction.Parts, parts...)
 			continue
 		}
 		role := "user"
 		if msg.Role == "assistant" {
 			role = "model"
 		}
-		out.Contents = append(out.Contents, content{Role: role, Parts: []part{{Text: text}}})
+		out.Contents = append(out.Contents, content{Role: role, Parts: parts})
 	}
 	cfg := map[string]any{}
 	if req.Temperature != nil {
@@ -2028,6 +2439,52 @@ func openAIChatRequestToGeminiGenerateContent(body []byte) ([]byte, error) {
 		out.GenerationConfig = cfg
 	}
 	return json.Marshal(out)
+}
+
+func openAIContentToGeminiParts(content any) []geminiRequestPart {
+	parts := []geminiRequestPart{}
+	addMedia := func(urlValue, fallbackMime string) {
+		urlValue = strings.TrimSpace(urlValue)
+		if urlValue == "" {
+			return
+		}
+		if mimeType, data, ok := openAIDataURLParts(urlValue); ok {
+			parts = append(parts, geminiRequestPart{InlineData: &geminiRequestInlineData{MimeType: mimeType, Data: data}})
+			return
+		}
+		parts = append(parts, geminiRequestPart{FileData: &geminiRequestFileData{MimeType: inferMarketplaceMediaMime(urlValue, fallbackMime), FileURI: urlValue}})
+	}
+	switch value := content.(type) {
+	case string:
+		if strings.TrimSpace(value) != "" {
+			parts = append(parts, geminiRequestPart{Text: value})
+		}
+	case []any:
+		for _, item := range value {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			typeName := strings.ToLower(strings.TrimSpace(stringValue(m["type"])))
+			if typeName == "" && m["text"] != nil {
+				typeName = "text"
+			}
+			switch typeName {
+			case "text", "input_text":
+				text := firstNonEmpty(stringValue(m["text"]), stringValue(m["input_text"]))
+				if strings.TrimSpace(text) != "" {
+					parts = append(parts, geminiRequestPart{Text: text})
+				}
+			case "image_url", "input_image":
+				addMedia(openAIMediaURLFromPart(m, "image_url", "input_image"), "image/png")
+			case "video_url", "input_video":
+				addMedia(openAIMediaURLFromPart(m, "video_url", "input_video"), "video/mp4")
+			case "audio_url", "input_audio":
+				addMedia(openAIMediaURLFromPart(m, "audio_url", "input_audio"), "audio/mpeg")
+			}
+		}
+	}
+	return parts
 }
 
 func geminiResponseToOpenAIChat(body []byte, publicModel string) ([]byte, error) {
