@@ -427,6 +427,7 @@ func (s *Server) registerMarketplaceAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/marketplace/system-settings", s.authMktAdmin(s.handleMarketplaceSystemSettings))
 	mux.HandleFunc("/api/marketplace/registration", s.authMktAdmin(s.handleMarketplaceRegistration))
 	mux.HandleFunc("/api/marketplace/invites", s.authMktAdmin(s.handleMarketplaceInvites))
+	mux.HandleFunc("/api/marketplace/invites/", s.authMktAdmin(s.handleMarketplaceInviteByID))
 	mux.HandleFunc("/api/marketplace/users", s.authMktAdmin(s.handleMarketplaceUsers))
 	mux.HandleFunc("/api/marketplace/users/", s.authMktAdmin(s.handleMarketplaceUserByID))
 	mux.HandleFunc("/api/marketplace/providers", s.authMktAdmin(s.handleMarketplaceProviders))
@@ -5177,6 +5178,24 @@ func (s *Server) handleMarketplaceInvites(w http.ResponseWriter, r *http.Request
 		writeJSON(w, created)
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "GET/POST only")
+	}
+}
+
+func (s *Server) handleMarketplaceInviteByID(w http.ResponseWriter, r *http.Request) {
+	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/marketplace/invites/"), "/")
+	if id == "" {
+		writeErr(w, http.StatusBadRequest, "invite id required")
+		return
+	}
+	switch r.Method {
+	case http.MethodDelete:
+		if err := s.store.DeleteMarketplaceInviteCode(r.Context(), id); err != nil {
+			writeErr(w, http.StatusNotFound, err.Error())
+			return
+		}
+		writeJSON(w, map[string]any{"ok": true})
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "DELETE only")
 	}
 }
 

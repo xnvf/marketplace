@@ -23,7 +23,8 @@ func TestMarketplaceRegistrationStoreMethodContract(t *testing.T) {
 	var putSettings func(*Store, context.Context, shared.MarketplaceRegistrationSettings) error = (*Store).PutMarketplaceRegistrationSettings
 	var createInvite func(*Store, context.Context, shared.MarketplaceInviteCode) (shared.MarketplaceInviteCode, error) = (*Store).CreateMarketplaceInviteCode
 	var useInvite func(*Store, context.Context, string) (shared.MarketplaceInviteCode, error) = (*Store).UseMarketplaceInviteCode
-	if getSettings == nil || putSettings == nil || createInvite == nil || useInvite == nil {
+	var deleteInvite func(*Store, context.Context, string) error = (*Store).DeleteMarketplaceInviteCode
+	if getSettings == nil || putSettings == nil || createInvite == nil || useInvite == nil || deleteInvite == nil {
 		t.Fatalf("registration store contract missing")
 	}
 }

@@ -1621,6 +1621,42 @@ func TestMarketplaceFrontendStaticAndNavigationContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceFrontendIconVisualSystemContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{"function uiIcon(", "function iconButton(", "metric-card-icon", "quick-action", "btn-icon-inline", "hero-visual-mark", "login-metric-icon", "workbenchActionIcon"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("frontend missing icon visual system token %s", token)
+		}
+	}
+	for _, token := range []string{".ui-icon{display:block", ".btn-icon-inline{display:block", ".btn .btn-icon-inline{margin-left:0", "metricCard(label,value,icon){return'<div class=\"mini-metric metric-card\">'+metricIcon(icon)"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("frontend icon centering contract missing %s", token)
+		}
+	}
+	if strings.Contains(body, `<button class="btn btn-p">登录</button>`) || strings.Contains(body, `<button class="btn btn-p">注册</button>`) {
+		t.Fatalf("primary auth actions should use icon buttons, not dry text-only buttons")
+	}
+}
+
+func TestMarketplaceFrontendChannelListDensityContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	start := strings.Index(body, "function pgChannels(){")
+	end := strings.Index(body, "function channelModelsFromInput(){")
+	if start < 0 || end <= start {
+		t.Fatalf("channel list render function not found")
+	}
+	channelList := body[start:end]
+	if strings.Contains(channelList, "var keyText=c.api_key_set") || strings.Contains(channelList, "已保存密钥") || strings.Contains(channelList, "未保存密钥") {
+		t.Fatalf("channel list should not show saved-key noise in the primary channel cell")
+	}
+	if strings.Contains(channelList, "brandLine(c.name,c.provider_type") || strings.Contains(channelList, "brandAvatar(channelBrandValue(c),'tiny')+esc(c.provider_type") {
+		t.Fatalf("channel list should not repeat provider type twice in the channel cell")
+	}
+	if !strings.Contains(channelList, "channelSummaryLine(c)") {
+		t.Fatalf("channel list should use a compact summary line")
+	}
+}
+
 func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
 	body := marketplaceFrontendBundleForTest(t)
 	if strings.Contains(body, `<div class="page"><div class="stats"><div class="stat"><div class="sv">'+money(u.balance`) {
@@ -1639,13 +1675,16 @@ func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
 
 func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T) {
 	body := marketplaceFrontendBundleForTest(t)
-	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading", "vendor-tabs", "renderVendorTabs", "modelPriceHTML", "brandIconPath", "priceTemplateDrawerHost", "openPriceTemplateDrawer", "renderModelSquareBody", "renderModelAssetVendorBody", "inferModelModalities", "modelCapabilityPreset", "setFetchedModelPreset", "toggleFetchedModelModality", "channelModelOptionsForPayload", "capability-preset", "modality-chip", "model_options", "input_modalities", "output_modalities"} {
+	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading", "vendor-tabs", "renderVendorTabs", "modelPriceHTML", "brandIconPath", "priceTemplateDrawerHost", "openPriceTemplateDrawer", "renderModelSquareBody", "renderModelAssetVendorBody", "inferModelModalities", "modelCapabilityPreset", "toggleFetchedModelModality", "channelModelOptionsForPayload", "modality-chip", "model_options", "input_modalities", "output_modalities"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("frontend missing pricing template token %s", token)
 		}
 	}
+	if strings.Contains(body, "能力类型") || strings.Contains(body, "capability-preset") || strings.Contains(body, "setFetchedModelPreset") || strings.Contains(body, "capabilityPresetOptions") {
+		t.Fatalf("channel model preview should not expose a separate capability type preset; type is derived from input/output modalities")
+	}
 	if strings.Contains(body, "输入模态</label><select") || strings.Contains(body, "输出模态</label><select") || strings.Contains(body, "setFetchedModelModality") {
-		t.Fatalf("channel model capability UI must use presets and modality chips, not two single input/output selects")
+		t.Fatalf("channel model capability UI must use modality chips, not two single input/output selects")
 	}
 	if !strings.Contains(body, "模型资产不和渠道模型一一绑定") {
 		t.Fatalf("channel model discovery should explain channel-model to model-asset mapping")
@@ -1658,6 +1697,18 @@ func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T
 	}
 	if strings.Contains(body, "'入 '+money") || strings.Contains(body, " / 写 ") || strings.Contains(body, " / 读 ") || strings.Contains(body, " / 出 ") {
 		t.Fatalf("model pricing UI should use explicit four-part labels, not compressed 入/写/读/出 strings")
+	}
+}
+
+func TestMarketplaceFrontendInviteDeletionContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{"delInvite", "A.d('/api/marketplace/invites/", "删除邀请码", "邀请码列表"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("frontend missing invite deletion token %s", token)
+		}
+	}
+	if strings.Contains(body, "<th>创建时间</th></tr>") {
+		t.Fatalf("invite table should include an operation column for deletion")
 	}
 }
 
@@ -1771,6 +1822,7 @@ func marketplaceFrontendBundleForTest(t *testing.T) string {
 	files := []string{
 		"../../web/marketplace/index.html",
 		"../../web/marketplace/marketplace-app.js",
+		"../../web/marketplace/utility-first.css",
 	}
 	var b strings.Builder
 	for _, file := range files {

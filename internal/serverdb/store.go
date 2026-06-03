@@ -6556,6 +6556,21 @@ func (s *Store) UseMarketplaceInviteCode(ctx context.Context, code string) (shar
 	return item, err
 }
 
+func (s *Store) DeleteMarketplaceInviteCode(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("invite id required")
+	}
+	res, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_invite_codes WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 // User Groups
 func scanMarketplaceUserGroup(rows interface{ Scan(dest ...any) error }, g *shared.MarketplaceUserGroup) error {
 	if err := rows.Scan(&g.ID, &g.Name, &g.Description, &g.PriceRatio, &g.ModelAllowlistJSON, &g.ChannelAllowlistJSON, &g.RateLimitPerMin, &g.TPM, &g.DefaultBalance, &g.Enabled, &g.CreatedAt); err != nil {
