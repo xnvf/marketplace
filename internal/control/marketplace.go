@@ -1716,6 +1716,44 @@ type marketplaceRetryPolicy struct {
 	MaxRetries        int
 }
 
+func normalizeMarketplacePriceTemplates(items []shared.MarketplacePriceTemplate) []shared.MarketplacePriceTemplate {
+	out := make([]shared.MarketplacePriceTemplate, 0, len(items))
+	seen := map[string]bool{}
+	slugRe := regexp.MustCompile(`[^a-zA-Z0-9]+`)
+	for _, item := range items {
+		item.ID = strings.TrimSpace(item.ID)
+		item.Vendor = strings.TrimSpace(item.Vendor)
+		item.Name = strings.TrimSpace(item.Name)
+		item.Display = strings.TrimSpace(item.Display)
+		item.Source = strings.TrimSpace(item.Source)
+		if item.Vendor == "" || item.Name == "" {
+			continue
+		}
+		if item.Display == "" {
+			item.Display = item.Name
+		}
+		if item.ID == "" {
+			item.ID = "tmpl-" + strings.Trim(strings.ToLower(slugRe.ReplaceAllString(item.Vendor+"-"+item.Name, "-")), "-")
+		}
+		if item.ID == "tmpl-" {
+			item.ID = "tmpl-template"
+		}
+		baseID := item.ID
+		for n := 2; seen[item.ID]; n++ {
+			item.ID = fmt.Sprintf("%s-%d", baseID, n)
+		}
+		seen[item.ID] = true
+		if item.Context < 0 {
+			item.Context = 0
+		}
+		if item.Tags == nil {
+			item.Tags = []string{}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 func normalizeMarketplaceSystemSettings(settings shared.MarketplaceSystemSettings) shared.MarketplaceSystemSettings {
 	settings.PlatformName = strings.TrimSpace(settings.PlatformName)
 	if settings.PlatformName == "" {
@@ -1769,6 +1807,7 @@ func normalizeMarketplaceSystemSettings(settings shared.MarketplaceSystemSetting
 	if settings.LogRetentionDays <= 0 {
 		settings.LogRetentionDays = 30
 	}
+	settings.PriceTemplates = normalizeMarketplacePriceTemplates(settings.PriceTemplates)
 	return settings
 }
 

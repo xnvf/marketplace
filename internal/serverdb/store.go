@@ -6429,6 +6429,9 @@ func (s *Store) GetMarketplaceSystemSettings(ctx context.Context) (shared.Market
 	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_log_retention_days"); raw != "" {
 		settings.LogRetentionDays, _ = strconv.Atoi(raw)
 	}
+	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_price_templates"); strings.TrimSpace(raw) != "" {
+		_ = json.Unmarshal([]byte(raw), &settings.PriceTemplates)
+	}
 	return settings, nil
 }
 
@@ -6442,6 +6445,7 @@ func (s *Store) PutMarketplaceSystemSettings(ctx context.Context, settings share
 	if err := s.PutMarketplaceRegistrationSettings(ctx, registration); err != nil {
 		return err
 	}
+	priceTemplatesJSON, _ := json.Marshal(settings.PriceTemplates)
 	values := map[string]string{
 		"marketplace_platform_name":            strings.TrimSpace(settings.PlatformName),
 		"marketplace_logo_url":                 strings.TrimSpace(settings.LogoURL),
@@ -6464,6 +6468,7 @@ func (s *Store) PutMarketplaceSystemSettings(ctx context.Context, settings share
 		"marketplace_global_retry_count":       strconv.Itoa(settings.GlobalRetryCount),
 		"marketplace_channel_cooldown_seconds": strconv.Itoa(settings.ChannelCooldownSecs),
 		"marketplace_log_retention_days":       strconv.Itoa(settings.LogRetentionDays),
+		"marketplace_price_templates":          string(priceTemplatesJSON),
 		"retention_days":                       strconv.Itoa(settings.LogRetentionDays),
 	}
 	for key, value := range values {

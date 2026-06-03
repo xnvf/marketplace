@@ -1631,7 +1631,7 @@ func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
 
 func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T) {
 	body := marketplaceFrontendBundleForTest(t)
-	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading", "vendor-tabs", "renderVendorTabs", "modelPriceHTML", "brandIconPath"} {
+	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading", "vendor-tabs", "renderVendorTabs", "modelPriceHTML", "brandIconPath", "priceTemplateDrawerHost", "openPriceTemplateDrawer", "renderModelSquareBody", "renderModelAssetVendorBody"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("frontend missing pricing template token %s", token)
 		}
@@ -1701,6 +1701,25 @@ func marketplaceFrontendBundleForTest(t *testing.T) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+func TestMarketplaceSystemSettingsNormalizePriceTemplates(t *testing.T) {
+	settings := normalizeMarketplaceSystemSettings(shared.MarketplaceSystemSettings{PriceTemplates: []shared.MarketplacePriceTemplate{
+		{Vendor: "  DeepSeek ", Name: " deepseek-chat ", Display: "", Context: -1, Tags: nil},
+		{ID: "dup", Vendor: "MiniMax", Name: "m1"},
+		{ID: "dup", Vendor: "MiniMax", Name: "m2"},
+		{Vendor: "", Name: "skip"},
+	}})
+	if len(settings.PriceTemplates) != 3 {
+		t.Fatalf("templates = %#v", settings.PriceTemplates)
+	}
+	first := settings.PriceTemplates[0]
+	if first.Vendor != "DeepSeek" || first.Name != "deepseek-chat" || first.Display != "deepseek-chat" || first.Context != 0 || first.ID == "" || first.Tags == nil {
+		t.Fatalf("normalized first template = %#v", first)
+	}
+	if settings.PriceTemplates[1].ID != "dup" || settings.PriceTemplates[2].ID != "dup-2" {
+		t.Fatalf("duplicate ids should be made unique: %#v", settings.PriceTemplates)
+	}
 }
 
 func TestMarketplaceProviderAdapterSelection(t *testing.T) {
