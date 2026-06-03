@@ -1853,6 +1853,8 @@ type MarketplaceKey struct {
 	TokenQuota         int64     `json:"token_quota"`
 	TokenUsed          int64     `json:"token_used"`
 	RateLimitPerMin    int       `json:"rate_limit_per_min"`
+	MoneyQuota         float64   `json:"money_quota"`
+	MoneyUsed          float64   `json:"money_used"`
 	TPM                int64     `json:"tpm"`
 	ExpiresAt          time.Time `json:"expires_at,omitempty"`
 	LastUsedAt         time.Time `json:"last_used_at,omitempty"`

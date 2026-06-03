@@ -1182,6 +1182,14 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		logSettlementStatus = "pending"
 		precharged = estimateMarketplacePrecharge(mktModel, body)
 		if precharged > 0 {
+			if err := marketplaceKeyCanSpendMoney(key, precharged); err != nil {
+				releaseQuotaReservation()
+				logPrechargeStatus = "failed"
+				logSettlementStatus = "not_settled"
+				logRequest(http.StatusPaymentRequired, err.Error())
+				writeOpenAIError(w, http.StatusPaymentRequired, err.Error(), "insufficient_quota")
+				return
+			}
 			if _, err := s.store.DeductMarketplaceUserBalance(r.Context(), key.UserID, precharged, "marketplace precharge: "+resolved.InternalModel, key.ID); err != nil {
 				releaseQuotaReservation()
 				logPrechargeStatus = "failed"
@@ -1437,6 +1445,9 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			} else {
 				logSettlementStatus = "settled"
 			}
+		}
+		if charge.TotalRevenue > 0 {
+			_ = s.store.IncrementMarketplaceKeyMoneyUsed(r.Context(), key.ID, charge.TotalRevenue)
 		}
 		s.store.MarkMarketplaceKeyUsed(r.Context(), key.ID, totalTk, clientIP)
 		quotaLogMessage := ""

@@ -291,6 +291,8 @@ func (s *Store) initMarketplacePostgres(ctx context.Context) error {
 			ip_allowlist_json TEXT NOT NULL DEFAULT '[]',
 			token_quota BIGINT NOT NULL DEFAULT 0,
 			token_used BIGINT NOT NULL DEFAULT 0,
+			money_quota REAL NOT NULL DEFAULT 0,
+			money_used REAL NOT NULL DEFAULT 0,
 			rate_limit_per_min INTEGER NOT NULL DEFAULT 0,
 			tokens_per_min BIGINT NOT NULL DEFAULT 0,
 			expires_at TIMESTAMPTZ,
@@ -501,6 +503,8 @@ func (s *Store) ensureMarketplacePostgresCompat(ctx context.Context) error {
 		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS ip_allowlist_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS token_quota BIGINT NOT NULL DEFAULT 0`,
 		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS token_used BIGINT NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS money_quota REAL NOT NULL DEFAULT 0`,
+		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS money_used REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS rate_limit_per_min INTEGER NOT NULL DEFAULT 0`,
 		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS tokens_per_min BIGINT NOT NULL DEFAULT 0`,
 		`ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`,
@@ -1111,6 +1115,8 @@ func (s *Store) initPostgres(ctx context.Context) error {
 			ip_allowlist_json TEXT NOT NULL DEFAULT '[]',
 			token_quota BIGINT NOT NULL DEFAULT 0,
 			token_used BIGINT NOT NULL DEFAULT 0,
+			money_quota REAL NOT NULL DEFAULT 0,
+			money_used REAL NOT NULL DEFAULT 0,
 			rate_limit_per_min INTEGER NOT NULL DEFAULT 0,
 			tokens_per_min BIGINT NOT NULL DEFAULT 0,
 			expires_at TIMESTAMPTZ,
@@ -1309,6 +1315,8 @@ func (s *Store) initPostgres(ctx context.Context) error {
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS ip_allowlist_json TEXT NOT NULL DEFAULT '[]'`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS token_quota BIGINT NOT NULL DEFAULT 0`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS token_used BIGINT NOT NULL DEFAULT 0`)
+	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS money_quota REAL NOT NULL DEFAULT 0`)
+	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS money_used REAL NOT NULL DEFAULT 0`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS rate_limit_per_min INTEGER NOT NULL DEFAULT 0`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS tokens_per_min BIGINT NOT NULL DEFAULT 0`)
 	s.pg.ExecContext(ctx, `ALTER TABLE marketplace_keys ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`)
@@ -4912,16 +4920,23 @@ func (s *Store) DeductMarketplaceUserBalance(ctx context.Context, userID string,
 }
 
 func (s *Store) ListMarketplaceBalanceTransactions(ctx context.Context, userID string, limit int) ([]shared.MarketplaceBalanceTransaction, error) {
+	return s.ListMarketplaceBalanceTransactionsPaged(ctx, userID, limit, 0)
+}
+
+func (s *Store) ListMarketplaceBalanceTransactionsPaged(ctx context.Context, userID string, limit, offset int) ([]shared.MarketplaceBalanceTransaction, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
 	}
 	q := `SELECT bt.id,bt.user_id,bt.amount,bt.balance_after,bt.kind,bt.description,bt.operator_id,bt.reference_id,bt.created_at,COALESCE(mu.username,'') FROM marketplace_balance_transactions bt LEFT JOIN marketplace_users mu ON bt.user_id=mu.id`
 	var rows *sql.Rows
 	var err error
 	if strings.TrimSpace(userID) != "" {
-		rows, err = s.pg.QueryContext(ctx, q+` WHERE bt.user_id=$1 ORDER BY bt.created_at DESC LIMIT $2`, userID, limit)
+		rows, err = s.pg.QueryContext(ctx, q+` WHERE bt.user_id=$1 ORDER BY bt.created_at DESC LIMIT $2 OFFSET $3`, userID, limit, offset)
 	} else {
-		rows, err = s.pg.QueryContext(ctx, q+` ORDER BY bt.created_at DESC LIMIT $1`, limit)
+		rows, err = s.pg.QueryContext(ctx, q+` ORDER BY bt.created_at DESC LIMIT $1 OFFSET $2`, limit, offset)
 	}
 	if err != nil {
 		return nil, err
@@ -5370,7 +5385,7 @@ func (s *Store) GetMarketplaceModelByName(ctx context.Context, name string) (sha
 // Keys
 func scanMarketplaceKey(rows interface{ Scan(dest ...any) error }, k *shared.MarketplaceKey) error {
 	var lastUsed, expiresAt sql.NullTime
-	if err := rows.Scan(&k.ID, &k.UserID, &k.Name, &k.KeyValue, &k.ModelAllowlistJSON, &k.IPAllowlistJSON, &k.TokenQuota, &k.TokenUsed, &k.RateLimitPerMin, &k.TPM, &k.Enabled, &expiresAt, &lastUsed, &k.LastUsedIP, &k.CreatedAt); err != nil {
+	if err := rows.Scan(&k.ID, &k.UserID, &k.Name, &k.KeyValue, &k.ModelAllowlistJSON, &k.IPAllowlistJSON, &k.TokenQuota, &k.TokenUsed, &k.MoneyQuota, &k.MoneyUsed, &k.RateLimitPerMin, &k.TPM, &k.Enabled, &expiresAt, &lastUsed, &k.LastUsedIP, &k.CreatedAt); err != nil {
 		return err
 	}
 	if expiresAt.Valid {
@@ -5389,7 +5404,7 @@ func scanMarketplaceKey(rows interface{ Scan(dest ...any) error }, k *shared.Mar
 }
 
 func marketplaceKeyColumns() string {
-	return `id,user_id,name,key_value,model_allowlist_json,ip_allowlist_json,token_quota,token_used,rate_limit_per_min,tokens_per_min,enabled,expires_at,last_used_at,last_used_ip,created_at`
+	return `id,user_id,name,key_value,model_allowlist_json,ip_allowlist_json,token_quota,token_used,money_quota,money_used,rate_limit_per_min,tokens_per_min,enabled,expires_at,last_used_at,last_used_ip,created_at`
 }
 
 func (s *Store) ListMarketplaceKeys(ctx context.Context, userID string) ([]shared.MarketplaceKey, error) {
@@ -5428,9 +5443,9 @@ func (s *Store) GetMarketplaceKey(ctx context.Context, id, userID string) (share
 }
 
 func (s *Store) CreateMarketplaceKey(ctx context.Context, userID, name string) (shared.MarketplaceKey, error) {
-	k := shared.MarketplaceKey{ID: "mktk-" + randomToken()[:12], UserID: userID, Name: name, KeyValue: "cqyd-mkt-" + randomToken(), ModelAllowlistJSON: "[]", IPAllowlistJSON: "[]", TokenQuota: 0, TokenUsed: 0, RateLimitPerMin: 0, TPM: 0, Enabled: true, CreatedAt: time.Now().UTC()}
-	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_keys (id,user_id,name,key_value,model_allowlist_json,ip_allowlist_json,token_quota,token_used,rate_limit_per_min,tokens_per_min,enabled,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-		k.ID, k.UserID, k.Name, k.KeyValue, k.ModelAllowlistJSON, k.IPAllowlistJSON, k.TokenQuota, k.TokenUsed, k.RateLimitPerMin, k.TPM, k.Enabled, k.CreatedAt)
+	k := shared.MarketplaceKey{ID: "mktk-" + randomToken()[:12], UserID: userID, Name: name, KeyValue: "cqyd-mkt-" + randomToken(), ModelAllowlistJSON: "[]", IPAllowlistJSON: "[]", TokenQuota: 0, TokenUsed: 0, MoneyQuota: 0, MoneyUsed: 0, RateLimitPerMin: 0, TPM: 0, Enabled: true, CreatedAt: time.Now().UTC()}
+	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_keys (id,user_id,name,key_value,model_allowlist_json,ip_allowlist_json,token_quota,token_used,money_quota,money_used,rate_limit_per_min,tokens_per_min,enabled,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		k.ID, k.UserID, k.Name, k.KeyValue, k.ModelAllowlistJSON, k.IPAllowlistJSON, k.TokenQuota, k.TokenUsed, k.MoneyQuota, k.MoneyUsed, k.RateLimitPerMin, k.TPM, k.Enabled, k.CreatedAt)
 	return k, err
 }
 
@@ -5447,7 +5462,7 @@ func (s *Store) GetMarketplaceKeyByValue(ctx context.Context, keyValue string) (
 	var k shared.MarketplaceKey
 	var expiresAt, lastUsed sql.NullTime
 	err := s.pg.QueryRowContext(ctx, `SELECT `+marketplaceKeyColumns()+` FROM marketplace_keys WHERE key_value=$1 AND enabled=true`, keyValue).
-		Scan(&k.ID, &k.UserID, &k.Name, &k.KeyValue, &k.ModelAllowlistJSON, &k.IPAllowlistJSON, &k.TokenQuota, &k.TokenUsed, &k.RateLimitPerMin, &k.TPM, &k.Enabled, &expiresAt, &lastUsed, &k.LastUsedIP, &k.CreatedAt)
+		Scan(&k.ID, &k.UserID, &k.Name, &k.KeyValue, &k.ModelAllowlistJSON, &k.IPAllowlistJSON, &k.TokenQuota, &k.TokenUsed, &k.MoneyQuota, &k.MoneyUsed, &k.RateLimitPerMin, &k.TPM, &k.Enabled, &expiresAt, &lastUsed, &k.LastUsedIP, &k.CreatedAt)
 	if err != nil {
 		return k, err
 	}
@@ -6873,8 +6888,17 @@ func (s *Store) UpdateMarketplaceKey(ctx context.Context, k shared.MarketplaceKe
 	if !k.ExpiresAt.IsZero() {
 		expiresAt = k.ExpiresAt
 	}
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_keys SET name=$3,model_allowlist_json=$4,ip_allowlist_json=$5,token_quota=$6,rate_limit_per_min=$7,tokens_per_min=$8,expires_at=$9,enabled=$10 WHERE id=$1 AND user_id=$2`,
-		k.ID, k.UserID, k.Name, string(modelAllowlistJSON), string(ipAllowlistJSON), k.TokenQuota, k.RateLimitPerMin, k.TPM, expiresAt, k.Enabled)
+	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_keys SET name=$3,model_allowlist_json=$4,ip_allowlist_json=$5,token_quota=$6,rate_limit_per_min=$7,tokens_per_min=$8,expires_at=$9,enabled=$10,money_quota=$11 WHERE id=$1 AND user_id=$2`,
+		k.ID, k.UserID, k.Name, string(modelAllowlistJSON), string(ipAllowlistJSON), k.TokenQuota, k.RateLimitPerMin, k.TPM, expiresAt, k.Enabled, k.MoneyQuota)
+	return err
+}
+
+func (s *Store) IncrementMarketplaceKeyMoneyUsed(ctx context.Context, keyID string, amount float64) error {
+	keyID = strings.TrimSpace(keyID)
+	if keyID == "" || amount <= 0 {
+		return nil
+	}
+	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_keys SET money_used=money_used+$2 WHERE id=$1`, keyID, amount)
 	return err
 }
 

@@ -23,7 +23,9 @@ func TestMarketplaceBalanceStoreMethodContract(t *testing.T) {
 	var adjust func(*Store, context.Context, string, float64, string, string, string) (shared.MarketplaceBalanceTransaction, error) = (*Store).AdjustMarketplaceUserBalance
 	var deduct func(*Store, context.Context, string, float64, string, string) (shared.MarketplaceBalanceTransaction, error) = (*Store).DeductMarketplaceUserBalance
 	var list func(*Store, context.Context, string, int) ([]shared.MarketplaceBalanceTransaction, error) = (*Store).ListMarketplaceBalanceTransactions
-	if adjust == nil || deduct == nil || list == nil {
+	var listPaged func(*Store, context.Context, string, int, int) ([]shared.MarketplaceBalanceTransaction, error) = (*Store).ListMarketplaceBalanceTransactionsPaged
+	var incKeyMoney func(*Store, context.Context, string, float64) error = (*Store).IncrementMarketplaceKeyMoneyUsed
+	if adjust == nil || deduct == nil || list == nil || listPaged == nil || incKeyMoney == nil {
 		t.Fatalf("store balance method contract missing")
 	}
 }

@@ -861,6 +861,16 @@ func TestMarketplaceKeyPolicyPreventsTokenQuotaOverspend(t *testing.T) {
 	}
 }
 
+func TestMarketplaceKeyPolicyPreventsMoneyQuotaOverspend(t *testing.T) {
+	key := shared.MarketplaceKey{ID: "k", Enabled: true, MoneyQuota: 10, MoneyUsed: 9.5}
+	if err := marketplaceKeyCanSpendMoney(key, 0.49); err != nil {
+		t.Fatalf("request within key money quota should pass: %v", err)
+	}
+	if err := marketplaceKeyCanSpendMoney(key, 0.51); err == nil || !strings.Contains(err.Error(), "money quota") {
+		t.Fatalf("request exceeding key money quota should be blocked, got %v", err)
+	}
+}
+
 func TestMarketplaceKeyPolicyAllowsCIDRAndWildcardIPAllowlist(t *testing.T) {
 	now := time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC)
 	if err := marketplaceKeyCanStartRequest(shared.MarketplaceKey{ID: "k", Enabled: true, IPAllowlist: []string{"192.0.2.0/24"}}, "192.0.2.25", 0, 0, now); err != nil {

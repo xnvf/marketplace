@@ -4832,6 +4832,7 @@ func (s *Server) handleMarketplaceKeys(w http.ResponseWriter, r *http.Request) {
 		k.ModelAllowlist = req.ModelAllowlist
 		k.IPAllowlist = req.IPAllowlist
 		k.TokenQuota = req.TokenQuota
+		k.MoneyQuota = req.MoneyQuota
 		k.RateLimitPerMin = req.RateLimitPerMin
 		k.TPM = req.TPM
 		k.ExpiresAt = req.ExpiresAt
@@ -5400,7 +5401,13 @@ func (s *Server) handleMarketplaceUserBalanceTransactions(w http.ResponseWriter,
 			limit = parsed
 		}
 	}
-	items, err := s.store.ListMarketplaceBalanceTransactions(r.Context(), id, limit)
+	offset := 0
+	if raw := strings.TrimSpace(r.URL.Query().Get("offset")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil {
+			offset = parsed
+		}
+	}
+	items, err := s.store.ListMarketplaceBalanceTransactionsPaged(r.Context(), id, limit, offset)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

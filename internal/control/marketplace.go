@@ -165,6 +165,7 @@ func marketplaceKeyUpdatePayload(existing, submitted shared.MarketplaceKey) shar
 	submitted.UserID = existing.UserID
 	submitted.KeyValue = existing.KeyValue
 	submitted.TokenUsed = existing.TokenUsed
+	submitted.MoneyUsed = existing.MoneyUsed
 	submitted.LastUsedAt = existing.LastUsedAt
 	submitted.LastUsedIP = existing.LastUsedIP
 	submitted.CreatedAt = existing.CreatedAt
@@ -2363,6 +2364,16 @@ func marketplaceKeyCanStartRequest(key shared.MarketplaceKey, clientIP string, r
 	}
 	if key.TPM > 0 && recentTokens+requestTokens > key.TPM {
 		return fmt.Errorf("token rate limit exceeded")
+	}
+	return nil
+}
+
+func marketplaceKeyCanSpendMoney(key shared.MarketplaceKey, amount float64) error {
+	if amount <= 0 || key.MoneyQuota <= 0 {
+		return nil
+	}
+	if key.MoneyUsed+amount > key.MoneyQuota+0.0000001 {
+		return fmt.Errorf("money quota exceeded")
 	}
 	return nil
 }
