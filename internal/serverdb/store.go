@@ -4527,6 +4527,18 @@ func (s *Store) UpdateMarketplaceUser(ctx context.Context, u shared.MarketplaceU
 	return err
 }
 
+func (s *Store) UpdateMarketplaceUserProfile(ctx context.Context, userID, displayName string) (shared.MarketplaceUser, error) {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return shared.MarketplaceUser{}, fmt.Errorf("user id required")
+	}
+	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_users SET display_name=$2 WHERE id=$1`, userID, strings.TrimSpace(displayName))
+	if err != nil {
+		return shared.MarketplaceUser{}, err
+	}
+	return s.GetMarketplaceUser(ctx, userID)
+}
+
 func (s *Store) ChangeMarketplacePassword(ctx context.Context, userID, oldPwd, newPwd string) error {
 	var hash string
 	if err := s.pg.QueryRowContext(ctx, `SELECT password_hash FROM marketplace_users WHERE id=$1`, userID).Scan(&hash); err != nil {
@@ -4635,16 +4647,23 @@ func (s *Store) CreateMarketplaceRechargeOrder(ctx context.Context, userID, plan
 }
 
 func (s *Store) ListMarketplaceRechargeOrders(ctx context.Context, userID string, limit int) ([]shared.MarketplaceRechargeOrder, error) {
+	return s.ListMarketplaceRechargeOrdersPaged(ctx, userID, limit, 0)
+}
+
+func (s *Store) ListMarketplaceRechargeOrdersPaged(ctx context.Context, userID string, limit, offset int) ([]shared.MarketplaceRechargeOrder, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
 	}
 	q := `SELECT o.id,o.user_id,COALESCE(u.username,''),o.plan_id,o.plan_name,o.amount,o.bonus_amount,o.credit_amount,o.payable_amount,o.currency,o.status,o.payment_method,o.callback_json,o.created_at,o.paid_at FROM marketplace_recharge_orders o LEFT JOIN marketplace_users u ON u.id=o.user_id`
 	var rows *sql.Rows
 	var err error
 	if strings.TrimSpace(userID) != "" {
-		rows, err = s.pg.QueryContext(ctx, q+` WHERE o.user_id=$1 ORDER BY o.created_at DESC LIMIT $2`, strings.TrimSpace(userID), limit)
+		rows, err = s.pg.QueryContext(ctx, q+` WHERE o.user_id=$1 ORDER BY o.created_at DESC LIMIT $2 OFFSET $3`, strings.TrimSpace(userID), limit, offset)
 	} else {
-		rows, err = s.pg.QueryContext(ctx, q+` ORDER BY o.created_at DESC LIMIT $1`, limit)
+		rows, err = s.pg.QueryContext(ctx, q+` ORDER BY o.created_at DESC LIMIT $1 OFFSET $2`, limit, offset)
 	}
 	if err != nil {
 		return nil, err
@@ -4734,7 +4753,17 @@ func (s *Store) CreateMarketplaceRedeemCode(ctx context.Context, code shared.Mar
 }
 
 func (s *Store) ListMarketplaceRedeemCodes(ctx context.Context) ([]shared.MarketplaceRedeemCode, error) {
-	rows, err := s.pg.QueryContext(ctx, `SELECT id,code,credit_amount,max_uses,used_count,status,enabled,expires_at,created_at FROM marketplace_redeem_codes ORDER BY created_at DESC`)
+	return s.ListMarketplaceRedeemCodesPaged(ctx, 500, 0)
+}
+
+func (s *Store) ListMarketplaceRedeemCodesPaged(ctx context.Context, limit, offset int) ([]shared.MarketplaceRedeemCode, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.pg.QueryContext(ctx, `SELECT id,code,credit_amount,max_uses,used_count,status,enabled,expires_at,created_at FROM marketplace_redeem_codes ORDER BY created_at DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}
@@ -4813,7 +4842,7 @@ func marketplaceBalanceTotalDeltas(kind string, amount float64) (float64, float6
 		}
 		return 0, 0
 	}
-	if amount > 0 && kind == "adjust" {
+	if amount > 0 && (kind == "adjust" || kind == "admin_adjust" || kind == "manual_adjust") {
 		return amount, 0
 	}
 	if amount < 0 {
@@ -6366,7 +6395,17 @@ func (s *Store) CreateMarketplaceInviteCode(ctx context.Context, invite shared.M
 }
 
 func (s *Store) ListMarketplaceInviteCodes(ctx context.Context) ([]shared.MarketplaceInviteCode, error) {
-	rows, err := s.pg.QueryContext(ctx, `SELECT id,code,max_uses,used_count,enabled,expires_at,created_at FROM marketplace_invite_codes ORDER BY created_at DESC`)
+	return s.ListMarketplaceInviteCodesPaged(ctx, 500, 0)
+}
+
+func (s *Store) ListMarketplaceInviteCodesPaged(ctx context.Context, limit, offset int) ([]shared.MarketplaceInviteCode, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 100
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := s.pg.QueryContext(ctx, `SELECT id,code,max_uses,used_count,enabled,expires_at,created_at FROM marketplace_invite_codes ORDER BY created_at DESC LIMIT $1 OFFSET $2`, limit, offset)
 	if err != nil {
 		return nil, err
 	}

@@ -393,6 +393,7 @@ func (s *Server) registerMarketplaceAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/marketplace/auth/logout", s.handleMarketplaceLogout)
 	mux.HandleFunc("/api/marketplace/auth/session", s.handleMarketplaceSession)
 	mux.HandleFunc("/api/marketplace/auth/register", s.handleMarketplaceRegister)
+	mux.HandleFunc("/api/marketplace/auth/profile", s.authMktAPI(s.handleMarketplaceProfile))
 	mux.HandleFunc("/api/marketplace/auth/password", s.authMktAPI(s.handleMarketplacePassword))
 	mux.HandleFunc("/api/marketplace/models", s.authMktAPI(s.handleMarketplaceModels))
 	mux.HandleFunc("/api/marketplace/models/export", s.authMktAdmin(s.handleMarketplaceModelExport))
@@ -4531,7 +4532,22 @@ func (s *Server) handleMarketplaceLogin(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.mktSetSession(w, u.ID, u.Username, u.IsAdmin)
-	writeJSON(w, map[string]any{"username": u.Username, "display_name": u.DisplayName, "is_admin": u.IsAdmin})
+	writeJSON(w, marketplaceUserSessionPayload(u, true))
+}
+
+func marketplaceUserSessionPayload(u shared.MarketplaceUser, authenticated bool) map[string]any {
+	return map[string]any{
+		"authenticated":   authenticated,
+		"user_id":         u.ID,
+		"username":        u.Username,
+		"display_name":    u.DisplayName,
+		"is_admin":        u.IsAdmin,
+		"balance":         u.Balance,
+		"total_recharged": u.TotalRecharged,
+		"total_spent":     u.TotalSpent,
+		"group_id":        u.GroupID,
+		"group_name":      u.GroupName,
+	}
 }
 
 func (s *Server) handleMarketplaceRegister(w http.ResponseWriter, r *http.Request) {
@@ -4574,7 +4590,7 @@ func (s *Server) handleMarketplaceRegister(w http.ResponseWriter, r *http.Reques
 		u.Balance += settings.DefaultBalance
 	}
 	s.mktSetSession(w, u.ID, u.Username, u.IsAdmin)
-	writeJSON(w, map[string]any{"username": u.Username, "display_name": u.DisplayName, "is_admin": u.IsAdmin, "balance": u.Balance})
+	writeJSON(w, marketplaceUserSessionPayload(u, true))
 }
 
 func (s *Server) handleMarketplaceLogout(w http.ResponseWriter, r *http.Request) {
@@ -4593,7 +4609,37 @@ func (s *Server) handleMarketplaceSession(w http.ResponseWriter, r *http.Request
 		writeJSON(w, map[string]any{"authenticated": true, "username": ss.Username, "user_id": ss.UserID, "is_admin": ss.IsAdmin})
 		return
 	}
-	writeJSON(w, map[string]any{"authenticated": true, "username": ss.Username, "user_id": ss.UserID, "is_admin": ss.IsAdmin, "balance": user.Balance, "total_recharged": user.TotalRecharged, "total_spent": user.TotalSpent})
+	writeJSON(w, marketplaceUserSessionPayload(user, true))
+}
+
+func (s *Server) handleMarketplaceProfile(w http.ResponseWriter, r *http.Request) {
+	ss := r.Context().Value(mktSessionKey).(marketplaceSession)
+	switch r.Method {
+	case http.MethodGet:
+		u, err := s.store.GetMarketplaceUser(r.Context(), ss.UserID)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "user not found")
+			return
+		}
+		writeJSON(w, marketplaceUserSessionPayload(u, true))
+	case http.MethodPut:
+		var p struct {
+			DisplayName string `json:"display_name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		u, err := s.store.UpdateMarketplaceUserProfile(r.Context(), ss.UserID, p.DisplayName)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		s.logMarketplaceAudit(r.Context(), r, "marketplace.profile.update", "marketplace_user", ss.UserID, map[string]any{"display_name": u.DisplayName})
+		writeJSON(w, marketplaceUserSessionPayload(u, true))
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "GET/PUT only")
+	}
 }
 
 func (s *Server) handleMarketplacePassword(w http.ResponseWriter, r *http.Request) {
@@ -5083,7 +5129,9 @@ func (s *Server) handleMarketplaceRegistration(w http.ResponseWriter, r *http.Re
 func (s *Server) handleMarketplaceInvites(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		items, err := s.store.ListMarketplaceInviteCodes(r.Context())
+		limit := atoiSafe(r.URL.Query().Get("limit"))
+		offset := atoiSafe(r.URL.Query().Get("offset"))
+		items, err := s.store.ListMarketplaceInviteCodesPaged(r.Context(), limit, offset)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -5240,7 +5288,9 @@ func (s *Server) handleMarketplaceRechargeOrders(w http.ResponseWriter, r *http.
 		if !ses.IsAdmin {
 			userID = ses.UserID
 		}
-		items, err := s.store.ListMarketplaceRechargeOrders(r.Context(), userID, 200)
+		limit := atoiSafe(r.URL.Query().Get("limit"))
+		offset := atoiSafe(r.URL.Query().Get("offset"))
+		items, err := s.store.ListMarketplaceRechargeOrdersPaged(r.Context(), userID, limit, offset)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
@@ -5325,7 +5375,9 @@ func (s *Server) handleMarketplaceRedeemCodes(w http.ResponseWriter, r *http.Req
 			writeErr(w, http.StatusForbidden, "admin required")
 			return
 		}
-		items, err := s.store.ListMarketplaceRedeemCodes(r.Context())
+		limit := atoiSafe(r.URL.Query().Get("limit"))
+		offset := atoiSafe(r.URL.Query().Get("offset"))
+		items, err := s.store.ListMarketplaceRedeemCodesPaged(r.Context(), limit, offset)
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
