@@ -5611,6 +5611,13 @@ func (s *Server) handleMarketplacePlaygroundRun(w http.ResponseWriter, r *http.R
 	}
 	proxyReq.Header.Set("Content-Type", "application/json")
 	proxyReq.Header.Set("Authorization", "Bearer "+key.KeyValue)
+	proxyReq.RemoteAddr = r.RemoteAddr
+	if forwarded := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); forwarded != "" {
+		proxyReq.Header.Set("X-Forwarded-For", forwarded)
+	}
+	if realIP := strings.TrimSpace(r.Header.Get("X-Real-IP")); realIP != "" {
+		proxyReq.Header.Set("X-Real-IP", realIP)
+	}
 	rec := newMarketplacePlaygroundRecorder()
 	s.handleMarketplaceOpenAIProxy(rec, proxyReq)
 	elapsed := time.Since(started).Milliseconds()

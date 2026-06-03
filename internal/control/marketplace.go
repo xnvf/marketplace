@@ -295,15 +295,21 @@ func isMarketplaceSensitiveField(field string) bool {
 	return strings.HasSuffix(name, "_api_key") || strings.HasSuffix(name, "_secret") || strings.HasSuffix(name, "_token")
 }
 
+type marketplacePlaygroundMessage struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
 type marketplacePlaygroundRequest struct {
-	Model        string  `json:"model"`
-	KeyID        string  `json:"key_id,omitempty"`
-	SystemPrompt string  `json:"system_prompt"`
-	Prompt       string  `json:"prompt"`
-	Temperature  float64 `json:"temperature"`
-	MaxTokens    int     `json:"max_tokens"`
-	Stream       bool    `json:"stream"`
-	ToolTest     bool    `json:"tool_test"`
+	Model        string                         `json:"model"`
+	KeyID        string                         `json:"key_id,omitempty"`
+	SystemPrompt string                         `json:"system_prompt"`
+	Prompt       string                         `json:"prompt"`
+	Messages     []marketplacePlaygroundMessage `json:"messages,omitempty"`
+	Temperature  float64                        `json:"temperature"`
+	MaxTokens    int                            `json:"max_tokens"`
+	Stream       bool                           `json:"stream"`
+	ToolTest     bool                           `json:"tool_test"`
 }
 
 type marketplaceRechargeOrderCreateRequest struct {
@@ -411,7 +417,26 @@ func buildMarketplacePlaygroundRequestBody(req marketplacePlaygroundRequest) []b
 	if strings.TrimSpace(req.SystemPrompt) != "" {
 		messages = append(messages, map[string]any{"role": "system", "content": strings.TrimSpace(req.SystemPrompt)})
 	}
-	messages = append(messages, map[string]any{"role": "user", "content": strings.TrimSpace(req.Prompt)})
+	for _, msg := range req.Messages {
+		role := strings.ToLower(strings.TrimSpace(msg.Role))
+		content := strings.TrimSpace(msg.Content)
+		if content == "" {
+			continue
+		}
+		switch role {
+		case "system":
+			if strings.TrimSpace(req.SystemPrompt) != "" {
+				continue
+			}
+		case "assistant", "user", "tool":
+		default:
+			role = "user"
+		}
+		messages = append(messages, map[string]any{"role": role, "content": content})
+	}
+	if len(req.Messages) == 0 {
+		messages = append(messages, map[string]any{"role": "user", "content": strings.TrimSpace(req.Prompt)})
+	}
 	payload := map[string]any{
 		"model":       strings.TrimSpace(req.Model),
 		"messages":    messages,

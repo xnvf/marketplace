@@ -458,13 +458,31 @@ func TestMarketplacePlaygroundResultContract(t *testing.T) {
 }
 
 func TestBuildMarketplacePlaygroundRequestIncludesToolsAndStream(t *testing.T) {
-	req := marketplacePlaygroundRequest{Model: "gpt-4o", KeyID: "mktk-user", SystemPrompt: "sys", Prompt: "hi", Temperature: 0.2, MaxTokens: 64, Stream: true, ToolTest: true}
-	body := buildMarketplacePlaygroundRequestBody(req)
-	if !strings.Contains(string(body), `"stream":true`) || !strings.Contains(string(body), `"tools"`) || !strings.Contains(string(body), `"max_tokens":64`) {
-		t.Fatalf("body = %s", string(body))
+	req := marketplacePlaygroundRequest{
+		Model:        "gpt-4o",
+		KeyID:        "mktk-user",
+		SystemPrompt: "sys",
+		Prompt:       "latest",
+		Messages: []marketplacePlaygroundMessage{
+			{Role: "user", Content: "first"},
+			{Role: "assistant", Content: "second"},
+			{Role: "user", Content: "latest"},
+		},
+		Temperature: 0.2,
+		MaxTokens:   64,
+		Stream:      true,
+		ToolTest:    true,
 	}
-	if strings.Contains(string(body), "mktk-user") {
-		t.Fatalf("gateway request body leaked marketplace key id: %s", string(body))
+	body := buildMarketplacePlaygroundRequestBody(req)
+	text := string(body)
+	if !strings.Contains(text, `"stream":true`) || !strings.Contains(text, `"tools"`) || !strings.Contains(text, `"max_tokens":64`) {
+		t.Fatalf("body = %s", text)
+	}
+	if !strings.Contains(text, `"content":"first"`) || !strings.Contains(text, `"role":"assistant"`) || !strings.Contains(text, `"content":"latest"`) {
+		t.Fatalf("playground history was not forwarded as messages: %s", text)
+	}
+	if strings.Contains(text, "mktk-user") {
+		t.Fatalf("gateway request body leaked marketplace key id: %s", text)
 	}
 }
 
@@ -1613,7 +1631,7 @@ func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
 
 func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T) {
 	body := marketplaceFrontendBundleForTest(t)
-	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading"} {
+	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading", "vendor-tabs", "renderVendorTabs", "modelPriceHTML", "brandIconPath"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("frontend missing pricing template token %s", token)
 		}
@@ -1626,6 +1644,9 @@ func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T
 	}
 	if strings.Contains(body, "async function fetchModels(){") && strings.Contains(body, "S.channelModels={models:res.models||[],selected:selected,total:res.total||0,url") {
 		t.Fatalf("fetchModels still stores provider URL in UI state")
+	}
+	if strings.Contains(body, "'入 '+money") || strings.Contains(body, " / 写 ") || strings.Contains(body, " / 读 ") || strings.Contains(body, " / 出 ") {
+		t.Fatalf("model pricing UI should use explicit four-part labels, not compressed 入/写/读/出 strings")
 	}
 }
 
@@ -1648,15 +1669,18 @@ func TestMarketplaceFrontendUsageRecordsModuleContract(t *testing.T) {
 
 func TestMarketplaceFrontendPlaygroundLocalRefreshAndReasoningContract(t *testing.T) {
 	body := marketplaceFrontendBundleForTest(t)
-	for _, token := range []string{"renderChatMessage", "reasoning-box", "updatePlaygroundKey", "updatePlaygroundModel", "reasoning_content"} {
+	for _, token := range []string{"renderChatMessage", "reasoning-box", "updatePlaygroundKey", "updatePlaygroundModel", "reasoning_content", "splitThinkBlock", "chatMessagesForRequest", "messages:chatMessagesForRequest()"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("frontend missing playground token %s", token)
 		}
 	}
-	if strings.Contains(body, "id=\"plKey\" onchange=\"S.playKeyID=this.value;S.playgroundResult={};r()") {
+	if !strings.Contains(body, "<think[^>]*>") {
+		t.Fatalf("playground should collapse provider think blocks with optional attributes")
+	}
+	if strings.Contains(body, `id="plKey" onchange="S.playKeyID=this.value;S.playgroundResult={};r()`) {
 		t.Fatalf("key selection must update local playground state without full page render")
 	}
-	if strings.Contains(body, "id=\"plModel\" onchange=\"S.playModel=this.value;chatHist=[];S.playgroundResult={};r()") {
+	if strings.Contains(body, `id="plModel" onchange="S.playModel=this.value;chatHist=[];S.playgroundResult={};r()`) {
 		t.Fatalf("model selection must not clear the page conversation or full-render")
 	}
 }
