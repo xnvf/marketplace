@@ -5614,28 +5614,14 @@ func (r *marketplacePlaygroundRecorder) Write(p []byte) (int, error) {
 func (r *marketplacePlaygroundRecorder) Flush() {}
 
 func (s *Server) marketplacePlaygroundKey(ctx context.Context, userID, keyID string) (shared.MarketplaceKey, error) {
-	if strings.TrimSpace(keyID) != "" {
-		key, err := s.store.GetMarketplaceKey(ctx, strings.TrimSpace(keyID), userID)
-		if err != nil {
-			return shared.MarketplaceKey{}, fmt.Errorf("所选密钥不存在或不属于当前用户")
-		}
-		return key, nil
+	keyID = strings.TrimSpace(keyID)
+	if keyID == "" {
+		return shared.MarketplaceKey{}, fmt.Errorf("请先创建密钥并在模型体验中选择消耗密钥")
 	}
-	const playgroundKeyName = "模型体验默认密钥"
-	keys, err := s.store.ListMarketplaceKeys(ctx, userID)
+	key, err := s.store.GetMarketplaceKey(ctx, keyID, userID)
 	if err != nil {
-		return shared.MarketplaceKey{}, err
+		return shared.MarketplaceKey{}, fmt.Errorf("所选密钥不存在或不属于当前用户")
 	}
-	for _, item := range keys {
-		if item.Enabled && strings.TrimSpace(item.Name) == playgroundKeyName && isMarketplaceToken(item.KeyValue) {
-			return item, nil
-		}
-	}
-	key, err := s.store.CreateMarketplaceKey(ctx, userID, playgroundKeyName)
-	if err != nil {
-		return shared.MarketplaceKey{}, err
-	}
-	key.Enabled = true
 	return key, nil
 }
 

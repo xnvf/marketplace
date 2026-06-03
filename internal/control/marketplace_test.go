@@ -1,6 +1,7 @@
 package control
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -2004,5 +2005,12 @@ func TestMarketplaceChannelImportPayloadNormalizesChannels(t *testing.T) {
 	}
 	if ch.APIKey != "sk-import" || len(ch.APIKeys) != 2 || ch.APIKeyMode != "polling" || ch.ChannelInfo.MultiKeySize != 2 {
 		t.Fatalf("key import fields failed: %#v", ch)
+	}
+}
+
+func TestMarketplacePlaygroundKeyRequiresExplicitUserKey(t *testing.T) {
+	_, err := (&Server{}).marketplacePlaygroundKey(context.Background(), "user-1", "")
+	if err == nil || !strings.Contains(err.Error(), "请先创建") {
+		t.Fatalf("empty playground key should require a user key, got %v", err)
 	}
 }
