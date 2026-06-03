@@ -1091,8 +1091,16 @@ func inferMarketplaceModelModalitiesFromName(name string) ([]string, []string) {
 		return []string{"text"}, []string{"audio"}
 	case strings.Contains(n, "whisper") || strings.Contains(n, "asr") || strings.Contains(n, "transcribe"):
 		return []string{"audio"}, []string{"text"}
+	case strings.Contains(n, "audio") && (strings.Contains(n, "gpt-4o") || strings.Contains(n, "omni")):
+		return []string{"text", "image", "audio"}, []string{"text", "audio"}
+	case strings.Contains(n, "gemini"):
+		return []string{"text", "image", "audio", "video"}, []string{"text"}
+	case strings.Contains(n, "claude-3") || strings.Contains(n, "claude-4") || strings.Contains(n, "sonnet") || strings.Contains(n, "haiku") || strings.Contains(n, "opus"):
+		return []string{"text", "image"}, []string{"text"}
+	case strings.Contains(n, "gpt-image") || strings.Contains(n, "image-generation") || strings.Contains(n, "imagen"):
+		return []string{"text", "image"}, []string{"image"}
 	case strings.Contains(n, "vision") || strings.Contains(n, "vl") || strings.Contains(n, "glm-4v") || strings.Contains(n, "gpt-4o") || strings.Contains(n, "ocr") || strings.Contains(n, "image"):
-		return []string{"image", "text"}, []string{"text"}
+		return []string{"text", "image"}, []string{"text"}
 	default:
 		return []string{"text"}, []string{"text"}
 	}

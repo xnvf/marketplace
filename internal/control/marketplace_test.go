@@ -1639,10 +1639,13 @@ func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
 
 func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T) {
 	body := marketplaceFrontendBundleForTest(t)
-	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading", "vendor-tabs", "renderVendorTabs", "modelPriceHTML", "brandIconPath", "priceTemplateDrawerHost", "openPriceTemplateDrawer", "renderModelSquareBody", "renderModelAssetVendorBody", "inferModelModalities", "setFetchedModelModality", "modelTypeFromModalities", "channelModelOptionsForPayload", "modality-controls", "model_options", "input_modalities", "output_modalities"} {
+	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading", "vendor-tabs", "renderVendorTabs", "modelPriceHTML", "brandIconPath", "priceTemplateDrawerHost", "openPriceTemplateDrawer", "renderModelSquareBody", "renderModelAssetVendorBody", "inferModelModalities", "modelCapabilityPreset", "setFetchedModelPreset", "toggleFetchedModelModality", "channelModelOptionsForPayload", "capability-preset", "modality-chip", "model_options", "input_modalities", "output_modalities"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("frontend missing pricing template token %s", token)
 		}
+	}
+	if strings.Contains(body, "输入模态</label><select") || strings.Contains(body, "输出模态</label><select") || strings.Contains(body, "setFetchedModelModality") {
+		t.Fatalf("channel model capability UI must use presets and modality chips, not two single input/output selects")
 	}
 	if !strings.Contains(body, "模型资产不和渠道模型一一绑定") {
 		t.Fatalf("channel model discovery should explain channel-model to model-asset mapping")
@@ -1681,6 +1684,32 @@ func TestBuildMarketplaceModelsForImportPreservesModalities(t *testing.T) {
 	}
 	if models[1].Type != "vision" || !models[1].SupportsVision || !models[1].SupportsStream || !stringSliceContains(models[1].CapabilityTags, "input:image") || !stringSliceContains(models[1].CapabilityTags, "output:text") {
 		t.Fatalf("vision model modalities not preserved: %#v", models[1])
+	}
+}
+
+func TestInferMarketplaceModelModalitiesHandlesProviderMultimodalFamilies(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []string
+		out  []string
+	}{
+		{name: "gpt-4o-audio-preview", in: []string{"text", "image", "audio"}, out: []string{"text", "audio"}},
+		{name: "gemini-1.5-pro", in: []string{"text", "image", "audio", "video"}, out: []string{"text"}},
+		{name: "claude-3-5-sonnet-20241022", in: []string{"text", "image"}, out: []string{"text"}},
+		{name: "gpt-image-1", in: []string{"text", "image"}, out: []string{"image"}},
+	}
+	for _, tc := range cases {
+		in, out := inferMarketplaceModelModalitiesFromName(tc.name)
+		for _, want := range tc.in {
+			if !stringSliceContains(in, want) {
+				t.Fatalf("%s input = %#v, missing %s", tc.name, in, want)
+			}
+		}
+		for _, want := range tc.out {
+			if !stringSliceContains(out, want) {
+				t.Fatalf("%s output = %#v, missing %s", tc.name, out, want)
+			}
+		}
 	}
 }
 
