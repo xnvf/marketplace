@@ -16,10 +16,48 @@ import (
 	"sync"
 	"time"
 
+	"marketplace/internal/serverdb"
 	"marketplace/internal/shared"
 )
 
 const maxGatewayUsageCapture = 4 << 20
+const marketplaceRuntimeCacheTTL = 2 * time.Second
+
+type marketplaceRuntimeCache struct {
+	mu       sync.RWMutex
+	expires  time.Time
+	models   []shared.MarketplaceModel
+	channels []shared.MarketplaceChannel
+	settings shared.MarketplaceSystemSettings
+}
+
+func (s *Server) marketplaceRuntimeSnapshot(ctx context.Context) ([]shared.MarketplaceModel, []shared.MarketplaceChannel, shared.MarketplaceSystemSettings, error) {
+	now := time.Now()
+	s.mktCache.mu.RLock()
+	if now.Before(s.mktCache.expires) {
+		models := append([]shared.MarketplaceModel(nil), s.mktCache.models...)
+		channels := append([]shared.MarketplaceChannel(nil), s.mktCache.channels...)
+		settings := s.mktCache.settings
+		s.mktCache.mu.RUnlock()
+		return models, channels, settings, nil
+	}
+	s.mktCache.mu.RUnlock()
+
+	models, err := s.store.ListMarketplaceModels(ctx)
+	if err != nil {
+		return nil, nil, shared.MarketplaceSystemSettings{}, err
+	}
+	settings, _ := s.store.GetMarketplaceSystemSettings(ctx)
+	channels, _ := s.store.ListMarketplaceChannels(ctx)
+
+	s.mktCache.mu.Lock()
+	s.mktCache.models = append([]shared.MarketplaceModel(nil), models...)
+	s.mktCache.channels = append([]shared.MarketplaceChannel(nil), channels...)
+	s.mktCache.settings = settings
+	s.mktCache.expires = now.Add(marketplaceRuntimeCacheTTL)
+	s.mktCache.mu.Unlock()
+	return models, channels, settings, nil
+}
 
 type openAIUsage struct {
 	PromptTokens     int64
@@ -1050,15 +1088,20 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		rateLimitPerMin = userGroup.RateLimitPerMin
 	}
 	if rateLimitPerMin > 0 {
-		rl, _ := mktRateLimiters.LoadOrStore(key.ID, &rateLimiter{tokens: float64(rateLimitPerMin), lastTime: time.Now()})
-		if !rl.(*rateLimiter).allow(rateLimitPerMin) {
+		allowed, err := s.store.ReserveMarketplaceRateLimit(r.Context(), serverdb.MarketplaceRateWindowScope("key", key.ID), rateLimitPerMin, time.Now().UTC())
+		if err != nil {
+			logRequest(http.StatusBadGateway, err.Error())
+			writeOpenAIError(w, http.StatusBadGateway, "rate limit check failed", "api_error")
+			return
+		}
+		if !allowed {
 			logRequest(http.StatusTooManyRequests, "rate limit exceeded")
 			writeOpenAIError(w, http.StatusTooManyRequests, "rate limit exceeded", "invalid_request_error")
 			return
 		}
 	}
 
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, marketplaceMaxRequestBodyBytes))
 	if err != nil {
 		logRequest(http.StatusBadRequest, err.Error())
 		writeOpenAIError(w, http.StatusBadRequest, err.Error(), "invalid_request_error")
@@ -1105,15 +1148,13 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	models, err := s.store.ListMarketplaceModels(r.Context())
+	models, channels, systemSettings, err := s.marketplaceRuntimeSnapshot(r.Context())
 	if err != nil {
 		logRequest(http.StatusBadGateway, err.Error())
 		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
 		return
 	}
-	systemSettings, _ := s.store.GetMarketplaceSystemSettings(r.Context())
 	channelCooldown := marketplaceChannelCooldown(systemSettings)
-	channels, _ := s.store.ListMarketplaceChannels(r.Context())
 	channels = availableMarketplaceChannelsWithCooldown(channels, time.Now().UTC(), channelCooldown)
 	resolved, ok := resolveMarketplaceModelMapping(modelName, models, channels, "")
 	if !ok {
@@ -1221,7 +1262,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 
 	policy := marketplaceRetryPolicyFromSystemSettings(systemSettings)
 	channelFailureThreshold := marketplaceChannelFailureThreshold(systemSettings)
-	client := &http.Client{Timeout: policy.RequestTimeout}
+	client := marketplaceSecureHTTPClient(policy.RequestTimeout)
 	attemptSeq := 0
 
 	// Try each upstream until one succeeds
@@ -1282,6 +1323,12 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), policy.RequestTimeout)
 			requestURL := adapter.RequestURL(upstreamURL, targetPath, apiKey)
+			if requestURL == "" {
+				cancel()
+				upstreamErr = fmt.Errorf("upstream base_url rejected")
+				logAttempt(currentAttempt, 0, http.StatusBadGateway, time.Since(attemptStarted), upstreamErr.Error())
+				break
+			}
 			upstreamReq, reqErr := buildMarketplaceUpstreamRequest(ctx, http.MethodPost, requestURL, upstreamContentType, r.Header, reqBody)
 			if reqErr != nil {
 				cancel()

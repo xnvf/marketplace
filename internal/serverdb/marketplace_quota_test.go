@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"marketplace/internal/shared"
 )
@@ -58,4 +59,27 @@ func containsAll(text string, parts ...string) bool {
 		}
 	}
 	return true
+}
+
+func TestMarketplaceRateLimitStoreMethodContract(t *testing.T) {
+	var reserve func(*Store, context.Context, string, int, time.Time) (bool, error) = (*Store).ReserveMarketplaceRateLimit
+	var cleanup func(*Store, context.Context, time.Time) error = (*Store).CleanupMarketplaceRateWindows
+	if reserve == nil || cleanup == nil {
+		t.Fatalf("store rate limit method contract missing")
+	}
+	if got := MarketplaceRateWindowScope(" key ", " mktk-1 "); got != "key:mktk-1" {
+		t.Fatalf("scope = %q", got)
+	}
+	if got := MarketplaceRateWindowScope("", "mktk-1"); got != "" {
+		t.Fatalf("empty kind scope = %q", got)
+	}
+}
+
+func TestMarketplaceRateWindowStartTruncatesToMinute(t *testing.T) {
+	now := time.Date(2026, 6, 3, 9, 8, 7, 654321000, time.FixedZone("CST", 8*3600))
+	got := marketplaceRateWindowStart(now)
+	want := time.Date(2026, 6, 3, 1, 8, 0, 0, time.UTC)
+	if !got.Equal(want) {
+		t.Fatalf("window = %s, want %s", got, want)
+	}
 }

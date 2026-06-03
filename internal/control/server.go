@@ -38,6 +38,7 @@ type Server struct {
 	longPollClient *http.Client
 	store          *serverdb.Store
 	tlsCfg         *tls.Config
+	mktCache       marketplaceRuntimeCache
 
 	mu       sync.RWMutex
 	latest   map[string]shared.PoolScrapeResponse
@@ -308,6 +309,10 @@ func (s *Server) Run(ctx context.Context) error {
 		Addr:              s.cfg.ListenAddr,
 		Handler:           s.withOperationLogging(mux),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      0,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	go func() {
@@ -322,6 +327,10 @@ func (s *Server) Run(ctx context.Context) error {
 			Addr:              s.cfg.InternalTLSListen,
 			Handler:           s.withOperationLogging(mux),
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      0,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    1 << 20,
 			TLSConfig:         s.tlsCfg,
 		}
 		go func() {
@@ -344,8 +353,12 @@ func (s *Server) RunMarketplace(ctx context.Context, webRoot string) error {
 
 	server := &http.Server{
 		Addr:              s.cfg.ListenAddr,
-		Handler:           s.withOperationLogging(mux),
+		Handler:           s.withOperationLogging(marketplaceBodyLimitMiddleware(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      0,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	go func() {
@@ -358,8 +371,12 @@ func (s *Server) RunMarketplace(ctx context.Context, webRoot string) error {
 	if s.cfg.UseTLS && s.tlsCfg != nil {
 		tlsServer := &http.Server{
 			Addr:              s.cfg.InternalTLSListen,
-			Handler:           s.withOperationLogging(mux),
+			Handler:           s.withOperationLogging(marketplaceBodyLimitMiddleware(mux)),
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       30 * time.Second,
+			WriteTimeout:      0,
+			IdleTimeout:       120 * time.Second,
+			MaxHeaderBytes:    1 << 20,
 			TLSConfig:         s.tlsCfg,
 		}
 		go func() {
@@ -4439,11 +4456,19 @@ func (s *Server) mktSessionToken() string {
 	return fmt.Sprintf("%x", b)
 }
 
+func marketplaceSessionTokenHash(token string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
+	return fmt.Sprintf("%x", sum[:])
+}
+
 func (s *Server) mktSetSession(w http.ResponseWriter, userID, username string, isAdmin bool) {
-	mktSessions.Lock()
-	defer mktSessions.Unlock()
 	token := s.mktSessionToken()
-	mktSessions.m[token] = marketplaceSession{UserID: userID, Username: username, IsAdmin: isAdmin, Expires: time.Now().Add(12 * time.Hour)}
+	expires := time.Now().Add(12 * time.Hour)
+	ss := marketplaceSession{UserID: userID, Username: username, IsAdmin: isAdmin, Expires: expires}
+	_ = s.store.CreateMarketplaceSession(context.Background(), serverdb.MarketplaceSession{TokenHash: marketplaceSessionTokenHash(token), UserID: userID, Username: username, IsAdmin: isAdmin, ExpiresAt: expires})
+	mktSessions.Lock()
+	mktSessions.m[token] = ss
+	mktSessions.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "mkt_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 43200})
 }
 
@@ -4453,12 +4478,23 @@ func (s *Server) mktGetSession(r *http.Request) (marketplaceSession, bool) {
 		return marketplaceSession{}, false
 	}
 	mktSessions.Lock()
-	defer mktSessions.Unlock()
 	ss, ok := mktSessions.m[c.Value]
-	if !ok || time.Now().After(ss.Expires) {
+	if ok && !time.Now().After(ss.Expires) {
+		mktSessions.Unlock()
+		return ss, true
+	}
+	if ok {
 		delete(mktSessions.m, c.Value)
+	}
+	mktSessions.Unlock()
+	dbSession, err := s.store.GetMarketplaceSession(r.Context(), marketplaceSessionTokenHash(c.Value))
+	if err != nil {
 		return marketplaceSession{}, false
 	}
+	ss = marketplaceSession{UserID: dbSession.UserID, Username: dbSession.Username, IsAdmin: dbSession.IsAdmin, Expires: dbSession.ExpiresAt}
+	mktSessions.Lock()
+	mktSessions.m[c.Value] = ss
+	mktSessions.Unlock()
 	return ss, true
 }
 
@@ -4468,6 +4504,7 @@ func (s *Server) mktClearSession(w http.ResponseWriter, r *http.Request) {
 		mktSessions.Lock()
 		delete(mktSessions.m, c.Value)
 		mktSessions.Unlock()
+		_ = s.store.DeleteMarketplaceSession(r.Context(), marketplaceSessionTokenHash(c.Value))
 	}
 	http.SetCookie(w, &http.Cookie{Name: "mkt_session", Value: "", Path: "/", MaxAge: -1})
 }
@@ -4485,24 +4522,10 @@ func (s *Server) authMktAPI(fn http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) getMarketplaceSession(r *http.Request) (marketplaceSession, bool) {
-	c, err := r.Cookie("mkt_session")
-	if err != nil {
-		// also check context for admin handlers that already stored it
-		if ses, ok := r.Context().Value(mktSessionKey).(marketplaceSession); ok {
-			return ses, true
-		}
-		return marketplaceSession{}, false
+	if ses, ok := r.Context().Value(mktSessionKey).(marketplaceSession); ok {
+		return ses, true
 	}
-	mktSessions.Lock()
-	defer mktSessions.Unlock()
-	ss, ok := mktSessions.m[c.Value]
-	if !ok || time.Now().After(ss.Expires) {
-		if ok {
-			delete(mktSessions.m, c.Value)
-		}
-		return marketplaceSession{}, false
-	}
-	return ss, true
+	return s.mktGetSession(r)
 }
 
 func (s *Server) authMktAdmin(fn http.HandlerFunc) http.HandlerFunc {
@@ -6088,7 +6111,7 @@ func (s *Server) checkMarketplaceChannel(ctx context.Context, ch shared.Marketpl
 	}
 	checkReq = checkReq.WithContext(ctx)
 	result["url"] = checkReq.URL.String()
-	resp, err := (&http.Client{Timeout: 10 * time.Second}).Do(checkReq)
+	resp, err := marketplaceSecureHTTPClient(10 * time.Second).Do(checkReq)
 	latency := time.Since(started).Milliseconds()
 	result["latency_ms"] = latency
 	if err != nil {
@@ -6170,7 +6193,7 @@ func (s *Server) fetchMarketplaceChannelModels(ctx context.Context, ch shared.Ma
 		return nil, "", "", err
 	}
 	fetchReq = fetchReq.WithContext(ctx)
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(fetchReq)
+	resp, err := marketplaceSecureHTTPClient(15 * time.Second).Do(fetchReq)
 	if err != nil {
 		if fallback := defaultMarketplaceModelsForProvider(ch.ProviderType); len(fallback) > 0 {
 			return fallback, "default", fetchReq.URL.String(), nil
@@ -6237,7 +6260,7 @@ func (s *Server) handleMarketplaceChannelFetchModels(w http.ResponseWriter, r *h
 		return
 	}
 	fetchReq = fetchReq.WithContext(r.Context())
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(fetchReq)
+	resp, err := marketplaceSecureHTTPClient(15 * time.Second).Do(fetchReq)
 	if err != nil {
 		if fallback := defaultMarketplaceModelsForProvider(providerType); len(fallback) > 0 {
 			writeJSON(w, map[string]any{"models": fallback, "total": len(fallback), "url": fetchReq.URL.String(), "source": "default"})

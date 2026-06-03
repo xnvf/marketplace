@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -33,14 +34,57 @@ type Store struct {
 	retentionDays int
 }
 
+type MarketplaceSession struct {
+	TokenHash string
+	UserID    string
+	Username  string
+	IsAdmin   bool
+	ExpiresAt time.Time
+	CreatedAt time.Time
+}
+
+func configurePostgresPool(pg *sql.DB, prefix string) {
+	maxOpen := envIntWithPrefixes(64, prefix, "POSTGRES_MAX_OPEN_CONNS")
+	maxIdle := envIntWithPrefixes(32, prefix, "POSTGRES_MAX_IDLE_CONNS")
+	maxLifetimeMinutes := envIntWithPrefixes(30, prefix, "POSTGRES_CONN_MAX_LIFETIME_MINUTES")
+	if maxOpen < 1 {
+		maxOpen = 1
+	}
+	if maxIdle < 1 {
+		maxIdle = 1
+	}
+	if maxIdle > maxOpen {
+		maxIdle = maxOpen
+	}
+	if maxLifetimeMinutes < 1 {
+		maxLifetimeMinutes = 30
+	}
+	pg.SetMaxOpenConns(maxOpen)
+	pg.SetMaxIdleConns(maxIdle)
+	pg.SetConnMaxLifetime(time.Duration(maxLifetimeMinutes) * time.Minute)
+}
+
+func envIntWithPrefixes(def int, prefix, name string) int {
+	keys := []string{name}
+	if strings.TrimSpace(prefix) != "" {
+		keys = append([]string{strings.TrimSpace(prefix) + "_" + name}, keys...)
+	}
+	for _, key := range keys {
+		if raw := strings.TrimSpace(os.Getenv(key)); raw != "" {
+			if v, err := strconv.Atoi(raw); err == nil {
+				return v
+			}
+		}
+	}
+	return def
+}
+
 func Open(postgresDSN, clickhouseURL, clickhouseDB, clickhouseUser, clickhousePassword string, retentionDays int) (*Store, error) {
 	pg, err := sql.Open("postgres", postgresDSN)
 	if err != nil {
 		return nil, err
 	}
-	pg.SetMaxOpenConns(8)
-	pg.SetMaxIdleConns(4)
-	pg.SetConnMaxLifetime(30 * time.Minute)
+	configurePostgresPool(pg, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := pg.PingContext(ctx); err != nil {
@@ -69,9 +113,7 @@ func OpenMarketplace(postgresDSN, clickhouseURL, clickhouseDB, clickHouseUser, c
 	if err != nil {
 		return nil, err
 	}
-	pg.SetMaxOpenConns(8)
-	pg.SetMaxIdleConns(4)
-	pg.SetConnMaxLifetime(30 * time.Minute)
+	configurePostgresPool(pg, "MARKETPLACE")
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := pg.PingContext(ctx); err != nil {
@@ -163,6 +205,16 @@ func (s *Store) initMarketplacePostgres(ctx context.Context) error {
 			total_spent REAL NOT NULL DEFAULT 0,
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+		`CREATE TABLE IF NOT EXISTS marketplace_sessions (
+			token_hash TEXT PRIMARY KEY,
+			user_id TEXT NOT NULL,
+			username TEXT NOT NULL DEFAULT '',
+			is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+			expires_at TIMESTAMPTZ NOT NULL,
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_sessions_user ON marketplace_sessions (user_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_sessions_expires ON marketplace_sessions (expires_at)`,
 		`CREATE TABLE IF NOT EXISTS marketplace_providers (
 			id TEXT PRIMARY KEY,
 			name TEXT NOT NULL,
@@ -300,6 +352,14 @@ func (s *Store) initMarketplacePostgres(ctx context.Context) error {
 			last_used_ip TEXT NOT NULL DEFAULT '',
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+		`CREATE TABLE IF NOT EXISTS marketplace_rate_windows (
+			scope TEXT NOT NULL,
+			window_start TIMESTAMPTZ NOT NULL,
+			requests INTEGER NOT NULL DEFAULT 0,
+			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			PRIMARY KEY(scope, window_start)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_rate_windows_updated ON marketplace_rate_windows (updated_at DESC)`,
 		`CREATE TABLE IF NOT EXISTS marketplace_request_logs (
 			id TEXT PRIMARY KEY,
 			request_id TEXT NOT NULL DEFAULT '',
@@ -460,6 +520,9 @@ func (s *Store) ensureMarketplacePostgresCompat(ctx context.Context) error {
 		`ALTER TABLE marketplace_users ADD COLUMN IF NOT EXISTS balance REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE marketplace_users ADD COLUMN IF NOT EXISTS total_recharged REAL NOT NULL DEFAULT 0`,
 		`ALTER TABLE marketplace_users ADD COLUMN IF NOT EXISTS total_spent REAL NOT NULL DEFAULT 0`,
+		`CREATE TABLE IF NOT EXISTS marketplace_sessions (token_hash TEXT PRIMARY KEY,user_id TEXT NOT NULL,username TEXT NOT NULL DEFAULT '',is_admin BOOLEAN NOT NULL DEFAULT FALSE,expires_at TIMESTAMPTZ NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT NOW())`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_sessions_user ON marketplace_sessions (user_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_sessions_expires ON marketplace_sessions (expires_at)`,
 		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS api_keys_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS api_key_mode TEXT NOT NULL DEFAULT 'random'`,
 		`ALTER TABLE marketplace_channels ADD COLUMN IF NOT EXISTS status_code_mapping_json TEXT NOT NULL DEFAULT '{}'`,
@@ -530,6 +593,8 @@ func (s *Store) ensureMarketplacePostgresCompat(ctx context.Context) error {
 		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS api_key_index INTEGER NOT NULL DEFAULT -1`,
 		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS precharge_status TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE marketplace_request_logs ADD COLUMN IF NOT EXISTS settlement_status TEXT NOT NULL DEFAULT ''`,
+		`CREATE TABLE IF NOT EXISTS marketplace_rate_windows (scope TEXT NOT NULL,window_start TIMESTAMPTZ NOT NULL,requests INTEGER NOT NULL DEFAULT 0,updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),PRIMARY KEY(scope, window_start))`,
+		`CREATE INDEX IF NOT EXISTS idx_marketplace_rate_windows_updated ON marketplace_rate_windows (updated_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_created ON marketplace_request_logs (created_at DESC)`,
 		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_request_id ON marketplace_request_logs (request_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_marketplace_request_logs_user ON marketplace_request_logs (user_id, created_at DESC)`,
@@ -6950,10 +7015,85 @@ func (s *Store) MarkMarketplaceKeyUsed(ctx context.Context, keyID string, tokens
 	return err
 }
 
+func (s *Store) CreateMarketplaceSession(ctx context.Context, session MarketplaceSession) error {
+	session.TokenHash = strings.TrimSpace(session.TokenHash)
+	if session.TokenHash == "" || strings.TrimSpace(session.UserID) == "" || session.ExpiresAt.IsZero() {
+		return fmt.Errorf("invalid marketplace session")
+	}
+	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_sessions (token_hash,user_id,username,is_admin,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,NOW()) ON CONFLICT(token_hash) DO UPDATE SET user_id=$2,username=$3,is_admin=$4,expires_at=$5`, session.TokenHash, session.UserID, session.Username, session.IsAdmin, session.ExpiresAt.UTC())
+	return err
+}
+
+func (s *Store) GetMarketplaceSession(ctx context.Context, tokenHash string) (MarketplaceSession, error) {
+	var session MarketplaceSession
+	now := time.Now().UTC()
+	err := s.pg.QueryRowContext(ctx, `SELECT token_hash,user_id,username,is_admin,expires_at,created_at FROM marketplace_sessions WHERE token_hash=$1 AND expires_at>$2`, strings.TrimSpace(tokenHash), now).Scan(&session.TokenHash, &session.UserID, &session.Username, &session.IsAdmin, &session.ExpiresAt, &session.CreatedAt)
+	return session, err
+}
+
+func (s *Store) DeleteMarketplaceSession(ctx context.Context, tokenHash string) error {
+	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_sessions WHERE token_hash=$1`, strings.TrimSpace(tokenHash))
+	return err
+}
+
+func (s *Store) CleanupMarketplaceSessions(ctx context.Context, olderThan time.Time) error {
+	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_sessions WHERE expires_at < $1`, olderThan.UTC())
+	return err
+}
+
 func (s *Store) MarketplaceKeyTokensUsedSince(ctx context.Context, keyID string, since time.Time) (int64, error) {
 	var used int64
 	err := s.pg.QueryRowContext(ctx, `SELECT COALESCE(SUM(total_tokens),0) FROM marketplace_usage WHERE key_id=$1 AND created_at >= $2`, keyID, since).Scan(&used)
 	return used, err
+}
+
+func marketplaceRateWindowStart(now time.Time) time.Time {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	return now.UTC().Truncate(time.Minute)
+}
+
+func MarketplaceRateWindowScope(kind, id string) string {
+	kind = strings.TrimSpace(kind)
+	id = strings.TrimSpace(id)
+	if kind == "" || id == "" {
+		return ""
+	}
+	return kind + ":" + id
+}
+
+func (s *Store) ReserveMarketplaceRateLimit(ctx context.Context, scope string, perMin int, now time.Time) (bool, error) {
+	scope = strings.TrimSpace(scope)
+	if perMin <= 0 {
+		return true, nil
+	}
+	if scope == "" {
+		return false, fmt.Errorf("rate limit scope required")
+	}
+	windowStart := marketplaceRateWindowStart(now)
+	var requests int
+	err := s.pg.QueryRowContext(ctx, `WITH reserved AS (
+		INSERT INTO marketplace_rate_windows (scope,window_start,requests,updated_at)
+		VALUES ($1,$2,1,NOW())
+		ON CONFLICT (scope,window_start) DO UPDATE
+		SET requests=marketplace_rate_windows.requests+1,updated_at=NOW()
+		WHERE marketplace_rate_windows.requests < $3
+		RETURNING requests
+	)
+	SELECT requests FROM reserved`, scope, windowStart, perMin).Scan(&requests)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return requests <= perMin, nil
+}
+
+func (s *Store) CleanupMarketplaceRateWindows(ctx context.Context, olderThan time.Time) error {
+	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_rate_windows WHERE window_start < $1`, olderThan.UTC())
+	return err
 }
 
 func (s *Store) GetMarketplaceKeyWithQuota(ctx context.Context, keyValue string) (shared.MarketplaceKey, error) {

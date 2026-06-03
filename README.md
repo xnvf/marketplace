@@ -19,7 +19,12 @@ docker compose --env-file deploy/marketplace/.env -f deploy/marketplace/docker-c
 ## 启动服务
 
 ```bash
-source deploy/marketplace/.env
+set -a
+while IFS= read -r line; do
+  [[ -z "$line" || "$line" == \#* || "$line" != *=* ]] && continue
+  export "${line%%=*}=${line#*=}"
+done < deploy/marketplace/.env
+set +a
 go run -buildvcs=false ./cmd/marketplace
 ```
 

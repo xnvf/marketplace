@@ -60,14 +60,31 @@ saved_risk_json=""
 registration_cookie_file="$(mktemp)"
 group_cookie_file="$(mktemp)"
 
+
+load_marketplace_env_file() {
+  local env_file="$1"
+  [[ -f "${env_file}" ]] || return 0
+  local line key value
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    line="${line%$'\r'}"
+    [[ -z "${line}" || "${line}" == \#* ]] && continue
+    [[ "${line}" == *"="* ]] || continue
+    key="${line%%=*}"
+    value="${line#*=}"
+    key="$(printf '%s' "${key}" | xargs)"
+    [[ "${key}" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+    if [[ "${value}" == \"*\" && "${value}" == *\" ]]; then
+      value="${value:1:${#value}-2}"
+    elif [[ "${value}" == \'*\' && "${value}" == *\' ]]; then
+      value="${value:1:${#value}-2}"
+    fi
+    export "${key}=${value}"
+  done < "${env_file}"
+}
+
 cleanup_conformance_sql() {
   local env_file="${MARKETPLACE_ENV_FILE:-/opt/marketplace/deploy/.env}"
-  if [[ -f "${env_file}" ]]; then
-    set -a
-    # shellcheck disable=SC1090
-    . "${env_file}"
-    set +a
-  fi
+  load_marketplace_env_file "${env_file}"
 
   local sql
   sql=$(cat <<'SQL'

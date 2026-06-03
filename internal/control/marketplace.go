@@ -526,6 +526,9 @@ func normalizeMarketplaceChannelPayload(c shared.MarketplaceChannel, create bool
 	if c.BaseURL == "" {
 		return c, fmt.Errorf("base_url is required")
 	}
+	if err := validateMarketplaceUpstreamBaseURL(c.BaseURL); err != nil {
+		return c, err
+	}
 	c.Models = normalizeStringList(c.Models)
 	c.ModelMapping = normalizeStringMap(c.ModelMapping)
 	c.StatusCodeMapping = normalizeStatusCodeMapping(c.StatusCodeMapping)
@@ -1748,6 +1751,9 @@ func (a marketplaceAdapter) BuildModelsFetchRequest(baseURL, apiKey string) (*ht
 	if base == "" {
 		return nil, fmt.Errorf("base_url required")
 	}
+	if err := validateMarketplaceUpstreamBaseURL(base); err != nil {
+		return nil, err
+	}
 	provider := strings.ToLower(strings.TrimSpace(a.provider))
 	var endpoint string
 	switch provider {
@@ -1906,6 +1912,9 @@ func (a marketplaceAdapter) ApplyAuth(header http.Header, apiKey string) {
 }
 
 func (a marketplaceAdapter) RequestURL(baseURL, targetPath, apiKey string) string {
+	if err := validateMarketplaceUpstreamBaseURL(baseURL); err != nil {
+		return ""
+	}
 	requestURL := marketplaceProxyRequestURL(baseURL, targetPath)
 	if a.Name() != "gemini" || strings.TrimSpace(apiKey) == "" {
 		return requestURL
