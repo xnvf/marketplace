@@ -263,6 +263,27 @@ func TestMarketplaceChannelDisabledAPIKeyStaysDisabledDuringCooldown(t *testing.
 	}
 }
 
+func TestMarketplaceChannelSelectionStrategies(t *testing.T) {
+	channels := []shared.MarketplaceChannel{
+		{ID: "low-weight", Enabled: true, BaseURL: "https://low.example/v1", HealthStatus: "healthy", Priority: 10, Weight: 1},
+		{ID: "high-weight", Enabled: true, BaseURL: "https://weight.example/v1", HealthStatus: "healthy", Priority: 1, Weight: 100},
+		{ID: "middle", Enabled: true, BaseURL: "https://middle.example/v1", HealthStatus: "healthy", Priority: 5, Weight: 5},
+	}
+	priorityOnly := orderMarketplaceChannelsByStrategy(channels, "priority_only", "gpt-4o")
+	if got := []string{priorityOnly[0].ID, priorityOnly[1].ID, priorityOnly[2].ID}; !reflect.DeepEqual(got, []string{"low-weight", "middle", "high-weight"}) {
+		t.Fatalf("priority_only order = %#v", got)
+	}
+	weighted := orderMarketplaceChannelsByStrategy(channels, "weighted", "gpt-4o")
+	if weighted[0].ID != "high-weight" {
+		t.Fatalf("weighted should prefer largest weight first, got %#v", weighted)
+	}
+	rr1 := orderMarketplaceChannelsByStrategy(channels, "round_robin", "gpt-4o")
+	rr2 := orderMarketplaceChannelsByStrategy(channels, "round_robin", "gpt-4o")
+	if len(rr1) != 3 || len(rr2) != 3 || rr1[0].ID == rr2[0].ID {
+		t.Fatalf("round_robin should rotate first channel: rr1=%#v rr2=%#v", rr1, rr2)
+	}
+}
+
 func TestApplyMarketplaceChannelRequestOverrides(t *testing.T) {
 	body := []byte(`{"model":"gpt-4o","temperature":1,"stream":true}`)
 	ch := shared.MarketplaceChannel{ParamOverride: map[string]any{"temperature": 0.2, "max_tokens": 128}, HeaderOverride: map[string]string{"X-Trace": "on"}, StatusCodeMapping: map[string]int{"429": 503}}
@@ -281,6 +302,28 @@ func TestApplyMarketplaceChannelRequestOverrides(t *testing.T) {
 	}
 	if got := marketplaceMappedStatusCode(ch.StatusCodeMapping, 429); got != 503 {
 		t.Fatalf("mapped status = %d", got)
+	}
+}
+
+func TestMarketplaceResponseHeaderPassthroughFiltersSensitiveHeaders(t *testing.T) {
+	src := http.Header{}
+	src.Set("X-Request-Id", "req-upstream")
+	src.Set("X-RateLimit-Remaining-Requests", "42")
+	src.Set("Set-Cookie", "session=secret")
+	src.Set("Authorization", "Bearer secret")
+	src.Set("Connection", "keep-alive")
+	dst := http.Header{}
+	copyMarketplaceResponseHeaders(dst, src, true, []string{"x-request-id", "x-ratelimit-remaining-requests", "set-cookie"})
+	if dst.Get("X-Request-Id") != "req-upstream" || dst.Get("X-RateLimit-Remaining-Requests") != "42" {
+		t.Fatalf("allowed headers missing: %#v", dst)
+	}
+	if dst.Get("Set-Cookie") != "" || dst.Get("Authorization") != "" || dst.Get("Connection") != "" {
+		t.Fatalf("sensitive headers must not pass through: %#v", dst)
+	}
+	disabled := http.Header{}
+	copyMarketplaceResponseHeaders(disabled, src, false, []string{"x-request-id"})
+	if disabled.Get("X-Request-Id") != "" {
+		t.Fatalf("disabled passthrough should not copy upstream headers: %#v", disabled)
 	}
 }
 
@@ -788,6 +831,12 @@ func TestMarketplaceSystemOptionsMapNewAPIKeys(t *testing.T) {
 		"perf_metrics_setting.retention_days":           "0",
 		"general_setting.max_request_body_mb":           "128",
 		"general_setting.request_body_storage_strategy": "auto",
+		"routing.session_sticky_enabled":                "false",
+		"routing.session_sticky_ttl_seconds":            "600",
+		"routing.channel_selection_strategy":            "priority_weighted",
+		"routing.response_header_passthrough_enabled":   "false",
+		"routing.response_header_passthrough_allowlist":  `["x-request-id","x-ratelimit-limit-requests","x-ratelimit-remaining-requests","x-ratelimit-reset-requests"]`,
+		"websocket.auth_enabled":                        "true",
 	} {
 		if got, ok := byKey[key]; !ok || got != want {
 			t.Fatalf("performance/storage option %s = %q exists=%v, want %q; all=%#v", key, got, ok, want, byKey)
@@ -808,6 +857,15 @@ func TestMarketplaceSystemOptionsMapNewAPIKeys(t *testing.T) {
 	}
 	if _, _, err := normalizeMarketplaceSystemOptionUpdate("general_setting.request_body_storage_strategy", "tmpfs"); err == nil {
 		t.Fatalf("unknown request body storage strategy should be rejected")
+	}
+	if _, value, err := normalizeMarketplaceSystemOptionUpdate("routing.channel_selection_strategy", "round_robin"); err != nil || value != "round_robin" {
+		t.Fatalf("normalize routing strategy = %q err=%v", value, err)
+	}
+	if _, _, err := normalizeMarketplaceSystemOptionUpdate("routing.channel_selection_strategy", "random-priority"); err == nil {
+		t.Fatalf("unknown routing strategy should be rejected")
+	}
+	if _, value, err := normalizeMarketplaceSystemOptionUpdate("routing.session_sticky_ttl_seconds", "120"); err != nil || value != "120" {
+		t.Fatalf("normalize sticky ttl = %q err=%v", value, err)
 	}
 	if got := marketplaceRequestBodyLimitBytesFromOption("256"); got != int64(256)<<20 {
 		t.Fatalf("body limit = %d, want %d", got, int64(256)<<20)
@@ -868,6 +926,25 @@ func TestDecodeMarketplaceModelCreateRequestDefaultsUsableModel(t *testing.T) {
 	}
 	if !model.Enabled || !model.SupportsStream || len(model.Aliases) != 1 || model.Aliases[0] != "qwen" {
 		t.Fatalf("model defaults were not applied: %#v", model)
+	}
+	if !reflect.DeepEqual(model.InputModalities, []string{"text"}) || !reflect.DeepEqual(model.OutputModalities, []string{"text"}) {
+		t.Fatalf("model modalities should default to text/text: %#v", model)
+	}
+}
+
+func TestMarketplaceModelModalitiesAreFirstClassFields(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/models", strings.NewReader(`{"name":"gpt-4o","input_modalities":["text","image","image"],"output_modalities":["text","audio"],"capability_tags":["chat"]}`))
+	model, err := decodeMarketplaceModelCreateRequest(req)
+	if err != nil {
+		t.Fatalf("decodeMarketplaceModelCreateRequest: %v", err)
+	}
+	if !reflect.DeepEqual(model.InputModalities, []string{"text", "image"}) || !reflect.DeepEqual(model.OutputModalities, []string{"text", "audio"}) {
+		t.Fatalf("modalities were not normalized as model fields: %#v", model)
+	}
+	for _, tag := range []string{"input:text", "input:image", "output:text", "output:audio"} {
+		if !stringSliceContains(model.CapabilityTags, tag) {
+			t.Fatalf("capability tags missing %s: %#v", tag, model.CapabilityTags)
+		}
 	}
 }
 
@@ -2104,6 +2181,15 @@ func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
 	if !strings.Contains(body, "account-shell") || !strings.Contains(body, "account-summary") {
 		t.Fatalf("account page should use compact account shell layout")
 	}
+	for _, token := range []string{"profileDrawerHost", "openProfileDrawer('profile')", "openProfileDrawer('password')", "renderProfileDrawer", "refreshProfileDrawerHost"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("profile page should use drawer editing token %s", token)
+		}
+	}
+	profile := marketplaceFrontendFunctionBody(body, "function pgProfileSettings()")
+	if strings.Contains(profile, "<h3>个人资料</h3>") || strings.Contains(profile, "<h3>修改密码</h3>") {
+		t.Fatalf("profile/password edit forms should be opened in a drawer, not shown as two uneven cards")
+	}
 	if strings.Contains(body, `colspan="8">'+em('暂无使用记录')`) {
 		t.Fatalf("usage table empty state colspan must match visible columns")
 	}
@@ -2114,7 +2200,7 @@ func TestMarketplaceFrontendAccountAndUsageLayoutContract(t *testing.T) {
 
 func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T) {
 	body := marketplaceFrontendBundleForTest(t)
-	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading", "vendor-tabs", "renderVendorTabs", "modelPriceHTML", "brandIconPath", "priceTemplateDrawerHost", "openPriceTemplateDrawer", "renderModelSquareBody", "renderModelAssetVendorBody", "inferModelModalities", "modelCapabilityPreset", "toggleFetchedModelModality", "channelModelOptionsForPayload", "modality-chip", "model_options", "input_modalities", "output_modalities"} {
+	for _, token := range []string{"STANDARD_PRICE_TEMPLATES", "DeepSeek", "MiniMax", "GLM", "应用标准定价", "standard-template-grid", "openModelFromTemplate", "channelModelsLoading", "vendor-tabs", "renderVendorTabs", "modelPriceHTML", "brandIconPath", "priceTemplateDrawerHost", "openPriceTemplateDrawer", "renderModelSquareBody", "renderModelAssetVendorBody", "inferModelModalities", "modelCapabilityPreset", "toggleFetchedModelModality", "channelModelOptionsForPayload", "modality-chip", "model_options", "input_modalities", "output_modalities", "modelModalitySelector", "modelInputModalities", "modelOutputModalities", "pricingTemplatePage", "modelAssetsPage"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("frontend missing pricing template token %s", token)
 		}
@@ -2136,6 +2222,14 @@ func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T
 	}
 	if strings.Contains(body, "'入 '+money") || strings.Contains(body, " / 写 ") || strings.Contains(body, " / 读 ") || strings.Contains(body, " / 出 ") {
 		t.Fatalf("model pricing UI should use explicit four-part labels, not compressed 入/写/读/出 strings")
+	}
+	if strings.Contains(body, "非 Token 成本") || strings.Contains(body, "非 Token 售价") {
+		t.Fatalf("model asset form should not force non-token cost/sale fields into the capability/spec section")
+	}
+	for _, token := range []string{"renderChannelRequestOverrideEditor", "addChannelBodyOverride", "addChannelHeaderOverride", "provider_rewrite", "添加 Body", "添加 Header", "提供商重写"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("channel override UI missing token %s", token)
+		}
 	}
 }
 
@@ -2315,11 +2409,19 @@ func TestMarketplaceFrontendSystemSettingsLocalRefreshContract(t *testing.T) {
 		"['storage','存储']",
 		"['performance','性能监控']",
 		"['metrics','模型性能指标']",
+		"['routing','路由策略']",
+		"['websocket','WebSocket']",
 		"performance_setting.disk_cache_enabled",
 		"performance_setting.monitor_enabled",
 		"perf_metrics_setting.enabled",
 		"general_setting.max_request_body_mb",
 		"general_setting.request_body_storage_strategy",
+		"routing.session_sticky_enabled",
+		"routing.session_sticky_ttl_seconds",
+		"routing.channel_selection_strategy",
+		"routing.response_header_passthrough_enabled",
+		"routing.response_header_passthrough_allowlist",
+		"websocket.auth_enabled",
 	} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("system settings missing new-api operations token %s", token)
