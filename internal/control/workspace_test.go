@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -214,6 +215,22 @@ func TestWorkspaceProjectResourceInfoUsesProjectSpaceAndPool(t *testing.T) {
 	}
 	if !info.ResourcePasswordConfigured {
 		t.Fatalf("resource password status was not propagated")
+	}
+}
+
+func TestWorkspaceProjectResourceInfoJSONDoesNotExposeSecretHints(t *testing.T) {
+	ps := shared.ProjectSpace{ID: "ps-abc123", Name: "研发空间", PoolID: "pool-a", OwnerUserID: "alice"}
+	pool := shared.ManagedPool{ID: "pool-a", Name: "资源池A", Endpoint: "http://10.0.0.8:28081"}
+	info := buildWorkspaceProjectResourceInfo(ps, pool, "alice", true)
+	body, err := json.Marshal(info)
+	if err != nil {
+		t.Fatalf("marshal resource info: %v", err)
+	}
+	text := strings.ToLower(string(body))
+	for _, forbidden := range []string{"secret_key", "secret_key_hint", "password"} {
+		if strings.Contains(text, forbidden) {
+			t.Fatalf("resource info exposed secret-like field %q in %s", forbidden, string(body))
+		}
 	}
 }
 

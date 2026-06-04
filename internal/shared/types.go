@@ -501,8 +501,7 @@ type WorkspaceProjectResourceInfo struct {
 	RegistryURL                string `json:"registry_url"`
 	RegistryNamespace          string `json:"registry_namespace"`
 	AccessKey                  string `json:"access_key"`
-	SecretKeyHint              string `json:"secret_key_hint"`
-	ResourcePasswordConfigured bool   `json:"resource_password_configured"`
+	ResourcePasswordConfigured bool   `json:"resource_credential_configured"`
 	StorageQuotaBytes          int64  `json:"storage_quota_bytes"`
 }
 

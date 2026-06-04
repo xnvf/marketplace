@@ -115,7 +115,6 @@ func buildWorkspaceProjectResourceInfo(ps shared.ProjectSpace, pool shared.Manag
 		RegistryURL:                inferPoolHostPort(poolEndpoint, 5000, true),
 		RegistryNamespace:          registryNamespace,
 		AccessKey:                  accessKey,
-		SecretKeyHint:              "项目空间资源访问密码",
 		ResourcePasswordConfigured: passwordConfigured,
 		StorageQuotaBytes:          ps.StorageQuotaBytes,
 	}
@@ -825,7 +824,7 @@ func (s *Server) handleWorkspaceResourcePassword(w http.ResponseWriter, r *http.
 		poolSync.Message = "project space pool is empty"
 	}
 	s.logAudit(r.Context(), "workspace.project_space.resource_password.reset", "project_space", projectSpaceID, "{}", r)
-	writeJSON(w, map[string]any{"ok": true, "project_space_id": projectSpaceID, "resource_password_configured": true, "pool_sync": poolSync})
+	writeJSON(w, map[string]any{"ok": true, "project_space_id": projectSpaceID, "resource_credential_configured": true, "pool_sync": poolSync})
 }
 
 func (s *Server) handleWorkspaceStorageQuota(w http.ResponseWriter, r *http.Request) {
@@ -1049,22 +1048,21 @@ func (s *Server) handleWorkspaceModelUploadSession(w http.ResponseWriter, r *htt
 	huggingFace := fmt.Sprintf("curl -X POST %s \\\n  -H 'X-Cqyd-Upload-Token: %s' \\\n  -H 'Content-Type: application/json' \\\n  -d '{\"model_release_id\":\"%s\",\"model_alias\":\"%s\",\"source_uri\":\"%s\",\"download_url\":\"https://huggingface.co/<namespace>/<model>\",\"quick_check\":true}'", restUploadURL, token, jsonStringValue(item.ID), jsonStringValue(name), jsonStringValue(sourceURI))
 	s.logAudit(r.Context(), "workspace.ai_model_release.upload_session", "ai_model_release", item.ID, "{}", r)
 	writeJSON(w, map[string]any{
-		"model":                        item,
-		"model_id":                     item.ID,
-		"source_uri":                   sourceURI,
-		"pool_id":                      poolID,
-		"pool_endpoint":                resource.PoolEndpoint,
-		"s3_endpoint":                  resource.S3Endpoint,
-		"bucket":                       resource.Bucket,
-		"object_prefix":                objectPrefix,
-		"access_key":                   resource.AccessKey,
-		"secret_key_hint":              resource.SecretKeyHint,
-		"resource_password_configured": resource.ResourcePasswordConfigured,
-		"registry_namespace":           resource.RegistryNamespace,
-		"rest_upload_url":              restUploadURL,
-		"upload_url":                   restUploadURL,
-		"upload_token":                 token,
-		"expires_at":                   expiresAt,
+		"model":                          item,
+		"model_id":                       item.ID,
+		"source_uri":                     sourceURI,
+		"pool_id":                        poolID,
+		"pool_endpoint":                  resource.PoolEndpoint,
+		"s3_endpoint":                    resource.S3Endpoint,
+		"bucket":                         resource.Bucket,
+		"object_prefix":                  objectPrefix,
+		"access_key":                     resource.AccessKey,
+		"resource_credential_configured": resource.ResourcePasswordConfigured,
+		"registry_namespace":             resource.RegistryNamespace,
+		"rest_upload_url":                restUploadURL,
+		"upload_url":                     restUploadURL,
+		"upload_token":                   token,
+		"expires_at":                     expiresAt,
 		"examples": map[string]any{
 			"aws_cli":                awsCLI,
 			"python_boto3":           pythonBoto3,
@@ -1341,21 +1339,21 @@ func (s *Server) handleWorkspaceRegistryInfo(w http.ResponseWriter, r *http.Requ
 	}
 	registerCurlPayload, _ := json.Marshal(registerPayload)
 	writeJSON(w, map[string]any{
-		"pool_id":                      ps.PoolID,
-		"project_space_id":             ps.ID,
-		"registry_url":                 resource.RegistryURL,
-		"registry_endpoint":            resource.RegistryEndpoint,
-		"namespace":                    resource.RegistryNamespace,
-		"registry_namespace":           resource.RegistryNamespace,
-		"username":                     resource.AccessKey,
-		"resource_password_configured": resource.ResourcePasswordConfigured,
-		"auth_configured":              authConfigured,
-		"auth_message":                 authMessage,
-		"example_image":                exampleImage,
-		"register_url":                 registerURL,
-		"register_payload":             registerPayload,
-		"register_curl":                fmt.Sprintf("curl -X POST %s -H 'Content-Type: application/json' -d '%s'", registerURL, string(registerCurlPayload)),
-		"pull_through_note":            "Docker Pull 模式登记外部镜像；Docker Push 模式推送到项目空间绑定资源池的副主控 registry。",
+		"pool_id":                        ps.PoolID,
+		"project_space_id":               ps.ID,
+		"registry_url":                   resource.RegistryURL,
+		"registry_endpoint":              resource.RegistryEndpoint,
+		"namespace":                      resource.RegistryNamespace,
+		"registry_namespace":             resource.RegistryNamespace,
+		"username":                       resource.AccessKey,
+		"resource_credential_configured": resource.ResourcePasswordConfigured,
+		"auth_configured":                authConfigured,
+		"auth_message":                   authMessage,
+		"example_image":                  exampleImage,
+		"register_url":                   registerURL,
+		"register_payload":               registerPayload,
+		"register_curl":                  fmt.Sprintf("curl -X POST %s -H 'Content-Type: application/json' -d '%s'", registerURL, string(registerCurlPayload)),
+		"pull_through_note":              "Docker Pull 模式登记外部镜像；Docker Push 模式推送到项目空间绑定资源池的副主控 registry。",
 	})
 }
 
@@ -1902,9 +1900,9 @@ func (s *Server) callPoolAIJSON(ctx context.Context, poolID, path, rawQuery stri
 	if err != nil {
 		return err
 	}
-	endpoint := strings.TrimRight(s.normalizePoolEndpoint(pool.Endpoint), "/") + path
-	if strings.TrimSpace(rawQuery) != "" {
-		endpoint += "?" + rawQuery
+	endpoint, err := buildPoolEndpoint(pool.Endpoint, path, rawQuery)
+	if err != nil {
+		return err
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -2065,11 +2063,10 @@ func (s *Server) callPoolAIDebug(r *http.Request, service shared.AIServiceInstan
 	if err != nil {
 		return shared.AIServiceDebugResponse{}, err
 	}
-	baseEndpoint, err := url.Parse(s.normalizePoolEndpoint(pool.Endpoint))
+	endpoint, err := buildPoolEndpoint(pool.Endpoint, "/api/pool/ai/proxy", strings.TrimPrefix(debug.Query, "?"))
 	if err != nil {
 		return shared.AIServiceDebugResponse{}, err
 	}
-	endpoint := poolAIProxyEndpoint(baseEndpoint, strings.TrimPrefix(debug.Query, "?"))
 	started := time.Now()
 	req, err := http.NewRequestWithContext(r.Context(), method, endpoint, strings.NewReader(debug.Body))
 	if err != nil {

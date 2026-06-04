@@ -664,11 +664,10 @@ func (s *Server) proxyOpenAIToPool(r *http.Request, poolID string, spec shared.A
 	if err != nil {
 		return nil, fmt.Errorf("pool not found: %s", poolID)
 	}
-	baseEndpoint, err := url.Parse(s.normalizePoolEndpoint(pool.Endpoint))
+	endpoint, err := buildPoolEndpoint(pool.Endpoint, "/api/pool/ai/proxy", r.URL.RawQuery)
 	if err != nil {
 		return nil, err
 	}
-	endpoint := poolAIProxyEndpoint(baseEndpoint, r.URL.RawQuery)
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, endpoint, body)
 	if err != nil {
 		return nil, err
@@ -680,6 +679,62 @@ func (s *Server) proxyOpenAIToPool(r *http.Request, poolID string, spec shared.A
 	req.Header.Set("X-Cqyd-AI-Port", fmt.Sprintf("%d", spec.Port))
 	req.Header.Set("X-Cqyd-AI-Path", targetPath)
 	return s.httpClient.Do(req)
+}
+
+func buildPoolEndpoint(rawBase, fixedPath, rawQuery string) (string, error) {
+	fixedPath = strings.TrimSpace(fixedPath)
+	if fixedPath == "" || !strings.HasPrefix(fixedPath, "/") || strings.HasPrefix(fixedPath, "//") {
+		return "", fmt.Errorf("pool endpoint path is invalid")
+	}
+	if strings.Contains(fixedPath, "://") || strings.ContainsAny(fixedPath, "?#") {
+		return "", fmt.Errorf("pool endpoint path must be fixed")
+	}
+	for _, part := range strings.Split(fixedPath, "/") {
+		if part == ".." || part == "." {
+			return "", fmt.Errorf("pool endpoint path traversal is not allowed")
+		}
+	}
+	rawQuery = strings.TrimSpace(rawQuery)
+	if strings.ContainsAny(rawQuery, "?#") {
+		return "", fmt.Errorf("pool endpoint query is invalid")
+	}
+	queryValues, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return "", fmt.Errorf("pool endpoint query is invalid: %w", err)
+	}
+	base, err := parsePoolBaseEndpoint(rawBase)
+	if err != nil {
+		return "", err
+	}
+	base.Path = strings.TrimRight(base.Path, "/") + fixedPath
+	base.RawQuery = queryValues.Encode()
+	return base.String(), nil
+}
+
+func parsePoolBaseEndpoint(rawBase string) (*url.URL, error) {
+	normalized := normalizeHTTPEndpoint(rawBase)
+	base, err := url.Parse(normalized)
+	if err != nil {
+		return nil, fmt.Errorf("pool endpoint is invalid: %w", err)
+	}
+	if base.Scheme != "http" && base.Scheme != "https" {
+		return nil, fmt.Errorf("pool endpoint scheme is not allowed")
+	}
+	if strings.TrimSpace(base.Host) == "" {
+		return nil, fmt.Errorf("pool endpoint host is required")
+	}
+	if base.User != nil {
+		return nil, fmt.Errorf("pool endpoint userinfo is not allowed")
+	}
+	if base.RawQuery != "" || base.Fragment != "" {
+		return nil, fmt.Errorf("pool endpoint query and fragment are not allowed")
+	}
+	for _, part := range strings.Split(base.EscapedPath(), "/") {
+		if part == ".." || part == "." || strings.EqualFold(part, "%2e") || strings.EqualFold(part, "%2e%2e") {
+			return nil, fmt.Errorf("pool endpoint path traversal is not allowed")
+		}
+	}
+	return base, nil
 }
 
 func poolAIProxyEndpoint(base *url.URL, rawQuery string) string {

@@ -1192,7 +1192,10 @@ func (s *Server) fetchPoolOperationLogs(ctx context.Context, pool config.PoolTar
 	if limit <= 0 || limit > 500 {
 		limit = 50
 	}
-	endpoint := strings.TrimRight(s.normalizePoolEndpoint(pool.Endpoint), "/") + fmt.Sprintf("/pool/operation-logs?limit=%d", limit)
+	endpoint, err := buildPoolEndpoint(pool.Endpoint, "/pool/operation-logs", fmt.Sprintf("limit=%d", limit))
+	if err != nil {
+		return nil, err
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -2470,7 +2473,12 @@ func (s *Server) dispatchTask(task shared.ControlTask) {
 		return
 	}
 	s.store.UpdateControlTaskStatus(context.Background(), task.ID, "dispatching", "")
-	endpoint := strings.TrimRight(s.normalizePoolEndpoint(pool.Endpoint), "/") + "/api/pool/tasks"
+	endpoint, endpointErr := buildPoolEndpoint(pool.Endpoint, "/api/pool/tasks", "")
+	if endpointErr != nil {
+		s.store.UpdateControlTaskStatus(context.Background(), task.ID, "failed", endpointErr.Error())
+		s.updateAIServiceTaskProgress(task, "", true)
+		return
+	}
 	callbackURL := s.taskCallbackURL(context.Background(), pool)
 	if (task.TaskType == "ai_service_apply" || task.TaskType == "ai_service_delete") && callbackURL == "" {
 		msg := "主控回调入口未配置或不可由副主控访问，请在资源池链路中配置主控回调入口"
@@ -2479,7 +2487,9 @@ func (s *Server) dispatchTask(task shared.ControlTask) {
 		return
 	}
 	body, _ := json.Marshal(task)
-	req, err := http.NewRequest("POST", endpoint, strings.NewReader(string(body)))
+	dispatchCtx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(dispatchCtx, http.MethodPost, endpoint, strings.NewReader(string(body)))
 	if err != nil {
 		s.store.UpdateControlTaskStatus(context.Background(), task.ID, "failed", err.Error())
 		s.updateAIServiceTaskProgress(task, "", true)
@@ -2490,8 +2500,8 @@ func (s *Server) dispatchTask(task shared.ControlTask) {
 	if callbackURL != "" {
 		req.Header.Set("X-Cqyd-Task-Callback", callbackURL)
 	}
-	client := &http.Client{Timeout: 60 * time.Second, Transport: s.httpClient.Transport}
-	resp, err := client.Do(req)
+	// #nosec G704 -- pool.Endpoint is normalized by buildPoolEndpoint, which rejects unsafe schemes, userinfo, query/fragment, and path traversal before dispatch.
+	resp, err := s.httpClient.Do(req)
 	if err != nil {
 		s.store.UpdateControlTaskStatus(context.Background(), task.ID, "failed", err.Error())
 		s.updateAIServiceTaskProgress(task, "", true)

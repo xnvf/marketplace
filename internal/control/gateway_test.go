@@ -155,6 +155,51 @@ func TestPoolAIProxyEndpointWithoutQuery(t *testing.T) {
 	}
 }
 
+func TestBuildPoolEndpointRejectsUnsafeBaseURL(t *testing.T) {
+	tests := []string{
+		"ftp://pool.local:28081",
+		"http://token@pool.local:28081",
+		"http://pool.local:28081?next=http://169.254.169.254",
+		"http://pool.local:28081#frag",
+		"http://pool.local:28081/../admin",
+		"http:///missing-host",
+	}
+	for _, raw := range tests {
+		if got, err := buildPoolEndpoint(raw, "/api/pool/tasks", ""); err == nil {
+			t.Fatalf("expected %q to be rejected, got endpoint %q", raw, got)
+		}
+	}
+}
+
+func TestBuildPoolEndpointUsesFixedPathAndSanitizedQuery(t *testing.T) {
+	got, err := buildPoolEndpoint("pool.local:28081/base/", "/api/pool/ai/proxy", "trace=abc&api-version=2026-05-15")
+	if err != nil {
+		t.Fatalf("buildPoolEndpoint: %v", err)
+	}
+	want := "http://pool.local:28081/base/api/pool/ai/proxy?api-version=2026-05-15&trace=abc"
+	if got != want {
+		t.Fatalf("endpoint = %q, want %q", got, want)
+	}
+}
+
+func TestBuildPoolEndpointRejectsUnsafeFixedPathAndQuery(t *testing.T) {
+	for _, tc := range []struct {
+		path     string
+		rawQuery string
+	}{
+		{path: "http://evil.local/api/pool/tasks"},
+		{path: "//evil.local/api/pool/tasks"},
+		{path: "/api/../admin"},
+		{path: "/api/pool/tasks?next=http://evil.local"},
+		{path: "/api/pool/tasks#frag"},
+		{path: "/api/pool/tasks", rawQuery: "tail=10#frag"},
+	} {
+		if got, err := buildPoolEndpoint("http://pool.local:28081", tc.path, tc.rawQuery); err == nil {
+			t.Fatalf("expected path=%q rawQuery=%q to be rejected, got %q", tc.path, tc.rawQuery, got)
+		}
+	}
+}
+
 func TestWriteOpenAICORSPreflight(t *testing.T) {
 	rec := httptest.NewRecorder()
 	writeOpenAICORSPreflight(rec)

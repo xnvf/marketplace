@@ -54,11 +54,11 @@ scripts/marketplace_security_audit.sh --strict
 
 | 编号 | 状态 | gosec | 位置 | 问题 | 修复任务 | 验收 |
 |---|---|---|---|---|---|---|
-| S01 | todo | G704 SSRF | `internal/control/gateway.go:672,682` | 网关代理到资源池 endpoint，静态分析认为 endpoint 可被污染 | 建立资源池 endpoint 校验器：只允许已入库 managed pool endpoint，禁止用户请求直接覆盖 host/scheme；`poolAIProxyEndpoint` 只拼固定 path 和原始 query；补单元测试覆盖恶意 host、scheme-relative URL、path traversal、query 注入 | `go test ./internal/control -run 'PoolAIProxy|SSRF|ManagedPoolEndpoint'`；`gosec -include=G704 ./internal/control/...` |
-| S02 | todo | G704 SSRF | `internal/control/server.go:1196,1203` | 拉取 pool operation logs 使用 pool endpoint | 复用 S01 的 endpoint 校验器；对 dashboard/log 拉取路径固定化，禁止 endpoint 带 query/fragment；补 pool endpoint normalize/validate 测试 | 同 S01，并覆盖 `/pool/operation-logs` |
-| S03 | todo | G704 SSRF | `internal/control/server.go:2494` | dispatch task 到 pool endpoint | dispatch 前校验 pool endpoint；禁止私自注册指向 metadata/loopback 的 endpoint，或明确限定只能管理员配置且保存时校验；补任务分发 endpoint 测试 | `go test ./internal/control -run 'Dispatch.*Endpoint|ManagedPool'` |
-| S04 | todo | G704 SSRF | `internal/control/workspace.go:1913,1919` | workspace AI JSON 调用 pool endpoint | `callPoolAIJSON` 统一走安全 endpoint builder；path 必须以允许列表前缀开头，禁止调用者传完整 URL；补 path allowlist 和 raw query 测试 | `go test ./internal/control -run 'Workspace.*Pool.*Endpoint|CallPoolAIJSON'` |
-| S05 | todo | G101 hardcoded credentials | `internal/control/workspace.go:105-121` | `SecretKeyHint` 文案触发硬编码凭据告警 | 不返回疑似 secret 字段名或将 hint 字段改成非敏感命名；确认 API 响应不包含真实 password/secret；补 JSON 响应不含 `password`/`secret` 明文字段测试 | `go test ./internal/control -run 'Workspace.*ResourceInfo.*Secret'`；secret scan 通过 |
+| S01 | done | G704 SSRF | `internal/control/gateway.go:672,682` | 网关代理到资源池 endpoint，静态分析认为 endpoint 可被污染 | 建立资源池 endpoint 校验器：只允许已入库 managed pool endpoint，禁止用户请求直接覆盖 host/scheme；`poolAIProxyEndpoint` 只拼固定 path 和原始 query；补单元测试覆盖恶意 host、scheme-relative URL、path traversal、query 注入 | `go test ./internal/control -run 'PoolAIProxy|SSRF|ManagedPoolEndpoint'`；`gosec -include=G704 ./internal/control/...` |
+| S02 | done | G704 SSRF | `internal/control/server.go:1196,1203` | 拉取 pool operation logs 使用 pool endpoint | 复用 S01 的 endpoint 校验器；对 dashboard/log 拉取路径固定化，禁止 endpoint 带 query/fragment；补 pool endpoint normalize/validate 测试 | 同 S01，并覆盖 `/pool/operation-logs` |
+| S03 | done | G704 SSRF | `internal/control/server.go:2494` | dispatch task 到 pool endpoint | dispatch 前校验 pool endpoint；禁止私自注册指向 metadata/loopback 的 endpoint，或明确限定只能管理员配置且保存时校验；补任务分发 endpoint 测试 | `go test ./internal/control -run 'Dispatch.*Endpoint|ManagedPool'` |
+| S04 | done | G704 SSRF | `internal/control/workspace.go:1913,1919` | workspace AI JSON 调用 pool endpoint | `callPoolAIJSON` 统一走安全 endpoint builder；path 必须以允许列表前缀开头，禁止调用者传完整 URL；补 path allowlist 和 raw query 测试 | `go test ./internal/control -run 'Workspace.*Pool.*Endpoint|CallPoolAIJSON'` |
+| S05 | done | G101 hardcoded credentials | `internal/control/workspace.go:105-121` | `SecretKeyHint` 文案触发硬编码凭据告警 | 不返回疑似 secret 字段名或将 hint 字段改成非敏感命名；确认 API 响应不包含真实 password/secret；补 JSON 响应不含 `password`/`secret` 明文字段测试 | `go test ./internal/control -run 'Workspace.*ResourceInfo.*Secret'`；secret scan 通过 |
 
 ## P1：SQL 注入和动态查询专项
 
@@ -106,13 +106,13 @@ scripts/marketplace_security_audit.sh --strict
 | 编号 | 状态 | gosec | 位置 | 问题 | 修复任务 | 验收 |
 |---|---|---|---|---|---|---|
 | S21 | todo | G117 | `internal/control/workspace.go:900` | marshaled struct 含 `Password` 字段 | 确认该请求只发往受信任 pool，且不进入日志/审计；改字段命名不可行则补日志脱敏测试；必要时局部 `#nosec` 加业务说明 | `go test ./internal/control -run 'ProjectResourcePassword.*Redact|Audit.*Secret'` |
-| S22 | todo | G101 | `internal/control/workspace.go:118` | 中文 hint 含“密码” | 与 S05 合并处理；避免响应字段或文案被误判为凭据 | 同 S05 |
+| S22 | done | G101 | `internal/control/workspace.go:118` | 中文 hint 含“密码” | 与 S05 合并处理；避免响应字段或文案被误判为凭据 | 同 S05 |
 
 ## 推荐执行批次
 
 ### Batch 1：SSRF 统一 endpoint 防线
 
-覆盖 S01-S04。目标是建立统一的 pool endpoint validator/builder，所有资源池调用只能从已验证 endpoint + 固定 path 生成。
+覆盖 S01-S04。目标是建立统一的 pool endpoint validator/builder，所有资源池调用只能从已验证 endpoint + 固定 path 生成。当前已完成，`gosec -include=G704 ./internal/control/...` 为 `Issues: 0`。
 
 交付后运行：
 
@@ -170,7 +170,7 @@ MARKETPLACE_SECURITY_STRICT=true scripts/marketplace_security_audit.sh
 最近一次已知结果：
 
 - `GOTOOLCHAIN=go1.25.11 go test ./cmd/marketplace ./internal/...` 通过。
-- `scripts/marketplace_security_audit.sh` 通过，保留 57 个 `gosec` 中高风险告警为 warning。
+- `scripts/marketplace_security_audit.sh` 通过；Batch 1 后 `G101/G704` 专项清零，默认审计剩余 `gosec` 中高风险告警为 49 个，需以后续批次继续清理。
 - `govulncheck`：`No vulnerabilities found`。
 - `shellcheck scripts/*.sh`：通过。
 - `secret pattern scan`：通过。
