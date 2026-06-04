@@ -401,7 +401,7 @@ func (s *Server) RunMarketplace(ctx context.Context, webRoot string) error {
 }
 
 func (s *Server) registerMarketplaceStatic(mux *http.ServeMux, webRoot string) {
-	mux.Handle("/marketplace/", noCacheStatic(http.StripPrefix("/marketplace/", http.FileServer(http.Dir(webRoot)))))
+	mux.Handle("/marketplace/", marketplaceStaticCache(http.StripPrefix("/marketplace/", http.FileServer(http.Dir(webRoot)))))
 }
 
 func (s *Server) registerMarketplaceOpenAIRoutes(mux *http.ServeMux) {
@@ -503,6 +503,20 @@ func noCacheStatic(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
 		w.Header().Set("Pragma", "no-cache")
 		w.Header().Set("Expires", "0")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func marketplaceStaticCache(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path := strings.TrimSpace(r.URL.Path)
+		if path == "" || strings.HasSuffix(path, "/") || strings.HasSuffix(strings.ToLower(path), ".html") {
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+			w.Header().Set("Pragma", "no-cache")
+			w.Header().Set("Expires", "0")
+		} else {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		}
 		next.ServeHTTP(w, r)
 	})
 }

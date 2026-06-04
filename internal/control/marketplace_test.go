@@ -1814,10 +1814,10 @@ func TestMarketplaceFrontendStaticAndNavigationContract(t *testing.T) {
 	if !strings.Contains(body, "var MARKETPLACE_STATIC_VERSION=") {
 		t.Fatalf("frontend should expose a static version marker")
 	}
-	if !strings.Contains(body, "20260604-performance-settings") {
+	if !strings.Contains(body, "20260604-public-home-cache") {
 		t.Fatalf("static asset version should be bumped for homepage/group refresh changes")
 	}
-	for _, script := range []string{"marketplace-dashboard.js?v=20260604-performance-settings", "marketplace-logs.js?v=20260604-performance-settings", "marketplace-app.js?v=20260604-performance-settings"} {
+	for _, script := range []string{"marketplace-dashboard.js?v=20260604-public-home-cache", "marketplace-logs.js?v=20260604-public-home-cache", "marketplace-app.js?v=20260604-public-home-cache"} {
 		if !strings.Contains(body, script) {
 			t.Fatalf("frontend index should load %s", script)
 		}
@@ -1826,13 +1826,44 @@ func TestMarketplaceFrontendStaticAndNavigationContract(t *testing.T) {
 		t.Fatalf("request logs must remain visible to normal users for playground traceability")
 	}
 	bundle := marketplaceFrontendBundleForTest(t)
-	for _, token := range []string{"id:'home',label:'首页',items:['home']", "id:'keys',label:'密钥管理',items:['keys']", "id:'users',label:'用户管理',items:['users','registration']", "id:'groups',label:'分组权限',items:['user-groups','rate-groups']"} {
+	for _, token := range []string{"id:'keys',label:'密钥管理',items:['keys']", "id:'users',label:'用户管理',items:['users','registration']", "id:'groups',label:'分组权限',items:['user-groups','rate-groups']"} {
 		if !strings.Contains(bundle, token) {
 			t.Fatalf("frontend navigation must expose split module token %s", token)
 		}
 	}
+	if strings.Contains(bundle, "id:'home',label:'首页',items:['home']") {
+		t.Fatalf("home must be a public landing page, not a console sidebar module")
+	}
+	for _, token := range []string{"function renderPublicHome()", "function loadPublicHomeSettings()", "public-home-hero", "public-home-visual", "openPublicLogin"} {
+		if !strings.Contains(bundle, token) {
+			t.Fatalf("frontend public home contract missing %s", token)
+		}
+	}
 	if strings.Contains(bundle, "label:'用户与密钥'") || strings.Contains(bundle, "'user-groups':1") || strings.Contains(bundle, "'rate-groups':1") {
 		t.Fatalf("frontend must not combine users with keys or hide groups from normal users")
+	}
+}
+
+func TestMarketplaceStaticCachePolicy(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	handler := marketplaceStaticCache(next)
+	for _, tc := range []struct {
+		path string
+		want string
+	}{
+		{path: "/marketplace/", want: "no-store, no-cache, must-revalidate, max-age=0"},
+		{path: "/marketplace/index.html", want: "no-store, no-cache, must-revalidate, max-age=0"},
+		{path: "/marketplace/marketplace-app.js?v=20260604", want: "public, max-age=31536000, immutable"},
+		{path: "/marketplace/assets/brands/minimax.png", want: "public, max-age=31536000, immutable"},
+	} {
+		req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Cache-Control"); got != tc.want {
+			t.Fatalf("%s cache-control = %q, want %q", tc.path, got, tc.want)
+		}
 	}
 }
 
