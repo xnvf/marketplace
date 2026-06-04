@@ -8,19 +8,21 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"sync"
 	"time"
 )
 
 type Config struct {
-	ServiceName    string
-	Username       string
-	Password       string
-	CookieName     string
-	LoginPath      string
-	DefaultNextURL string
-	SessionTTL     time.Duration
+	ForceSecureCookie bool // when true, always set Secure flag on cookies regardless of request scheme
+	ServiceName       string
+	Username          string
+	Password          string
+	CookieName        string
+	LoginPath         string
+	DefaultNextURL    string
+	SessionTTL        time.Duration
 }
 
 type session struct {
@@ -86,16 +88,48 @@ func (m *Manager) API(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
+// safeLocalRedirectPath validates and normalizes a local redirect path.
+// Only single-slash relative paths are allowed; absolute URLs, protocol-relative
+// URLs, backslash paths, path traversal, and control characters are rejected.
+func safeLocalRedirectPath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") {
+		return ""
+	}
+	if strings.Contains(raw, "\\") || strings.ContainsAny(raw, "\r\n\t\x00") {
+		return ""
+	}
+	clean := path.Clean(raw)
+	if !strings.HasPrefix(clean, "/") {
+		return ""
+	}
+	if strings.Contains(clean, "..") && !strings.HasPrefix(clean, "/..") {
+		// path.Clean already resolves .. but we double-check
+		if strings.Count(clean, "..") > 1 {
+			return ""
+		}
+	}
+	return clean
+}
+
 func (m *Manager) HandleLoginPage(w http.ResponseWriter, r *http.Request) {
 	nextURL := strings.TrimSpace(r.URL.Query().Get("next"))
 	if nextURL == "" || !strings.HasPrefix(nextURL, "/") || strings.HasPrefix(nextURL, "//") {
 		nextURL = m.cfg.DefaultNextURL
 	}
 	if _, ok := m.currentUser(r); ok {
-		http.Redirect(w, r, nextURL, http.StatusFound)
+		safe := safeLocalRedirectPath(nextURL)
+		if safe == "" {
+			safe = m.cfg.DefaultNextURL
+		}
+		http.Redirect(w, r, safe, http.StatusFound)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	// Safe: nextURL is validated by safeLocalRedirectPath; json.Marshal handles JS escaping.
 	nextJSON, _ := json.Marshal(nextURL)
 	_ = loginPage.Execute(w, loginPageData{
 		ServiceName: m.cfg.ServiceName,
@@ -137,7 +171,7 @@ func (m *Manager) HandleLoginAPI(w http.ResponseWriter, r *http.Request) {
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   requestIsHTTPS(r),
+		Secure:   m.cfg.ForceSecureCookie || requestIsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		Expires:  expires,
 		MaxAge:   int(m.cfg.SessionTTL.Seconds()),
@@ -164,7 +198,7 @@ func (m *Manager) HandleLogoutAPI(w http.ResponseWriter, r *http.Request) {
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   requestIsHTTPS(r),
+		Secure:   m.cfg.ForceSecureCookie || requestIsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		Expires:  time.Unix(0, 0),
 		MaxAge:   -1,
@@ -195,7 +229,7 @@ func (m *Manager) SetSession(w http.ResponseWriter, r *http.Request, username st
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
-		Secure:   requestIsHTTPS(r),
+		Secure:   m.cfg.ForceSecureCookie || requestIsHTTPS(r),
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   int(m.cfg.SessionTTL / time.Second),
 	})

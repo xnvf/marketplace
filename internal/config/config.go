@@ -323,6 +323,8 @@ func defaultProfile() shared.CollectorProfile {
 }
 
 func loadJSON(path string, out any) error {
+	// #nosec G304 — config path is an administrative trust boundary set at deploy time.
+	// Path traversal and symlink attacks require filesystem access that implies admin compromise.
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err

@@ -697,6 +697,126 @@ func TestMarketplaceSystemSettingsNormalizeGatewayPolicy(t *testing.T) {
 	}
 }
 
+func TestMarketplaceSystemSettingsNormalizeContentAndPublicPayload(t *testing.T) {
+	settings := normalizeMarketplaceSystemSettings(shared.MarketplaceSystemSettings{
+		PlatformName: "  CQYD  ",
+		HomeTitle:    "  模型控制台  ",
+		HomeSubtitle: "  API 与账单入口  ",
+		Announcements: []shared.MarketplaceContentItem{
+			{Title: "  维护公告  ", Content: "  周五升级  ", URL: " https://status.example.com "},
+			{Title: " ", Content: " "},
+		},
+		AnnouncementsEnabled: true,
+		APIInfo: []shared.MarketplaceContentItem{
+			{ID: " base ", Title: "Base URL", Content: "https://api.example.com/v1"},
+		},
+		APIInfoEnabled: true,
+		FAQ: []shared.MarketplaceContentItem{
+			{Title: "如何计费", Content: "按模型价格扣费"},
+		},
+		FAQEnabled:        true,
+		PaymentNotifyURL:  "https://pay.example.com/callback",
+		GlobalTimeoutSecs: 30,
+	})
+	if settings.HomeTitle != "模型控制台" || settings.HomeSubtitle != "API 与账单入口" {
+		t.Fatalf("home content not normalized: %#v", settings)
+	}
+	if len(settings.Announcements) != 1 || settings.Announcements[0].ID == "" || settings.Announcements[0].Title != "维护公告" || !settings.Announcements[0].Enabled {
+		t.Fatalf("announcements not normalized: %#v", settings.Announcements)
+	}
+	payload := marketplacePublicSystemSettingsPayload(settings)
+	if payload["home_title"] != "模型控制台" || payload["announcements_enabled"] != true {
+		t.Fatalf("public payload missing content: %#v", payload)
+	}
+	if _, ok := payload["payment_notify_url"]; ok {
+		t.Fatalf("public payload leaked admin payment config: %#v", payload)
+	}
+	if _, ok := payload["global_timeout_seconds"]; ok {
+		t.Fatalf("public payload leaked routing config: %#v", payload)
+	}
+}
+
+func TestMarketplaceSystemOptionsMapNewAPIKeys(t *testing.T) {
+	settings := normalizeMarketplaceSystemSettings(shared.MarketplaceSystemSettings{
+		PlatformName:         "模型市场",
+		LogoURL:              "https://example.com/logo.png",
+		FooterText:           "footer",
+		SupportURL:           "https://api.example.com",
+		HomeSubtitle:         "home body",
+		Announcement:         "notice",
+		AnnouncementsEnabled: true,
+		APIInfoEnabled:       false,
+		FAQEnabled:           true,
+		GlobalTimeoutSecs:    60,
+	})
+	options := marketplaceSystemSettingsToOptions(settings, map[string]string{
+		"marketplace_global_pass_through_request_enabled": "true",
+		"marketplace_global_thinking_model_blacklist":     `["kimi-k2-thinking"]`,
+	})
+	byKey := map[string]string{}
+	for _, option := range options {
+		byKey[option.Key] = option.Value
+	}
+	for key, want := range map[string]string{
+		"SystemName":                            "模型市场",
+		"Logo":                                  "https://example.com/logo.png",
+		"Footer":                                "footer",
+		"ServerAddress":                         "https://api.example.com",
+		"HomePageContent":                       "home body",
+		"Notice":                                "notice",
+		"console_setting.announcements_enabled": "true",
+		"console_setting.api_info_enabled":      "false",
+		"global.pass_through_request_enabled":   "true",
+		"global.thinking_model_blacklist":       `["kimi-k2-thinking"]`,
+	} {
+		if got := byKey[key]; got != want {
+			t.Fatalf("option %s = %q, want %q; all=%#v", key, got, want, byKey)
+		}
+	}
+	for key, want := range map[string]string{
+		"performance_setting.disk_cache_enabled":        "false",
+		"performance_setting.disk_cache_threshold_mb":   "10",
+		"performance_setting.disk_cache_max_size_mb":    "1024",
+		"performance_setting.disk_cache_path":           "",
+		"performance_setting.monitor_enabled":           "false",
+		"performance_setting.monitor_cpu_threshold":     "90",
+		"performance_setting.monitor_memory_threshold":  "90",
+		"performance_setting.monitor_disk_threshold":    "95",
+		"perf_metrics_setting.enabled":                  "true",
+		"perf_metrics_setting.flush_interval":           "5",
+		"perf_metrics_setting.bucket_time":              "hour",
+		"perf_metrics_setting.retention_days":           "0",
+		"general_setting.max_request_body_mb":           "128",
+		"general_setting.request_body_storage_strategy": "auto",
+	} {
+		if got, ok := byKey[key]; !ok || got != want {
+			t.Fatalf("performance/storage option %s = %q exists=%v, want %q; all=%#v", key, got, ok, want, byKey)
+		}
+	}
+	key, value, err := normalizeMarketplaceSystemOptionUpdate("console_setting.faq_enabled", false)
+	if err != nil || key.RuntimeKey != "marketplace_faq_enabled" || value != "false" {
+		t.Fatalf("normalize bool option = %#v %q err=%v", key, value, err)
+	}
+	if _, _, err := normalizeMarketplaceSystemOptionUpdate("unknown.option", "x"); err == nil {
+		t.Fatalf("unknown option key should be rejected")
+	}
+	if _, value, err := normalizeMarketplaceSystemOptionUpdate("general_setting.max_request_body_mb", "512"); err != nil || value != "512" {
+		t.Fatalf("normalize max body option = %q err=%v", value, err)
+	}
+	if _, _, err := normalizeMarketplaceSystemOptionUpdate("general_setting.max_request_body_mb", "4096"); err == nil {
+		t.Fatalf("oversized max request body should be rejected")
+	}
+	if _, _, err := normalizeMarketplaceSystemOptionUpdate("general_setting.request_body_storage_strategy", "tmpfs"); err == nil {
+		t.Fatalf("unknown request body storage strategy should be rejected")
+	}
+	if got := marketplaceRequestBodyLimitBytesFromOption("256"); got != int64(256)<<20 {
+		t.Fatalf("body limit = %d, want %d", got, int64(256)<<20)
+	}
+	if got := marketplaceRequestBodyLimitBytesFromOption("4096"); got != int64(marketplaceMaxConfigurableRequestBodyMB)<<20 {
+		t.Fatalf("body limit clamp = %d, want %d", got, int64(marketplaceMaxConfigurableRequestBodyMB)<<20)
+	}
+}
+
 func TestMarketplaceRechargeCommercialContracts(t *testing.T) {
 	plan := normalizeMarketplaceRechargePlan(shared.MarketplaceRechargePlan{Name: " Pro ", Amount: 100, BonusAmount: 20, Price: 99, Enabled: true})
 	if plan.Name != "Pro" || plan.CreditAmount != 120 || plan.Status != "enabled" {
@@ -932,6 +1052,42 @@ func TestMarketplaceModelCatalogFiltersUserGroupAllowlist(t *testing.T) {
 	visible := marketplaceModelsVisibleToKey(models, shared.MarketplaceKey{}, shared.MarketplaceUserGroup{ID: "grp", Enabled: true, ModelAllowlist: []string{"GPT-4o"}})
 	if len(visible) != 1 || visible[0].Name != "gpt-4o" {
 		t.Fatalf("visible models = %#v", visible)
+	}
+}
+
+func TestMarketplaceVisibleGroupsForNormalUserAreAssignedOnly(t *testing.T) {
+	groups := []shared.MarketplaceUserGroup{
+		{ID: "default", Name: "default", Enabled: true},
+		{ID: "gpt", Name: "gpt", ModelAllowlist: []string{"gpt-4o"}, PriceRatio: 1.2, Enabled: true},
+		{ID: "minimax", Name: "minimax", ModelAllowlist: []string{"MiniMax-M2.7"}, PriceRatio: 1.4, Enabled: true},
+		{ID: "unused", Name: "unused", ModelAllowlist: []string{"claude"}, PriceRatio: 2, Enabled: true},
+	}
+	user := shared.MarketplaceUser{ModelGroupIDs: []string{"gpt", "minimax"}}
+	visible := marketplaceVisibleUserGroupsForUser(groups, user)
+	if len(visible) != 2 || visible[0].ID != "gpt" || visible[1].ID != "minimax" {
+		t.Fatalf("normal user should see assigned model groups only, got %#v", visible)
+	}
+}
+
+func TestMarketplaceVisibleGroupsFallbackToDefault(t *testing.T) {
+	groups := []shared.MarketplaceUserGroup{
+		{ID: "default", Name: "default", Enabled: true},
+		{ID: "pro", Name: "pro", Enabled: true},
+	}
+	visible := marketplaceVisibleUserGroupsForUser(groups, shared.MarketplaceUser{})
+	if len(visible) != 1 || visible[0].ID != "default" {
+		t.Fatalf("user without explicit groups should see default group, got %#v", visible)
+	}
+}
+
+func TestMarketplaceVisibleRateGroupsForNormalUser(t *testing.T) {
+	groups := []shared.MarketplaceRateGroup{
+		{ID: "default", Name: "default", InputRatio: 1, OutputRatio: 1, CacheRatio: 1, Enabled: true},
+		{ID: "vip", Name: "vip", InputRatio: 0.8, OutputRatio: 0.8, CacheRatio: 0.8, Enabled: true},
+	}
+	visible := marketplaceVisibleRateGroupsForUser(groups, shared.MarketplaceUser{RateGroupID: "vip"})
+	if len(visible) != 1 || visible[0].ID != "vip" || visible[0].InputRatio != 0.8 {
+		t.Fatalf("normal user should see assigned rate group only, got %#v", visible)
 	}
 }
 
@@ -1239,18 +1395,18 @@ func TestMarketplaceChannelCheckRequestUsesProviderAdapter(t *testing.T) {
 	}
 }
 
-func TestMarketplaceChannelServesModelRequiresExplicitModelOrMapping(t *testing.T) {
+func TestMarketplaceChannelServesModelRequiresExplicitModel(t *testing.T) {
 	if marketplaceChannelServesModel(shared.MarketplaceChannel{}, "gpt-4o", "gpt-4o") {
 		t.Fatalf("empty channel model list must not route every model")
 	}
 	if !marketplaceChannelServesModel(shared.MarketplaceChannel{Models: []string{"gpt-4o"}}, "gpt-4o", "chat") {
 		t.Fatalf("direct channel model should serve internal model")
 	}
-	if !marketplaceChannelServesModel(shared.MarketplaceChannel{Models: []string{"gpt-4o"}, ModelMapping: map[string]string{"chat": "gpt-4o"}}, "chat", "chat") {
-		t.Fatalf("channel mapping value should serve internal alias")
+	if marketplaceChannelServesModel(shared.MarketplaceChannel{Models: []string{"gpt-4o"}, ModelMapping: map[string]string{"chat": "gpt-4o"}}, "chat", "chat") {
+		t.Fatalf("channel mapping target alone must not expose the mapping source")
 	}
 	if !marketplaceChannelServesModel(shared.MarketplaceChannel{Models: []string{"chat"}, ModelMapping: map[string]string{"chat": "gpt-4o"}}, "chat", "chat") {
-		t.Fatalf("channel mapping key should serve public alias")
+		t.Fatalf("channel model list should serve public alias before mapping rewrites upstream")
 	}
 }
 
@@ -1306,7 +1462,7 @@ func TestResolveMarketplaceModelMappingFollowsChannelMappingChain(t *testing.T) 
 	channels := []shared.MarketplaceChannel{{
 		ID:           "channel-chain",
 		ProviderType: "openai",
-		Models:       []string{"qwen-upstream"},
+		Models:       []string{"public-qwen"},
 		ModelMapping: map[string]string{"public-qwen": "qwen-alias", "qwen-alias": "qwen-upstream"},
 	}}
 	resolved, ok := resolveMarketplaceModelMapping("public-qwen", models, channels, "")
@@ -1376,6 +1532,48 @@ func TestMarketplaceUserBalancePolicyRejectsEmptyBalance(t *testing.T) {
 	}
 	if err := marketplaceUserCanStartPaidRequest(shared.MarketplaceUser{ID: "u-1", Balance: 0.01}); err != nil {
 		t.Fatalf("positive balance should be accepted: %v", err)
+	}
+}
+
+func TestResolveMarketplaceModelMappingRequiresMappingSourceAsVisibleModel(t *testing.T) {
+	models := []shared.MarketplaceModel{
+		{Name: "MiniMax-M2.7", DisplayName: "MiniMax M2.7", UpstreamModelName: "MiniMax-M2.7"},
+	}
+	channels := []shared.MarketplaceChannel{
+		{
+			ID:           "ch-1",
+			Name:         "MiniMax Channel",
+			ProviderType: "minimax",
+			Models:       []string{"MiniMax-M2.7"},
+			ModelMapping: map[string]string{"gpt-5.5": "MiniMax-M2.7"},
+			Enabled:      true,
+		},
+	}
+
+	if resolved, ok := resolveMarketplaceModelMapping("gpt-5.5", models, channels, ""); ok {
+		t.Fatalf("mapping key without a model asset/channel model must not resolve, got %#v", resolved)
+	}
+
+	models = append(models, shared.MarketplaceModel{Name: "gpt-5.5", DisplayName: "GPT 5.5"})
+	channels[0].Models = []string{"MiniMax-M2.7", "gpt-5.5"}
+	resolved, ok := resolveMarketplaceModelMapping("gpt-5.5", models, channels, "")
+	if !ok {
+		t.Fatalf("expected mapped model to resolve when the source is explicitly visible")
+	}
+	if resolved.RequestedModel != "gpt-5.5" {
+		t.Fatalf("requested = %s, want gpt-5.5", resolved.RequestedModel)
+	}
+	if resolved.InternalModel != "gpt-5.5" {
+		t.Fatalf("internal = %s, want gpt-5.5", resolved.InternalModel)
+	}
+	if resolved.UpstreamModel != "MiniMax-M2.7" {
+		t.Fatalf("upstream = %s, want MiniMax-M2.7", resolved.UpstreamModel)
+	}
+	if resolved.MatchSource != "internal_name" || resolved.UpstreamSource != "channel_mapping" {
+		t.Fatalf("sources = %s/%s, want internal_name/channel_mapping", resolved.MatchSource, resolved.UpstreamSource)
+	}
+	if resolved.ChannelID != "ch-1" {
+		t.Fatalf("channel_id = %s, want ch-1", resolved.ChannelID)
 	}
 }
 
@@ -1616,8 +1814,208 @@ func TestMarketplaceFrontendStaticAndNavigationContract(t *testing.T) {
 	if !strings.Contains(body, "var MARKETPLACE_STATIC_VERSION=") {
 		t.Fatalf("frontend should expose a static version marker")
 	}
+	if !strings.Contains(body, "20260604-performance-settings") {
+		t.Fatalf("static asset version should be bumped for homepage/group refresh changes")
+	}
+	for _, script := range []string{"marketplace-dashboard.js?v=20260604-performance-settings", "marketplace-logs.js?v=20260604-performance-settings", "marketplace-app.js?v=20260604-performance-settings"} {
+		if !strings.Contains(body, script) {
+			t.Fatalf("frontend index should load %s", script)
+		}
+	}
 	if strings.Contains(body, "'request-logs':1") {
 		t.Fatalf("request logs must remain visible to normal users for playground traceability")
+	}
+	bundle := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{"id:'home',label:'首页',items:['home']", "id:'keys',label:'密钥管理',items:['keys']", "id:'users',label:'用户管理',items:['users','registration']", "id:'groups',label:'分组权限',items:['user-groups','rate-groups']"} {
+		if !strings.Contains(bundle, token) {
+			t.Fatalf("frontend navigation must expose split module token %s", token)
+		}
+	}
+	if strings.Contains(bundle, "label:'用户与密钥'") || strings.Contains(bundle, "'user-groups':1") || strings.Contains(bundle, "'rate-groups':1") {
+		t.Fatalf("frontend must not combine users with keys or hide groups from normal users")
+	}
+}
+
+func TestMarketplaceFrontendDashboardAndLogsVisibleContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{
+		"{id:'dashboard',label:'数据看板',items:['dashboard']}",
+		"{id:'health',label:'模型健康度',items:['model-health']}",
+		"{id:'logs',label:'日志审计',items:['usage-records','request-logs','audit-logs']}",
+		"dashboard:'数据看板'",
+		"'model-health':'模型健康度'",
+		"'usage-records':'使用日志'",
+		"function pgDashboard()",
+		"function pgModelHealth()",
+		"账户数据",
+		"使用统计",
+		"资源消耗",
+		"性能指标",
+		"消耗分布",
+		"调用趋势",
+		"调用次数分布",
+		"用户消耗排行",
+		"用户消耗趋势",
+		"function pgUsageRecords()",
+		"用时/首字",
+		"展开详情",
+		"Request ID",
+		"Reasoning Effort",
+		"计费过程",
+		"请求路径",
+		"function openMarketplacePage(id)",
+		"function afterMarketplacePageOpen(id)",
+		"dashboard-svg-chart",
+		"dashboard-donut-chart",
+	} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("frontend dashboard/log visibility contract missing %s", token)
+		}
+	}
+	if strings.Contains(body, "items:['dashboard','usage-records','request-logs','audit-logs']") {
+		t.Fatalf("dashboard should be a standalone sidebar module, not nested under logs")
+	}
+	dashboard := marketplaceFrontendFunctionBody(body, "function pgDashboard()")
+	if dashboard == "" {
+		t.Fatalf("dashboard render function not found")
+	}
+	if strings.Contains(dashboard, "modelHealthPanel()") {
+		t.Fatalf("dashboard should not embed model health; model health is a standalone module")
+	}
+	for _, legacy := range []string{"dashboard-ops-grid", "渠道健康", "错误分布", "最近失败"} {
+		if strings.Contains(dashboard, legacy) {
+			t.Fatalf("dashboard should follow new-api style chart switching and not keep ops card %s", legacy)
+		}
+	}
+	if strings.Contains(dashboard, "调用次数排行") || strings.Contains(body, "call_ranking") {
+		t.Fatalf("dashboard should not expose call ranking chart")
+	}
+	setChart := marketplaceFrontendFunctionBody(body, "function setDashboardChart(id)")
+	if setChart == "" || strings.Contains(setChart, "pgDashboard()") || strings.Contains(setChart, "document.querySelector('.content')") {
+		t.Fatalf("dashboard chart switching must update only chart tabs/body, not the whole dashboard")
+	}
+	for _, token := range []string{"dashboardChartOptions", "setDashboardChart", "dashboard-chart-tabs", "dashboardChartBody", "refreshDashboardChart", "dashboardChartCard(active.title"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("dashboard should expose switchable chart option token %s", token)
+		}
+	}
+	workbench := marketplaceFrontendFunctionBody(body, "function pgWorkbench()")
+	if workbench == "" {
+		t.Fatalf("workbench render function not found")
+	}
+	for _, token := range []string{"['模型健康度','model-health']", "['使用日志','usage-records']", "openMarketplacePage"} {
+		if !strings.Contains(workbench, token) {
+			t.Fatalf("workbench should expose dashboard/log shortcut %s", token)
+		}
+	}
+	if strings.Contains(workbench, "['数据看板','dashboard']") {
+		t.Fatalf("dashboard should be a standalone sidebar module instead of another workbench shortcut")
+	}
+	if strings.Contains(body, "'dashboard':1") || strings.Contains(body, "'model-health':1") || strings.Contains(body, "'usage-records':1") {
+		t.Fatalf("dashboard, model health and usage records must remain visible to normal users")
+	}
+}
+
+func TestMarketplaceFrontendAdminDrawerManagementContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{
+		"openUserCreateDrawer",
+		"openUserEditDrawer",
+		"renderUserDrawer",
+		"userDrawerHost",
+		"openUserGroupDrawer",
+		"renderUserGroupDrawer",
+		"modelAccessPicker",
+		"model-access-picker",
+		"保存用户",
+		"创建用户",
+		"创建模型分组",
+	} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("frontend admin drawer contract missing %s", token)
+		}
+	}
+	users := marketplaceFrontendFunctionBody(body, "function pgUsers()")
+	if users == "" {
+		t.Fatalf("users render function not found")
+	}
+	for _, legacy := range []string{"<h3>创建用户</h3>", "<input id=\"userName_", "<select id=\"userModels_", "saveMUser('"} {
+		if strings.Contains(users, legacy) {
+			t.Fatalf("users page should not expose inline edit/create UI token %s", legacy)
+		}
+	}
+	if strings.Contains(users, "shortText(u.id") {
+		t.Fatalf("users page should not show generated unique id under username")
+	}
+	if strings.Contains(users, "model_group_names||[]).join(', '") {
+		t.Fatalf("users page should render model groups as tags, not comma-separated text")
+	}
+	for _, token := range []string{"group-pill", "modelGroupPills"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("users page should use new-api style group badge token %s", token)
+		}
+	}
+	drawer := marketplaceFrontendFunctionBody(body, "function renderUserDrawer()")
+	if drawer == "" {
+		t.Fatalf("user drawer render function not found")
+	}
+	if strings.Contains(drawer, "<select name=\"model_group_ids\" multiple") || strings.Contains(drawer, "class=\"compact-multi\"") {
+		t.Fatalf("user drawer should use tag/picker model group selection, not a native large multi-select")
+	}
+	for _, token := range []string{"modelGroupPicker", "selected-model-groups", "model-group-picker"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("user drawer should expose tag/picker model group selection token %s", token)
+		}
+	}
+	groups := marketplaceFrontendFunctionBody(body, "function pgUserGroups()")
+	if groups == "" {
+		t.Fatalf("model groups render function not found")
+	}
+	if strings.Contains(groups, "<h3>添加模型分组</h3>") || strings.Contains(groups, "name=\"model_allowlist\" placeholder") {
+		t.Fatalf("model group page should use drawer and model picker, not inline CSV form")
+	}
+	groupDrawer := marketplaceFrontendFunctionBody(body, "function renderUserGroupDrawer()")
+	saveGroup := marketplaceFrontendFunctionBody(body, "async function saveUserGroupDrawer(e)")
+	if strings.Contains(groups, "default_balance") || strings.Contains(groups, "默认余额") || strings.Contains(groupDrawer, "default_balance") || strings.Contains(groupDrawer, "默认余额") || strings.Contains(saveGroup, "default_balance") {
+		t.Fatalf("model groups are permission groups only and must not expose default balance/quota fields")
+	}
+	for _, token := range []string{"model-access-item '+(on?'selected':'')", "classList.toggle(\\'selected\\',this.checked)"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("model group picker click contract missing %s", token)
+		}
+	}
+	health := marketplaceFrontendFunctionBody(body, "function pgModelHealth()")
+	if health == "" {
+		t.Fatalf("model health render function not found")
+	}
+	if strings.Contains(health, "GPT分组") {
+		t.Fatalf("model health group filter must use actual model groups, not hardcoded image labels")
+	}
+	for _, legacy := range []string{"5 分钟窗口", "模型健康度按 5 分钟窗口统计", "20% 以下标红", "单独映射出的模型按用户可见名称展示", "<span class=\"chip active\">24h</span>"} {
+		if strings.Contains(health, legacy) {
+			t.Fatalf("model health page should not expose implementation explanation %s", legacy)
+		}
+	}
+	for _, token := range []string{"modelHealthGroups", "setModelHealthGroup", "modelHealthRowsForGroup", "fallbackModelHealthRows", "modelHealthSourceRows"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("model health should use real group/model filters token %s", token)
+		}
+	}
+	if strings.Contains(body, "setModelHealthModel") || strings.Contains(health, "<span>模型</span>") {
+		t.Fatalf("model health should filter only by group, not by individual model")
+	}
+	for _, token := range []string{"data-tip", "成功", "失败", "成功率", "0 次 · 成功 0 · 失败 0 · 成功率 100%", "modelHealthWindowSlots", "modelHealthBucketMinutes"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("model health bar tooltip contract missing %s", token)
+		}
+	}
+	if strings.Contains(body, "for(var i=287") || strings.Contains(body, "repeat(288") {
+		t.Fatalf("model health timeline should be compact, not 24h/288 bars")
+	}
+	for _, token := range []string{"emptyHealthSegment", "0 次 · 成功 0 · 失败 0 · 成功率 100%", "healthBarClass(100)"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("model health missing no-call-is-healthy token %s", token)
+		}
 	}
 }
 
@@ -1628,9 +2026,19 @@ func TestMarketplaceFrontendIconVisualSystemContract(t *testing.T) {
 			t.Fatalf("frontend missing icon visual system token %s", token)
 		}
 	}
-	for _, token := range []string{".ui-icon{display:block", ".btn-icon-inline{display:block", ".btn .btn-icon-inline{margin-left:0", "metricCard(label,value,icon){return'<div class=\"mini-metric metric-card\">'+metricIcon(icon)"} {
+	for _, token := range []string{".ui-icon{display:block", ".btn-icon-inline{display:block", ".btn .btn-icon-inline{margin-left:0", ".metric-card-icon,.login-metric-icon,.hero-visual-mark{display:flex!important;align-items:center!important;justify-content:center!important", "metricCard(label,value,icon){return'<div class=\"mini-metric metric-card\">'+metricIcon(icon)", ".metric-card-icon>svg,.login-metric-icon>svg,.hero-visual-mark>svg{position:absolute!important;top:50%!important;left:50%!important;transform:translate(-50%,-50%)!important"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("frontend icon centering contract missing %s", token)
+		}
+	}
+	for _, token := range []string{".drawer-backdrop,.channel-drawer,.key-drawer{animation:none!important", "openUserCreateDrawer(){S.userDrawer={mode:'create'};refreshUserDrawerHost()", "openUserGroupDrawer(id){", "refreshUserGroupDrawerHost()"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("drawer stability contract missing %s", token)
+		}
+	}
+	for _, token := range []string{"channelDrawerHost", "refreshChannelDrawerHost", "openChannelDrawer(idx){", "refreshChannelDrawerHost()"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("channel drawer should refresh only drawer host, missing %s", token)
 		}
 	}
 	if strings.Contains(body, `<button class="btn btn-p">登录</button>`) || strings.Contains(body, `<button class="btn btn-p">注册</button>`) {
@@ -1683,11 +2091,11 @@ func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T
 	if strings.Contains(body, "能力类型") || strings.Contains(body, "capability-preset") || strings.Contains(body, "setFetchedModelPreset") || strings.Contains(body, "capabilityPresetOptions") {
 		t.Fatalf("channel model preview should not expose a separate capability type preset; type is derived from input/output modalities")
 	}
-	if strings.Contains(body, "输入模态</label><select") || strings.Contains(body, "输出模态</label><select") || strings.Contains(body, "setFetchedModelModality") {
-		t.Fatalf("channel model capability UI must use modality chips, not two single input/output selects")
+	if !strings.Contains(body, "fetched-models-card") || !strings.Contains(body, "fetched-model-row") {
+		t.Fatalf("channel model preview after fetch should use compact fetched-models layout")
 	}
-	if !strings.Contains(body, "模型资产不和渠道模型一一绑定") {
-		t.Fatalf("channel model discovery should explain channel-model to model-asset mapping")
+	if !strings.Contains(body, "点击模型即可加入支持模型") || !strings.Contains(body, "全部加入") || !strings.Contains(body, "natural-map") {
+		t.Fatalf("channel model preview should add fetched models directly into the models field and show natural model mapping")
 	}
 	if strings.Contains(body, "p.url?' · '") || strings.Contains(body, "res.url||''") || strings.Contains(body, "source:res.source||''") {
 		t.Fatalf("channel model discovery UI should not expose provider /models URL")
@@ -1817,10 +2225,113 @@ func TestMarketplaceFrontendPlaygroundLocalRefreshAndReasoningContract(t *testin
 	}
 }
 
+func TestMarketplaceFrontendKeyLocalRefreshContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{"keyRowsHTML", "refreshKeyRows", "refreshKeyDrawer", "keyDrawerHost", "keyRows"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("frontend missing key local refresh token %s", token)
+		}
+	}
+	for _, signature := range []string{
+		"function openKeyCreateDrawer()",
+		"function closeKeyCreateDrawer()",
+		"function openKeyDrawer(id)",
+		"function closeKeyDrawer()",
+		"async function revealKey(id)",
+		"function hideKey(id)",
+	} {
+		fn := marketplaceFrontendFunctionBody(body, signature)
+		if fn == "" {
+			t.Fatalf("frontend missing function %s", signature)
+		}
+		if strings.Contains(fn, ";r()") || strings.Contains(fn, "\nr()") {
+			t.Fatalf("%s must use local key refresh instead of full page render", signature)
+		}
+	}
+}
+
+func TestMarketplaceFrontendListLocalRefreshContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{"rechargeOrderRows", "redeemCodeRows", "requestLogRows", "usageRecordRows", "refreshRechargeOrders", "refreshRequestLogs"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("frontend missing list local refresh token %s", token)
+		}
+	}
+	for _, signature := range []string{
+		"async function loadRechargeOrders(offset)",
+		"async function loadRedeemCodes(offset)",
+		"async function loadRequestLogs(offset)",
+		"async function loadUsageRecords(offset)",
+	} {
+		fn := marketplaceFrontendFunctionBody(body, signature)
+		if fn == "" {
+			t.Fatalf("frontend missing function %s", signature)
+		}
+		if strings.Contains(fn, ";r()") || strings.Contains(fn, "\nr()") || strings.Contains(fn, "refreshContent()") {
+			t.Fatalf("%s must use local list refresh instead of full page render", signature)
+		}
+	}
+}
+
+func TestMarketplaceFrontendSystemSettingsLocalRefreshContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{"renderSystemSettingsSectionBody", "refreshSystemSettingsSection", "settingsSectionBody", "settingsSectionList", "systemSettingsOptionTabs"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("system settings local refresh token missing %s", token)
+		}
+	}
+	for _, token := range []string{
+		"['storage','存储']",
+		"['performance','性能监控']",
+		"['metrics','模型性能指标']",
+		"performance_setting.disk_cache_enabled",
+		"performance_setting.monitor_enabled",
+		"perf_metrics_setting.enabled",
+		"general_setting.max_request_body_mb",
+		"general_setting.request_body_storage_strategy",
+	} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("system settings missing new-api operations token %s", token)
+		}
+	}
+	for _, signature := range []string{
+		"function openSystemSettingsSection(cat,section)",
+		"function setSystemOptionEditorMode(key,mode)",
+		"async function saveSystemOptionSection(e)",
+	} {
+		fn := marketplaceFrontendFunctionBody(body, signature)
+		if fn == "" {
+			t.Fatalf("frontend missing function %s", signature)
+		}
+		if strings.Contains(fn, "refreshContent()") || strings.Contains(fn, ";r()") || strings.Contains(fn, "\nr()") {
+			t.Fatalf("%s must update only the settings section, not the whole module", signature)
+		}
+	}
+}
+
+func marketplaceFrontendFunctionBody(body, signature string) string {
+	start := strings.Index(body, signature)
+	if start < 0 {
+		return ""
+	}
+	end := len(body)
+	for _, marker := range []string{"\nfunction ", "\nasync function "} {
+		if idx := strings.Index(body[start+1:], marker); idx >= 0 && start+1+idx < end {
+			end = start + 1 + idx
+		}
+	}
+	return body[start:end]
+}
+
 func marketplaceFrontendBundleForTest(t *testing.T) string {
 	t.Helper()
 	files := []string{
 		"../../web/marketplace/index.html",
+		"../../web/marketplace/marketplace-logs.js",
+		"../../web/marketplace/marketplace-billing.js",
+		"../../web/marketplace/marketplace-channels.js",
+		"../../web/marketplace/marketplace-keys.js",
+		"../../web/marketplace/marketplace-dashboard.js",
 		"../../web/marketplace/marketplace-app.js",
 		"../../web/marketplace/utility-first.css",
 	}
@@ -1951,15 +2462,28 @@ func TestMarketplaceProviderAdapterConvertsChatRequests(t *testing.T) {
 	if err != nil || path != "/v1/chat/completions" || string(out) != string(body) {
 		t.Fatalf("openai conversion path=%s body=%s err=%v", path, string(out), err)
 	}
+	reasoningBody := []byte(`{"model":"public","messages":[{"role":"user","content":"hi"}],"max_tokens":12,"reasoning_effort":"high","extra_body":{"google":{"thinking_config":{"thinking_budget":5324,"include_thoughts":true}}}}`)
+	path, out, err = openai.ConvertRequest("/v1/chat/completions", reasoningBody, "upstream")
+	if err != nil || path != "/v1/chat/completions" || string(out) != string(reasoningBody) {
+		t.Fatalf("openai should preserve reasoning params path=%s body=%s err=%v", path, string(out), err)
+	}
 	claude := marketplaceAdapterForProvider("anthropic")
 	path, out, err = claude.ConvertRequest("/v1/chat/completions", body, "claude-3-5-sonnet-20241022")
 	if err != nil || path != "/v1/messages" || !strings.Contains(string(out), `"model":"claude-3-5-sonnet-20241022"`) {
 		t.Fatalf("claude conversion path=%s body=%s err=%v", path, string(out), err)
 	}
+	path, out, err = claude.ConvertRequest("/v1/chat/completions", reasoningBody, "claude-3-5-sonnet-20241022")
+	if err != nil || !strings.Contains(string(out), `"thinking"`) || !strings.Contains(string(out), `"budget_tokens":16384`) {
+		t.Fatalf("claude reasoning conversion path=%s body=%s err=%v", path, string(out), err)
+	}
 	gemini := marketplaceAdapterForProvider("gemini")
 	path, out, err = gemini.ConvertRequest("/v1/chat/completions", body, "gemini-1.5-pro")
 	if err != nil || path != "/v1beta/models/gemini-1.5-pro:generateContent" || !strings.Contains(string(out), `"contents"`) {
 		t.Fatalf("gemini conversion path=%s body=%s err=%v", path, string(out), err)
+	}
+	path, out, err = gemini.ConvertRequest("/v1/chat/completions", reasoningBody, "gemini-1.5-pro")
+	if err != nil || !strings.Contains(string(out), `"thinkingConfig"`) || !strings.Contains(string(out), `"thinkingBudget":5324`) || !strings.Contains(string(out), `"includeThoughts":true`) {
+		t.Fatalf("gemini reasoning conversion path=%s body=%s err=%v", path, string(out), err)
 	}
 	streamBody := []byte(`{"model":"gemini-public","messages":[{"role":"user","content":"hello"}],"max_tokens":8,"stream":true}`)
 	path, out, err = gemini.ConvertRequest("/v1/chat/completions", streamBody, "gemini-1.5-pro")

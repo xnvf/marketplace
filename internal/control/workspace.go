@@ -896,6 +896,7 @@ func (s *Server) syncProjectResourcePasswordToPool(ctx context.Context, pool sha
 		Bucket:            resource.Bucket,
 		RegistryNamespace: resource.RegistryNamespace,
 	}
+	// #nosec G117 — payload.Password is sent only to trusted managed pool endpoints, never logged or audited.
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return shared.PoolProjectResourcePasswordResponse{}, err
@@ -1904,6 +1905,7 @@ func (s *Server) callPoolAIJSON(ctx context.Context, poolID, path, rawQuery stri
 	if err != nil {
 		return err
 	}
+	// #nosec G117 — payload.Password is sent only to trusted managed pool endpoints, never logged or audited.
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return err

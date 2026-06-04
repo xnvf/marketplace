@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,10 +24,13 @@ type marketplaceModelImportOption struct {
 	Type             string   `json:"type"`
 	InputModalities  []string `json:"input_modalities"`
 	OutputModalities []string `json:"output_modalities"`
+	UpstreamModel    string   `json:"upstream_model"`
+	DisplayName      string   `json:"display_name"`
 }
 
 type marketplaceModelImportRequest struct {
 	Models                    []string                                `json:"models"`
+	ModelMappings             map[string]string                       `json:"model_mappings"`
 	ProviderID                string                                  `json:"provider_id"`
 	RateGroupID               string                                  `json:"rate_group_id"`
 	Type                      string                                  `json:"type"`
@@ -735,6 +739,10 @@ func normalizeStringList(values []string) []string {
 }
 
 func stringSliceContains(values []string, target string) bool {
+	return stringSliceContainsFold(values, target)
+}
+
+func stringSliceContainsFold(values []string, target string) bool {
 	target = strings.ToLower(strings.TrimSpace(target))
 	for _, value := range values {
 		if strings.ToLower(strings.TrimSpace(value)) == target {
@@ -1014,6 +1022,13 @@ func decodeMarketplaceModelCreateRequest(r *http.Request) (shared.MarketplaceMod
 
 func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared.MarketplaceModel {
 	names := normalizeStringList(req.Models)
+	for public, upstream := range req.ModelMappings {
+		public = strings.TrimSpace(public)
+		upstream = strings.TrimSpace(upstream)
+		if public != "" && upstream != "" && !stringSliceContainsFold(names, public) {
+			names = append(names, public)
+		}
+	}
 	out := make([]shared.MarketplaceModel, 0, len(names))
 	inputPrice := firstPositiveFloat(req.InputPricePer1K, marketplacePerMillionToPer1K(req.InputPricePerMillion))
 	cacheWritePrice := firstPositiveFloat(req.CacheWritePricePer1K, marketplacePerMillionToPer1K(req.CacheWritePricePerMillion))
@@ -1025,16 +1040,23 @@ func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared
 	outputCost := firstPositiveFloat(req.OutputCostPer1K, marketplacePerMillionToPer1K(req.OutputCostPerMillion))
 	for _, name := range names {
 		option := req.ModelOptions[name]
+		upstream := firstNonEmpty(option.UpstreamModel, req.ModelMappings[name], name)
+		for public, mapped := range req.ModelMappings {
+			if strings.EqualFold(strings.TrimSpace(public), name) && strings.TrimSpace(mapped) != "" {
+				upstream = strings.TrimSpace(mapped)
+				break
+			}
+		}
 		inputModalities := normalizeMarketplaceModalities(firstNonEmpty(strings.Join(option.InputModalities, ","), strings.Join(req.InputModalities, ","), "text"))
 		outputModalities := normalizeMarketplaceModalities(firstNonEmpty(strings.Join(option.OutputModalities, ","), strings.Join(req.OutputModalities, ","), "text"))
 		modelType := normalizeMarketplaceModalType(firstNonEmpty(option.Type, req.Type), inputModalities, outputModalities)
 		capabilityTags := marketplaceCapabilityTagsWithModalities(req.CapabilityTags, inputModalities, outputModalities)
 		out = append(out, shared.MarketplaceModel{
 			Name:                 name,
-			DisplayName:          name,
+			DisplayName:          firstNonEmpty(option.DisplayName, name),
 			ProviderID:           strings.TrimSpace(req.ProviderID),
 			RateGroupID:          strings.TrimSpace(req.RateGroupID),
-			UpstreamModelName:    name,
+			UpstreamModelName:    upstream,
 			CapabilityTags:       capabilityTags,
 			VisibilityScope:      normalizeMarketplaceModelVisibility(req.VisibilityScope),
 			DefaultParams:        normalizeMarketplaceModelDefaultParams(req.DefaultParams),
@@ -1577,20 +1599,6 @@ func marketplaceChannelServesModel(ch shared.MarketplaceChannel, internalModel, 
 		return false
 	}
 	candidates := []string{internalModel, requestedModel}
-	for _, candidate := range candidates {
-		if mapped, ok := resolveMarketplaceModelMappingChain(candidate, ch.ModelMapping); ok {
-			for _, model := range ch.Models {
-				if strings.EqualFold(strings.TrimSpace(model), mapped) {
-					return true
-				}
-			}
-		}
-		for key, value := range ch.ModelMapping {
-			if strings.EqualFold(strings.TrimSpace(key), strings.TrimSpace(candidate)) || strings.EqualFold(strings.TrimSpace(value), strings.TrimSpace(candidate)) {
-				return true
-			}
-		}
-	}
 	for _, model := range ch.Models {
 		for _, candidate := range candidates {
 			if strings.EqualFold(strings.TrimSpace(model), strings.TrimSpace(candidate)) {
@@ -1913,6 +1921,305 @@ func normalizeMarketplacePriceTemplates(items []shared.MarketplacePriceTemplate)
 	return out
 }
 
+func normalizeMarketplaceContentItems(items []shared.MarketplaceContentItem, prefix string) []shared.MarketplaceContentItem {
+	out := make([]shared.MarketplaceContentItem, 0, len(items))
+	seen := map[string]bool{}
+	for idx, item := range items {
+		item.ID = strings.TrimSpace(item.ID)
+		item.Title = strings.TrimSpace(item.Title)
+		item.Content = strings.TrimSpace(item.Content)
+		item.URL = strings.TrimSpace(item.URL)
+		if item.Title == "" && item.Content == "" && item.URL == "" {
+			continue
+		}
+		if item.ID == "" {
+			base := strings.ToLower(strings.TrimSpace(item.Title))
+			base = strings.Map(func(r rune) rune {
+				if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+					return r
+				}
+				if r >= 'A' && r <= 'Z' {
+					return r + 32
+				}
+				return '-'
+			}, base)
+			base = strings.Trim(base, "-")
+			if base == "" {
+				base = fmt.Sprintf("item-%d", idx+1)
+			}
+			item.ID = strings.Trim(strings.TrimSpace(prefix), "-") + "-" + base
+		}
+		baseID := item.ID
+		for n := 2; seen[strings.ToLower(item.ID)]; n++ {
+			item.ID = fmt.Sprintf("%s-%d", baseID, n)
+		}
+		seen[strings.ToLower(item.ID)] = true
+		if item.Sort == 0 {
+			item.Sort = idx + 1
+		}
+		item.Enabled = true
+		out = append(out, item)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].Sort < out[j].Sort
+	})
+	return out
+}
+
+type marketplaceSystemOptionDefinition struct {
+	Key        string
+	RuntimeKey string
+	Default    string
+	Sensitive  bool
+}
+
+func marketplaceSystemOptionDefinitions() []marketplaceSystemOptionDefinition {
+	return []marketplaceSystemOptionDefinition{
+		{Key: "SystemName", RuntimeKey: "marketplace_platform_name", Default: "模型市场"},
+		{Key: "Logo", RuntimeKey: "marketplace_logo_url"},
+		{Key: "Footer", RuntimeKey: "marketplace_footer_text"},
+		{Key: "About", RuntimeKey: "marketplace_about"},
+		{Key: "HomePageContent", RuntimeKey: "marketplace_home_subtitle", Default: "统一管理模型调用、密钥、用量和账单。"},
+		{Key: "ServerAddress", RuntimeKey: "marketplace_support_url"},
+		{Key: "Notice", RuntimeKey: "marketplace_announcement"},
+		{Key: "legal.user_agreement", RuntimeKey: "marketplace_legal_user_agreement"},
+		{Key: "legal.privacy_policy", RuntimeKey: "marketplace_legal_privacy_policy"},
+		{Key: "HeaderNavModules", RuntimeKey: "marketplace_header_nav_modules"},
+		{Key: "SidebarModulesAdmin", RuntimeKey: "marketplace_sidebar_modules_admin"},
+		{Key: "PasswordLoginEnabled", RuntimeKey: "marketplace_password_login_enabled", Default: "true"},
+		{Key: "PasswordRegisterEnabled", RuntimeKey: "marketplace_register_enabled", Default: "true"},
+		{Key: "EmailVerificationEnabled", RuntimeKey: "marketplace_email_verification_enabled"},
+		{Key: "RegisterEnabled", RuntimeKey: "marketplace_register_enabled", Default: "true"},
+		{Key: "EmailDomainRestrictionEnabled", RuntimeKey: "marketplace_email_domain_restriction_enabled"},
+		{Key: "EmailAliasRestrictionEnabled", RuntimeKey: "marketplace_email_alias_restriction_enabled"},
+		{Key: "EmailDomainWhitelist", RuntimeKey: "marketplace_email_domain_whitelist"},
+		{Key: "GitHubOAuthEnabled", RuntimeKey: "marketplace_github_oauth_enabled"},
+		{Key: "GitHubClientId", RuntimeKey: "marketplace_github_client_id"},
+		{Key: "GitHubClientSecret", RuntimeKey: "marketplace_github_client_secret", Sensitive: true},
+		{Key: "discord.enabled", RuntimeKey: "marketplace_discord_enabled"},
+		{Key: "discord.client_id", RuntimeKey: "marketplace_discord_client_id"},
+		{Key: "discord.client_secret", RuntimeKey: "marketplace_discord_client_secret", Sensitive: true},
+		{Key: "oidc.enabled", RuntimeKey: "marketplace_oidc_enabled"},
+		{Key: "oidc.client_id", RuntimeKey: "marketplace_oidc_client_id"},
+		{Key: "oidc.client_secret", RuntimeKey: "marketplace_oidc_client_secret", Sensitive: true},
+		{Key: "oidc.well_known", RuntimeKey: "marketplace_oidc_well_known"},
+		{Key: "TurnstileCheckEnabled", RuntimeKey: "marketplace_turnstile_check_enabled"},
+		{Key: "TurnstileSiteKey", RuntimeKey: "marketplace_turnstile_site_key"},
+		{Key: "TurnstileSecretKey", RuntimeKey: "marketplace_turnstile_secret_key", Sensitive: true},
+		{Key: "passkey.enabled", RuntimeKey: "marketplace_passkey_enabled"},
+		{Key: "passkey.rp_display_name", RuntimeKey: "marketplace_passkey_rp_display_name"},
+		{Key: "passkey.rp_id", RuntimeKey: "marketplace_passkey_rp_id"},
+		{Key: "passkey.origins", RuntimeKey: "marketplace_passkey_origins"},
+		{Key: "passkey.allow_insecure_origin", RuntimeKey: "marketplace_passkey_allow_insecure_origin"},
+		{Key: "passkey.user_verification", RuntimeKey: "marketplace_passkey_user_verification", Default: "preferred"},
+		{Key: "passkey.attachment_preference", RuntimeKey: "marketplace_passkey_attachment_preference"},
+		{Key: "console_setting.api_info", RuntimeKey: "marketplace_api_info"},
+		{Key: "console_setting.api_info_enabled", RuntimeKey: "marketplace_api_info_enabled", Default: "true"},
+		{Key: "console_setting.announcements", RuntimeKey: "marketplace_announcements"},
+		{Key: "console_setting.announcements_enabled", RuntimeKey: "marketplace_announcements_enabled", Default: "true"},
+		{Key: "console_setting.faq", RuntimeKey: "marketplace_faq"},
+		{Key: "console_setting.faq_enabled", RuntimeKey: "marketplace_faq_enabled", Default: "true"},
+		{Key: "console_setting.uptime_kuma_groups", RuntimeKey: "marketplace_uptime_kuma_groups"},
+		{Key: "console_setting.uptime_kuma_enabled", RuntimeKey: "marketplace_uptime_kuma_enabled", Default: "true"},
+		{Key: "DataExportEnabled", RuntimeKey: "marketplace_data_export_enabled"},
+		{Key: "DataExportDefaultTime", RuntimeKey: "marketplace_data_export_default_time", Default: "hour"},
+		{Key: "DataExportInterval", RuntimeKey: "marketplace_data_export_interval", Default: "60"},
+		{Key: "global.pass_through_request_enabled", RuntimeKey: "marketplace_global_pass_through_request_enabled"},
+		{Key: "global.thinking_model_blacklist", RuntimeKey: "marketplace_global_thinking_model_blacklist", Default: `["moonshotai/kimi-k2-thinking","kimi-k2-thinking"]`},
+		{Key: "global.chat_completions_to_responses_policy", RuntimeKey: "marketplace_global_chat_completions_to_responses_policy", Default: `{"enabled":false,"all_channels":true}`},
+		{Key: "general_setting.ping_interval_enabled", RuntimeKey: "marketplace_ping_interval_enabled"},
+		{Key: "general_setting.ping_interval_seconds", RuntimeKey: "marketplace_ping_interval_seconds", Default: "60"},
+		{Key: "QuotaForNewUser", RuntimeKey: "marketplace_default_balance", Default: "0"},
+		{Key: "general_setting.docs_link", RuntimeKey: "marketplace_console_docs_url"},
+		{Key: "general_setting.quota_display_type", RuntimeKey: "marketplace_quota_display_type", Default: "USD"},
+		{Key: "general_setting.custom_currency_symbol", RuntimeKey: "marketplace_custom_currency_symbol", Default: "¤"},
+		{Key: "general_setting.custom_currency_exchange_rate", RuntimeKey: "marketplace_custom_currency_exchange_rate", Default: "1"},
+		{Key: "DisplayInCurrencyEnabled", RuntimeKey: "marketplace_display_in_currency_enabled", Default: "true"},
+		{Key: "LogRetentionDays", RuntimeKey: "marketplace_log_retention_days", Default: "30"},
+		{Key: "GlobalTimeoutSeconds", RuntimeKey: "marketplace_global_timeout_seconds", Default: "120"},
+		{Key: "GlobalRetryCount", RuntimeKey: "marketplace_global_retry_count", Default: "2"},
+		{Key: "ChannelCooldownSeconds", RuntimeKey: "marketplace_channel_cooldown_seconds", Default: "300"},
+		{Key: "performance_setting.disk_cache_enabled", RuntimeKey: "marketplace_performance_disk_cache_enabled", Default: "false"},
+		{Key: "performance_setting.disk_cache_threshold_mb", RuntimeKey: "marketplace_performance_disk_cache_threshold_mb", Default: "10"},
+		{Key: "performance_setting.disk_cache_max_size_mb", RuntimeKey: "marketplace_performance_disk_cache_max_size_mb", Default: "1024"},
+		{Key: "performance_setting.disk_cache_path", RuntimeKey: "marketplace_performance_disk_cache_path"},
+		{Key: "performance_setting.monitor_enabled", RuntimeKey: "marketplace_performance_monitor_enabled", Default: "false"},
+		{Key: "performance_setting.monitor_cpu_threshold", RuntimeKey: "marketplace_performance_monitor_cpu_threshold", Default: "90"},
+		{Key: "performance_setting.monitor_memory_threshold", RuntimeKey: "marketplace_performance_monitor_memory_threshold", Default: "90"},
+		{Key: "performance_setting.monitor_disk_threshold", RuntimeKey: "marketplace_performance_monitor_disk_threshold", Default: "95"},
+		{Key: "perf_metrics_setting.enabled", RuntimeKey: "marketplace_perf_metrics_enabled", Default: "true"},
+		{Key: "perf_metrics_setting.flush_interval", RuntimeKey: "marketplace_perf_metrics_flush_interval", Default: "5"},
+		{Key: "perf_metrics_setting.bucket_time", RuntimeKey: "marketplace_perf_metrics_bucket_time", Default: "hour"},
+		{Key: "perf_metrics_setting.retention_days", RuntimeKey: "marketplace_perf_metrics_retention_days", Default: "0"},
+		{Key: "general_setting.max_request_body_mb", RuntimeKey: "marketplace_max_request_body_mb", Default: "128"},
+		{Key: "general_setting.request_body_storage_strategy", RuntimeKey: "marketplace_request_body_storage_strategy", Default: "auto"},
+		{Key: "SSRFProtectionEnabled", RuntimeKey: "marketplace_ssrf_protection_enabled", Default: "true"},
+		{Key: "RateLimitEnabled", RuntimeKey: "marketplace_risk_enabled"},
+		{Key: "IPBlacklist", RuntimeKey: "marketplace_risk_ip_blacklist"},
+		{Key: "SensitiveWords", RuntimeKey: "marketplace_risk_sensitive_words"},
+	}
+}
+
+func marketplaceSystemOptionDefinitionByKey(key string) (marketplaceSystemOptionDefinition, bool) {
+	key = strings.TrimSpace(key)
+	for _, def := range marketplaceSystemOptionDefinitions() {
+		if def.Key == key {
+			return def, true
+		}
+	}
+	return marketplaceSystemOptionDefinition{}, false
+}
+
+func marketplaceSystemOptionValueFromSettings(settings shared.MarketplaceSystemSettings, def marketplaceSystemOptionDefinition) (string, bool) {
+	switch def.Key {
+	case "SystemName":
+		return settings.PlatformName, true
+	case "Logo":
+		return settings.LogoURL, true
+	case "Footer":
+		return settings.FooterText, true
+	case "HomePageContent":
+		return settings.HomeSubtitle, true
+	case "ServerAddress":
+		return settings.SupportURL, true
+	case "Notice":
+		return settings.Announcement, true
+	case "console_setting.announcements":
+		raw, _ := json.Marshal(settings.Announcements)
+		return string(raw), true
+	case "console_setting.announcements_enabled":
+		return strconv.FormatBool(settings.AnnouncementsEnabled), true
+	case "console_setting.api_info":
+		raw, _ := json.Marshal(settings.APIInfo)
+		return string(raw), true
+	case "console_setting.api_info_enabled":
+		return strconv.FormatBool(settings.APIInfoEnabled), true
+	case "console_setting.faq":
+		raw, _ := json.Marshal(settings.FAQ)
+		return string(raw), true
+	case "console_setting.faq_enabled":
+		return strconv.FormatBool(settings.FAQEnabled), true
+	case "RegisterEnabled", "PasswordRegisterEnabled":
+		return strconv.FormatBool(settings.RegisterEnabled), true
+	case "oidc.enabled":
+		return strconv.FormatBool(settings.OIDCEnabled), true
+	case "QuotaForNewUser":
+		return strconv.FormatFloat(settings.DefaultBalance, 'f', -1, 64), true
+	case "general_setting.docs_link":
+		return settings.ConsoleDocsURL, true
+	case "LogRetentionDays":
+		return strconv.Itoa(settings.LogRetentionDays), true
+	case "GlobalTimeoutSeconds":
+		return strconv.Itoa(settings.GlobalTimeoutSecs), true
+	case "GlobalRetryCount":
+		return strconv.Itoa(settings.GlobalRetryCount), true
+	case "ChannelCooldownSeconds":
+		return strconv.Itoa(settings.ChannelCooldownSecs), true
+	default:
+		return "", false
+	}
+}
+
+func marketplaceSystemSettingsToOptions(settings shared.MarketplaceSystemSettings, runtime map[string]string) []shared.MarketplaceSystemOption {
+	settings = normalizeMarketplaceSystemSettings(settings)
+	out := make([]shared.MarketplaceSystemOption, 0, len(marketplaceSystemOptionDefinitions()))
+	for _, def := range marketplaceSystemOptionDefinitions() {
+		value, ok := marketplaceSystemOptionValueFromSettings(settings, def)
+		if !ok {
+			value = runtime[def.RuntimeKey]
+		}
+		if value == "" {
+			value = def.Default
+		}
+		if def.Sensitive && value != "" {
+			value = "********"
+		}
+		out = append(out, shared.MarketplaceSystemOption{Key: def.Key, Value: value})
+	}
+	return out
+}
+
+func normalizeMarketplaceSystemOptionUpdate(key string, value any) (marketplaceSystemOptionDefinition, string, error) {
+	def, ok := marketplaceSystemOptionDefinitionByKey(key)
+	if !ok {
+		return marketplaceSystemOptionDefinition{}, "", fmt.Errorf("unknown system option key")
+	}
+	var out string
+	switch v := value.(type) {
+	case bool:
+		out = strconv.FormatBool(v)
+	case float64:
+		out = strconv.FormatFloat(v, 'f', -1, 64)
+	case int:
+		out = strconv.Itoa(v)
+	case int64:
+		out = strconv.FormatInt(v, 10)
+	case json.Number:
+		out = v.String()
+	case string:
+		out = strings.TrimSpace(v)
+	case nil:
+		out = ""
+	default:
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return marketplaceSystemOptionDefinition{}, "", err
+		}
+		out = string(raw)
+	}
+	if def.Sensitive && out == "********" {
+		out = ""
+	}
+	var validateErr error
+	switch def.Key {
+	case "performance_setting.disk_cache_threshold_mb":
+		out, validateErr = normalizeMarketplaceIntegerSystemOption(def.Key, out, 1, 0)
+	case "performance_setting.disk_cache_max_size_mb":
+		out, validateErr = normalizeMarketplaceIntegerSystemOption(def.Key, out, 100, 0)
+	case "performance_setting.monitor_cpu_threshold", "performance_setting.monitor_memory_threshold", "performance_setting.monitor_disk_threshold":
+		out, validateErr = normalizeMarketplaceIntegerSystemOption(def.Key, out, 0, 100)
+	case "perf_metrics_setting.flush_interval":
+		out, validateErr = normalizeMarketplaceIntegerSystemOption(def.Key, out, 1, 0)
+	case "perf_metrics_setting.retention_days":
+		out, validateErr = normalizeMarketplaceIntegerSystemOption(def.Key, out, 0, 0)
+	case "general_setting.max_request_body_mb":
+		out, validateErr = normalizeMarketplaceIntegerSystemOption(def.Key, out, 1, 2048)
+	case "perf_metrics_setting.bucket_time":
+		out, validateErr = normalizeMarketplaceEnumSystemOption(def.Key, out, []string{"minute", "5min", "hour"})
+	case "general_setting.request_body_storage_strategy":
+		out, validateErr = normalizeMarketplaceEnumSystemOption(def.Key, out, []string{"auto", "memory", "disk"})
+	}
+	if validateErr != nil {
+		return marketplaceSystemOptionDefinition{}, "", validateErr
+	}
+	return def, out, nil
+}
+
+func normalizeMarketplaceIntegerSystemOption(key, value string, min, max int) (string, error) {
+	value = strings.TrimSpace(value)
+	n, err := strconv.Atoi(value)
+	if err != nil {
+		return "", fmt.Errorf("%s must be an integer", key)
+	}
+	if n < min {
+		return "", fmt.Errorf("%s must be >= %d", key, min)
+	}
+	if max > 0 && n > max {
+		return "", fmt.Errorf("%s must be <= %d", key, max)
+	}
+	return strconv.Itoa(n), nil
+}
+
+func normalizeMarketplaceEnumSystemOption(key, value string, allowed []string) (string, error) {
+	value = strings.TrimSpace(value)
+	for _, item := range allowed {
+		if value == item {
+			return value, nil
+		}
+	}
+	return "", fmt.Errorf("%s must be one of %s", key, strings.Join(allowed, ", "))
+}
+
 func normalizeMarketplaceSystemSettings(settings shared.MarketplaceSystemSettings) shared.MarketplaceSystemSettings {
 	settings.PlatformName = strings.TrimSpace(settings.PlatformName)
 	if settings.PlatformName == "" {
@@ -1922,6 +2229,17 @@ func normalizeMarketplaceSystemSettings(settings shared.MarketplaceSystemSetting
 	settings.Announcement = strings.TrimSpace(settings.Announcement)
 	settings.FooterText = strings.TrimSpace(settings.FooterText)
 	settings.SupportURL = strings.TrimSpace(settings.SupportURL)
+	settings.HomeTitle = strings.TrimSpace(settings.HomeTitle)
+	settings.HomeSubtitle = strings.TrimSpace(settings.HomeSubtitle)
+	if settings.HomeTitle == "" {
+		settings.HomeTitle = settings.PlatformName
+	}
+	if settings.HomeSubtitle == "" {
+		settings.HomeSubtitle = "统一管理模型调用、密钥、用量和账单。"
+	}
+	settings.Announcements = normalizeMarketplaceContentItems(settings.Announcements, "announcement")
+	settings.APIInfo = normalizeMarketplaceContentItems(settings.APIInfo, "api")
+	settings.FAQ = normalizeMarketplaceContentItems(settings.FAQ, "faq")
 	settings.DefaultGroupID = strings.TrimSpace(settings.DefaultGroupID)
 	settings.PaymentProvider = strings.ToLower(strings.TrimSpace(settings.PaymentProvider))
 	if settings.PaymentProvider == "" {
@@ -2811,6 +3129,132 @@ func marketplaceModelsRoutableToKey(models []shared.MarketplaceModel, channels [
 
 func marketplaceUserCatalogModels(models []shared.MarketplaceModel, key shared.MarketplaceKey, group shared.MarketplaceUserGroup, channels []shared.MarketplaceChannel, providers []shared.MarketplaceProvider) []shared.MarketplaceModel {
 	return marketplaceModelsRoutableToKey(marketplaceModelsVisibleToKey(models, key, group), channels, providers, group)
+}
+
+func mergeMarketplaceUserGroups(base shared.MarketplaceUserGroup, groups []shared.MarketplaceUserGroup) shared.MarketplaceUserGroup {
+	merged := base
+	if merged.ID == "" && len(groups) > 0 {
+		merged.ID = groups[0].ID
+		merged.Name = groups[0].Name
+		merged.Enabled = groups[0].Enabled
+	}
+	if merged.PriceRatio <= 0 {
+		merged.PriceRatio = 1
+	}
+	for _, group := range groups {
+		if group.ID == "" || !group.Enabled {
+			continue
+		}
+		if merged.ID == "" {
+			merged.ID = group.ID
+		}
+		if strings.TrimSpace(merged.Name) == "" {
+			merged.Name = group.Name
+		} else if strings.TrimSpace(group.Name) != "" && !strings.Contains(merged.Name, group.Name) {
+			merged.Name += ", " + group.Name
+		}
+		merged.Enabled = true
+		merged.ModelAllowlist = normalizeStringList(append(merged.ModelAllowlist, group.ModelAllowlist...))
+		merged.ChannelAllowlist = normalizeStringList(append(merged.ChannelAllowlist, group.ChannelAllowlist...))
+		if group.RateLimitPerMin > 0 && (merged.RateLimitPerMin == 0 || group.RateLimitPerMin < merged.RateLimitPerMin) {
+			merged.RateLimitPerMin = group.RateLimitPerMin
+		}
+		if group.TPM > 0 && (merged.TPM == 0 || group.TPM < merged.TPM) {
+			merged.TPM = group.TPM
+		}
+	}
+	return merged
+}
+
+func marketplaceVisibleUserGroupsForUser(groups []shared.MarketplaceUserGroup, user shared.MarketplaceUser) []shared.MarketplaceUserGroup {
+	byID := make(map[string]shared.MarketplaceUserGroup, len(groups))
+	for _, group := range groups {
+		if strings.TrimSpace(group.ID) == "" || !group.Enabled {
+			continue
+		}
+		byID[group.ID] = group
+	}
+	ids := normalizeStringList(user.ModelGroupIDs)
+	if len(ids) == 0 {
+		groupID := strings.TrimSpace(user.GroupID)
+		if groupID == "" {
+			groupID = "default"
+		}
+		ids = []string{groupID}
+	}
+	out := make([]shared.MarketplaceUserGroup, 0, len(ids))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if seen[id] {
+			continue
+		}
+		if group, ok := byID[id]; ok {
+			out = append(out, group)
+			seen[id] = true
+		}
+	}
+	if len(out) == 0 {
+		if group, ok := byID["default"]; ok {
+			out = append(out, group)
+		}
+	}
+	return out
+}
+
+func marketplaceVisibleRateGroupsForUser(groups []shared.MarketplaceRateGroup, user shared.MarketplaceUser) []shared.MarketplaceRateGroup {
+	byID := make(map[string]shared.MarketplaceRateGroup, len(groups))
+	for _, group := range groups {
+		if strings.TrimSpace(group.ID) == "" || !group.Enabled {
+			continue
+		}
+		byID[group.ID] = group
+	}
+	id := strings.TrimSpace(user.RateGroupID)
+	if id == "" {
+		id = "default"
+	}
+	if group, ok := byID[id]; ok {
+		return []shared.MarketplaceRateGroup{group}
+	}
+	if group, ok := byID["default"]; ok {
+		return []shared.MarketplaceRateGroup{group}
+	}
+	return []shared.MarketplaceRateGroup{}
+}
+
+func applyMarketplaceRateGroupToCharge(charge marketplaceUsageCharge, rateGroup shared.MarketplaceRateGroup) marketplaceUsageCharge {
+	if rateGroup.ID == "" || !rateGroup.Enabled {
+		return charge
+	}
+	inputRatio := rateGroup.InputRatio
+	if inputRatio <= 0 {
+		inputRatio = 1
+	}
+	outputRatio := rateGroup.OutputRatio
+	if outputRatio <= 0 {
+		outputRatio = 1
+	}
+	charge.InputRevenue *= inputRatio
+	charge.OutputRevenue *= outputRatio
+	if charge.BillingUnit != "token" {
+		charge.UnitRevenue *= outputRatio
+		charge.TotalRevenue *= outputRatio
+	} else {
+		charge.TotalRevenue = charge.InputRevenue + charge.OutputRevenue
+	}
+	charge.Profit = charge.TotalRevenue - charge.TotalCost
+	return charge
+}
+
+func applyMarketplaceRateGroupToPrecharge(amount float64, rateGroup shared.MarketplaceRateGroup) float64 {
+	if amount <= 0 || rateGroup.ID == "" || !rateGroup.Enabled {
+		return amount
+	}
+	ratio := rateGroup.OutputRatio
+	if ratio <= 0 {
+		ratio = 1
+	}
+	return amount * ratio
 }
 
 func marketplaceUserGroupAllows(group shared.MarketplaceUserGroup, resolved marketplaceModelMappingResolution, channelID string) error {

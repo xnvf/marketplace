@@ -1526,18 +1526,22 @@ type WorkspaceContextResponse struct {
 
 // Marketplace types
 type MarketplaceUser struct {
-	ID             string    `json:"id"`
-	Username       string    `json:"username"`
-	PasswordHash   string    `json:"-"`
-	DisplayName    string    `json:"display_name"`
-	IsAdmin        bool      `json:"is_admin"`
-	Disabled       bool      `json:"disabled"`
-	GroupID        string    `json:"group_id"`
-	GroupName      string    `json:"group_name,omitempty"`
-	Balance        float64   `json:"balance"`
-	TotalRecharged float64   `json:"total_recharged"`
-	TotalSpent     float64   `json:"total_spent"`
-	CreatedAt      time.Time `json:"created_at"`
+	ID              string    `json:"id"`
+	Username        string    `json:"username"`
+	PasswordHash    string    `json:"-"`
+	DisplayName     string    `json:"display_name"`
+	IsAdmin         bool      `json:"is_admin"`
+	Disabled        bool      `json:"disabled"`
+	GroupID         string    `json:"group_id"`
+	GroupName       string    `json:"group_name,omitempty"`
+	RateGroupID     string    `json:"rate_group_id"`
+	RateGroupName   string    `json:"rate_group_name,omitempty"`
+	ModelGroupIDs   []string  `json:"model_group_ids"`
+	ModelGroupNames []string  `json:"model_group_names,omitempty"`
+	Balance         float64   `json:"balance"`
+	TotalRecharged  float64   `json:"total_recharged"`
+	TotalSpent      float64   `json:"total_spent"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 type MarketplaceRegistrationSettings struct {
@@ -1575,33 +1579,55 @@ type MarketplacePriceTemplate struct {
 	Source          string   `json:"source"`
 }
 
+type MarketplaceContentItem struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Content string `json:"content"`
+	URL     string `json:"url"`
+	Enabled bool   `json:"enabled"`
+	Sort    int    `json:"sort"`
+}
+
+type MarketplaceSystemOption struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
 type MarketplaceSystemSettings struct {
-	PlatformName        string                     `json:"platform_name"`
-	LogoURL             string                     `json:"logo_url"`
-	Announcement        string                     `json:"announcement"`
-	FooterText          string                     `json:"footer_text"`
-	SupportURL          string                     `json:"support_url"`
-	RegisterEnabled     bool                       `json:"register_enabled"`
-	InviteRequired      bool                       `json:"invite_required"`
-	EmailLoginEnabled   bool                       `json:"email_login_enabled"`
-	OIDCEnabled         bool                       `json:"oidc_enabled"`
-	DefaultBalance      float64                    `json:"default_balance"`
-	DefaultGroupID      string                     `json:"default_group_id"`
-	PaymentEnabled      bool                       `json:"payment_enabled"`
-	PaymentProvider     string                     `json:"payment_provider"`
-	PaymentNotifyURL    string                     `json:"payment_notify_url"`
-	DefaultModelScope   string                     `json:"default_model_scope"`
-	RouteFallback       bool                       `json:"route_fallback"`
-	CrossGroupRetry     bool                       `json:"cross_group_retry"`
-	DefaultRPM          int                        `json:"default_rpm"`
-	DefaultTPM          int                        `json:"default_tpm"`
-	ConsoleDocsURL      string                     `json:"console_docs_url"`
-	ChangelogURL        string                     `json:"changelog_url"`
-	GlobalTimeoutSecs   int                        `json:"global_timeout_seconds"`
-	GlobalRetryCount    int                        `json:"global_retry_count"`
-	ChannelCooldownSecs int                        `json:"channel_cooldown_seconds"`
-	LogRetentionDays    int                        `json:"log_retention_days"`
-	PriceTemplates      []MarketplacePriceTemplate `json:"price_templates"`
+	PlatformName         string                     `json:"platform_name"`
+	LogoURL              string                     `json:"logo_url"`
+	Announcement         string                     `json:"announcement"`
+	FooterText           string                     `json:"footer_text"`
+	SupportURL           string                     `json:"support_url"`
+	HomeTitle            string                     `json:"home_title"`
+	HomeSubtitle         string                     `json:"home_subtitle"`
+	Announcements        []MarketplaceContentItem   `json:"announcements"`
+	AnnouncementsEnabled bool                       `json:"announcements_enabled"`
+	APIInfo              []MarketplaceContentItem   `json:"api_info"`
+	APIInfoEnabled       bool                       `json:"api_info_enabled"`
+	FAQ                  []MarketplaceContentItem   `json:"faq"`
+	FAQEnabled           bool                       `json:"faq_enabled"`
+	RegisterEnabled      bool                       `json:"register_enabled"`
+	InviteRequired       bool                       `json:"invite_required"`
+	EmailLoginEnabled    bool                       `json:"email_login_enabled"`
+	OIDCEnabled          bool                       `json:"oidc_enabled"`
+	DefaultBalance       float64                    `json:"default_balance"`
+	DefaultGroupID       string                     `json:"default_group_id"`
+	PaymentEnabled       bool                       `json:"payment_enabled"`
+	PaymentProvider      string                     `json:"payment_provider"`
+	PaymentNotifyURL     string                     `json:"payment_notify_url"`
+	DefaultModelScope    string                     `json:"default_model_scope"`
+	RouteFallback        bool                       `json:"route_fallback"`
+	CrossGroupRetry      bool                       `json:"cross_group_retry"`
+	DefaultRPM           int                        `json:"default_rpm"`
+	DefaultTPM           int                        `json:"default_tpm"`
+	ConsoleDocsURL       string                     `json:"console_docs_url"`
+	ChangelogURL         string                     `json:"changelog_url"`
+	GlobalTimeoutSecs    int                        `json:"global_timeout_seconds"`
+	GlobalRetryCount     int                        `json:"global_retry_count"`
+	ChannelCooldownSecs  int                        `json:"channel_cooldown_seconds"`
+	LogRetentionDays     int                        `json:"log_retention_days"`
+	PriceTemplates       []MarketplacePriceTemplate `json:"price_templates"`
 }
 
 type MarketplaceInviteCode struct {
@@ -1966,6 +1992,10 @@ type MarketplaceRequestLog struct {
 	SettlementStatus   string    `json:"settlement_status,omitempty"`
 	StatusCode         int       `json:"status_code"`
 	ElapsedMs          int64     `json:"elapsed_ms"`
+	FirstTokenMs       int64     `json:"first_token_ms"`
+	RequestPath        string    `json:"request_path,omitempty"`
+	ReasoningEffort    string    `json:"reasoning_effort,omitempty"`
+	BillingDetailJSON  string    `json:"billing_detail_json,omitempty"`
 	ErrorType          string    `json:"error_type,omitempty"`
 	ErrorMessage       string    `json:"error_message"`
 	CreatedAt          time.Time `json:"created_at"`

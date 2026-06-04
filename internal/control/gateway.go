@@ -263,6 +263,126 @@ func openAIModelFromRequestBody(contentType string, data []byte) string {
 	return strings.TrimSpace(payload.Model)
 }
 
+func openAIReasoningEffortFromRequestBody(data []byte) string {
+	var payload struct {
+		ReasoningEffort string `json:"reasoning_effort"`
+		Reasoning       struct {
+			Effort string `json:"effort"`
+		} `json:"reasoning"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(firstNonEmpty(payload.ReasoningEffort, payload.Reasoning.Effort))
+}
+
+func marketplaceReasoningEffortBudget(effort string) int {
+	switch strings.ToLower(strings.TrimSpace(effort)) {
+	case "minimal", "none":
+		return 0
+	case "low":
+		return 2048
+	case "high":
+		return 16384
+	case "medium", "":
+		return 8192
+	default:
+		return 8192
+	}
+}
+
+func intFromAny(v any) (int, bool) {
+	switch x := v.(type) {
+	case float64:
+		return int(x), true
+	case int:
+		return x, true
+	case int64:
+		return int(x), true
+	case json.Number:
+		i, err := x.Int64()
+		return int(i), err == nil
+	default:
+		return 0, false
+	}
+}
+
+func boolFromAny(v any) (bool, bool) {
+	switch x := v.(type) {
+	case bool:
+		return x, true
+	default:
+		return false, false
+	}
+}
+
+func stringFromAny(v any) string { return strings.TrimSpace(fmt.Sprint(v)) }
+
+func marketplaceBillingDetailJSON(model shared.MarketplaceModel, charge marketplaceUsageCharge, group shared.MarketplaceUserGroup, rateGroup shared.MarketplaceRateGroup) string {
+	inputPrice := model.InputPricePer1K
+	if inputPrice <= 0 {
+		inputPrice = model.PricePer1K
+	}
+	outputPrice := model.OutputPricePer1K
+	if outputPrice <= 0 {
+		outputPrice = model.PricePer1K
+	}
+	detail := map[string]any{
+		"tier":                     "standard",
+		"billing_unit":             charge.BillingUnit,
+		"billable_units":           charge.BillableUnits,
+		"input_price_per_million":  inputPrice * 1000,
+		"output_price_per_million": outputPrice * 1000,
+		"input_revenue":            charge.InputRevenue,
+		"output_revenue":           charge.OutputRevenue,
+		"total_revenue":            charge.TotalRevenue,
+		"cached_tokens":            charge.CachedTokens,
+		"cache_write_tokens":       charge.CacheWriteTokens,
+	}
+	if group.ID != "" {
+		detail["user_group"] = group.Name
+		detail["user_group_ratio"] = group.PriceRatio
+	}
+	if rateGroup.ID != "" {
+		detail["rate_group"] = rateGroup.Name
+		detail["rate_group_input_ratio"] = rateGroup.InputRatio
+		detail["rate_group_output_ratio"] = rateGroup.OutputRatio
+		detail["rate_group_cache_ratio"] = rateGroup.CacheRatio
+	}
+	out, err := json.Marshal(detail)
+	if err != nil {
+		return "{}"
+	}
+	return string(out)
+}
+
+func (s *Server) marketplaceEffectiveUserPolicy(ctx context.Context, user shared.MarketplaceUser) (shared.MarketplaceUserGroup, shared.MarketplaceRateGroup) {
+	var base shared.MarketplaceUserGroup
+	if strings.TrimSpace(user.GroupID) != "" {
+		if group, err := s.store.GetMarketplaceUserGroup(ctx, user.GroupID); err == nil {
+			base = group
+		}
+	}
+	modelGroups := make([]shared.MarketplaceUserGroup, 0, len(user.ModelGroupIDs))
+	for _, id := range user.ModelGroupIDs {
+		if strings.TrimSpace(id) == "" || strings.EqualFold(strings.TrimSpace(id), strings.TrimSpace(user.GroupID)) {
+			continue
+		}
+		if group, err := s.store.GetMarketplaceUserGroup(ctx, id); err == nil {
+			modelGroups = append(modelGroups, group)
+		}
+	}
+	effective := mergeMarketplaceUserGroups(base, modelGroups)
+	var rateGroup shared.MarketplaceRateGroup
+	if strings.TrimSpace(user.RateGroupID) != "" {
+		if group, err := s.store.GetMarketplaceRateGroup(ctx, user.RateGroupID); err == nil && group.Enabled {
+			rateGroup = group
+			effective.PriceRatio = 1
+		}
+	}
+	return effective, rateGroup
+}
+
 func openAIModelFromMultipart(contentType string, data []byte) string {
 	_, params, err := mime.ParseMediaType(contentType)
 	if err != nil {
@@ -845,21 +965,28 @@ func (s *Server) handleMarketplaceOpenAIModels(w http.ResponseWriter, r *http.Re
 		writeOpenAIError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
 		return
 	}
+	// Global per-IP rate limiting (prevents volumetric attacks)
+	clientIP, _ := requestClientHost(r)
+	if tracker := getGlobalIPRateTracker(); tracker != nil {
+		if allowed, reason := tracker.AllowAndRecordIP(clientIP); !allowed {
+			writeOpenAIError(w, http.StatusTooManyRequests, reason, "invalid_request_error")
+			return
+		}
+	}
+
 	key, err := s.store.GetMarketplaceKeyWithQuota(r.Context(), bearerTokenFromRequest(r))
 	if err != nil || !key.Enabled {
 		writeOpenAIError(w, http.StatusUnauthorized, "invalid key", "invalid_request_error")
 		return
 	}
-	clientIP, _ := requestClientHost(r)
+	clientIP, _ = requestClientHost(r)
 	if err := marketplaceKeyCanStartRequest(key, clientIP, 0, 0, time.Now().UTC()); err != nil {
 		writeOpenAIError(w, http.StatusForbidden, err.Error(), "invalid_request_error")
 		return
 	}
 	var userGroup shared.MarketplaceUserGroup
-	if user, userErr := s.store.GetMarketplaceUser(r.Context(), key.UserID); userErr == nil && strings.TrimSpace(user.GroupID) != "" {
-		if group, groupErr := s.store.GetMarketplaceUserGroup(r.Context(), user.GroupID); groupErr == nil {
-			userGroup = group
-		}
+	if user, userErr := s.store.GetMarketplaceUser(r.Context(), key.UserID); userErr == nil {
+		userGroup, _ = s.marketplaceEffectiveUserPolicy(r.Context(), user)
 	}
 	models, err := s.store.ListMarketplaceModels(r.Context())
 	if err != nil {
@@ -886,6 +1013,15 @@ func (s *Server) handleMarketplaceOpenAIModelDetail(w http.ResponseWriter, r *ht
 		writeOpenAIError(w, http.StatusMethodNotAllowed, "method not allowed", "invalid_request_error")
 		return
 	}
+	// Global per-IP rate limiting (prevents volumetric attacks)
+	clientIP, _ := requestClientHost(r)
+	if tracker := getGlobalIPRateTracker(); tracker != nil {
+		if allowed, reason := tracker.AllowAndRecordIP(clientIP); !allowed {
+			writeOpenAIError(w, http.StatusTooManyRequests, reason, "invalid_request_error")
+			return
+		}
+	}
+
 	modelID := strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/models/"), "/")
 	if modelID == "" {
 		writeOpenAIError(w, http.StatusBadRequest, "model id is required", "invalid_request_error")
@@ -896,16 +1032,14 @@ func (s *Server) handleMarketplaceOpenAIModelDetail(w http.ResponseWriter, r *ht
 		writeOpenAIError(w, http.StatusUnauthorized, "invalid key", "invalid_request_error")
 		return
 	}
-	clientIP, _ := requestClientHost(r)
+	clientIP, _ = requestClientHost(r)
 	if err := marketplaceKeyCanStartRequest(key, clientIP, 0, 0, time.Now().UTC()); err != nil {
 		writeOpenAIError(w, http.StatusForbidden, err.Error(), "invalid_request_error")
 		return
 	}
 	var userGroup shared.MarketplaceUserGroup
-	if user, userErr := s.store.GetMarketplaceUser(r.Context(), key.UserID); userErr == nil && strings.TrimSpace(user.GroupID) != "" {
-		if group, groupErr := s.store.GetMarketplaceUserGroup(r.Context(), user.GroupID); groupErr == nil {
-			userGroup = group
-		}
+	if user, userErr := s.store.GetMarketplaceUser(r.Context(), key.UserID); userErr == nil {
+		userGroup, _ = s.marketplaceEffectiveUserPolicy(r.Context(), user)
 	}
 	models, err := s.store.ListMarketplaceModels(r.Context())
 	if err != nil {
@@ -1102,24 +1236,37 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 	var logStream bool
 	var logRetryCount int
 	var logUpstreamStatusCode int
+	var logFirstTokenMs int64
 	logAPIKeyIndex := -1
 	logRouteReason := ""
+	logRequestPath := r.URL.Path
+	logReasoningEffort := ""
+	logBillingDetailJSON := "{}"
 	logPrechargeStatus := "not_required"
 	logSettlementStatus := "not_required"
 	logRequest := func(statusCode int, errMessage string) {
 		_ = s.store.CreateMarketplaceRequestLog(r.Context(), shared.MarketplaceRequestLog{
 			RequestID: requestID, UpstreamRequestID: r.Header.Get("X-Cqyd-Upstream-Request-Id"), UserID: logUserID, KeyID: logKeyID, Model: logModel,
 			ChannelID: logChannelID, ProviderID: logProviderID, ChannelName: logChannelName, ProviderName: logProviderName, UserGroupID: logUserGroupID, UserGroupName: logUserGroupName, ClientIP: logClientIP, Stream: logStream, RetryCount: logRetryCount, Phase: "final", AttemptIndex: logRetryCount, RouteReason: logRouteReason, UpstreamStatusCode: logUpstreamStatusCode, APIKeyIndex: logAPIKeyIndex, PrechargeStatus: logPrechargeStatus, SettlementStatus: logSettlementStatus, StatusCode: statusCode,
-			ElapsedMs: time.Since(started).Milliseconds(), ErrorType: classifyMarketplaceRequestError(statusCode, errMessage), ErrorMessage: redactMarketplaceSecretPatterns(strings.TrimSpace(errMessage)),
+			ElapsedMs: time.Since(started).Milliseconds(), FirstTokenMs: logFirstTokenMs, RequestPath: logRequestPath, ReasoningEffort: logReasoningEffort, BillingDetailJSON: logBillingDetailJSON, ErrorType: classifyMarketplaceRequestError(statusCode, errMessage), ErrorMessage: redactMarketplaceSecretPatterns(strings.TrimSpace(errMessage)),
 		})
 	}
 	logAttempt := func(attemptIndex, upstreamStatus, statusCode int, elapsed time.Duration, errMessage string) {
 		_ = s.store.CreateMarketplaceRequestLog(r.Context(), shared.MarketplaceRequestLog{
 			RequestID: requestID, UpstreamRequestID: r.Header.Get("X-Cqyd-Upstream-Request-Id"), UserID: logUserID, KeyID: logKeyID, Model: logModel,
 			ChannelID: logChannelID, ProviderID: logProviderID, ChannelName: logChannelName, ProviderName: logProviderName, UserGroupID: logUserGroupID, UserGroupName: logUserGroupName, ClientIP: logClientIP, Stream: logStream, RetryCount: logRetryCount, Phase: "attempt", AttemptIndex: attemptIndex, RouteReason: logRouteReason, UpstreamStatusCode: upstreamStatus, APIKeyIndex: logAPIKeyIndex, PrechargeStatus: logPrechargeStatus, SettlementStatus: logSettlementStatus, StatusCode: statusCode,
-			ElapsedMs: elapsed.Milliseconds(), ErrorType: classifyMarketplaceRequestError(statusCode, errMessage), ErrorMessage: redactMarketplaceSecretPatterns(strings.TrimSpace(errMessage)),
+			ElapsedMs: elapsed.Milliseconds(), FirstTokenMs: elapsed.Milliseconds(), RequestPath: logRequestPath, ReasoningEffort: logReasoningEffort, BillingDetailJSON: logBillingDetailJSON, ErrorType: classifyMarketplaceRequestError(statusCode, errMessage), ErrorMessage: redactMarketplaceSecretPatterns(strings.TrimSpace(errMessage)),
 		})
 	}
+	// Global per-IP rate limiting (prevents volumetric attacks)
+	clientIP, _ := requestClientHost(r)
+	if tracker := getGlobalIPRateTracker(); tracker != nil {
+		if allowed, reason := tracker.AllowAndRecordIP(clientIP); !allowed {
+			writeOpenAIError(w, http.StatusTooManyRequests, reason, "invalid_request_error")
+			return
+		}
+	}
+
 	tokenValue := bearerTokenFromRequest(r)
 	if tokenValue == "" {
 		logRequest(http.StatusUnauthorized, "missing bearer token")
@@ -1148,15 +1295,12 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		writeOpenAIError(w, http.StatusForbidden, err.Error(), "invalid_request_error")
 		return
 	}
-	var userGroup shared.MarketplaceUserGroup
-	if strings.TrimSpace(user.GroupID) != "" {
-		if group, groupErr := s.store.GetMarketplaceUserGroup(r.Context(), user.GroupID); groupErr == nil {
-			userGroup = group
-			logUserGroupID = group.ID
-			logUserGroupName = group.Name
-		}
+	userGroup, userRateGroup := s.marketplaceEffectiveUserPolicy(r.Context(), user)
+	if userGroup.ID != "" {
+		logUserGroupID = userGroup.ID
+		logUserGroupName = userGroup.Name
 	}
-	clientIP, _ := requestClientHost(r)
+	clientIP, _ = requestClientHost(r)
 	logClientIP = clientIP
 	riskSettings, _ := s.store.GetMarketplaceRiskSettings(r.Context())
 	if err := marketplaceRiskAllowsIP(riskSettings, clientIP); err != nil {
@@ -1206,13 +1350,14 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		}
 	}
 
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, marketplaceMaxRequestBodyBytes))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.marketplaceRequestBodyLimitBytes(r.Context())))
 	if err != nil {
 		logRequest(http.StatusBadRequest, err.Error())
 		writeOpenAIError(w, http.StatusBadRequest, err.Error(), "invalid_request_error")
 		return
 	}
 	logStream = openAIRequestWantsStream(body)
+	logReasoningEffort = openAIReasoningEffortFromRequestBody(body)
 	if err := marketplaceRiskAllowsRequestBody(riskSettings, body); err != nil {
 		logRequest(http.StatusForbidden, err.Error())
 		writeOpenAIError(w, http.StatusForbidden, err.Error(), "invalid_request_error")
@@ -1340,7 +1485,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 	if marketplaceModelRequiresPositiveBalance(mktModel) {
 		logPrechargeStatus = "estimated"
 		logSettlementStatus = "pending"
-		precharged = estimateMarketplacePrecharge(mktModel, body)
+		precharged = applyMarketplaceRateGroupToPrecharge(estimateMarketplacePrecharge(mktModel, body), userRateGroup)
 		if precharged > 0 {
 			if err := marketplaceKeyCanSpendMoney(key, precharged); err != nil {
 				releaseQuotaReservation()
@@ -1587,7 +1732,9 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		promptTk, compTk := int(usage.PromptTokens), int(usage.CompletionTokens)
 		totalTk := promptTk + compTk
 
-		charge := applyMarketplaceUserGroupPriceRatio(calculateMarketplaceUsageCharge(mktModel, promptTk, compTk, reqBody, captured), userGroup)
+		charge := applyMarketplaceRateGroupToCharge(applyMarketplaceUserGroupPriceRatio(calculateMarketplaceUsageCharge(mktModel, promptTk, compTk, reqBody, captured), userGroup), userRateGroup)
+		logFirstTokenMs = lastAttemptElapsed.Milliseconds()
+		logBillingDetailJSON = marketplaceBillingDetailJSON(mktModel, charge, userGroup, userRateGroup)
 
 		s.store.CreateMarketplaceUsage(r.Context(), shared.MarketplaceUsage{
 			UserID: key.UserID, KeyID: key.ID, Model: resolved.InternalModel,
@@ -2059,9 +2206,12 @@ func openAIChatRequestToClaudeMessages(body []byte, upstreamModel string) ([]byt
 			Role    string `json:"role"`
 			Content any    `json:"content"`
 		} `json:"messages"`
-		MaxTokens   int      `json:"max_tokens"`
-		Temperature *float64 `json:"temperature,omitempty"`
-		Stream      bool     `json:"stream,omitempty"`
+		MaxTokens       int            `json:"max_tokens"`
+		Temperature     *float64       `json:"temperature,omitempty"`
+		Stream          bool           `json:"stream,omitempty"`
+		ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+		Reasoning       map[string]any `json:"reasoning,omitempty"`
+		Thinking        map[string]any `json:"thinking,omitempty"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, err
@@ -2080,7 +2230,16 @@ func openAIChatRequestToClaudeMessages(body []byte, upstreamModel string) ([]byt
 		MaxTokens   int             `json:"max_tokens"`
 		Temperature *float64        `json:"temperature,omitempty"`
 		Stream      bool            `json:"stream,omitempty"`
+		Thinking    map[string]any  `json:"thinking,omitempty"`
 	}{Model: upstreamModel, MaxTokens: req.MaxTokens, Temperature: req.Temperature, Stream: req.Stream}
+	if len(req.Thinking) > 0 {
+		out.Thinking = req.Thinking
+	} else {
+		effort := firstNonEmpty(req.ReasoningEffort, stringValue(req.Reasoning["effort"]))
+		if budget := marketplaceReasoningEffortBudget(effort); budget > 0 {
+			out.Thinking = map[string]any{"type": "enabled", "budget_tokens": budget}
+		}
+	}
 	for _, msg := range req.Messages {
 		content := openAIContentText(msg.Content)
 		switch msg.Role {
@@ -2499,8 +2658,11 @@ func openAIChatRequestToGeminiGenerateContent(body []byte) ([]byte, error) {
 			Role    string `json:"role"`
 			Content any    `json:"content"`
 		} `json:"messages"`
-		Temperature *float64 `json:"temperature,omitempty"`
-		MaxTokens   int      `json:"max_tokens"`
+		Temperature     *float64       `json:"temperature,omitempty"`
+		MaxTokens       int            `json:"max_tokens"`
+		ReasoningEffort string         `json:"reasoning_effort,omitempty"`
+		Reasoning       map[string]any `json:"reasoning,omitempty"`
+		ExtraBody       map[string]any `json:"extra_body,omitempty"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil {
 		return nil, err
@@ -2542,6 +2704,34 @@ func openAIChatRequestToGeminiGenerateContent(body []byte) ([]byte, error) {
 	}
 	if req.MaxTokens > 0 {
 		cfg["maxOutputTokens"] = req.MaxTokens
+	}
+	if google, ok := req.ExtraBody["google"].(map[string]any); ok {
+		if thinking, ok := google["thinking_config"].(map[string]any); ok {
+			geminiThinking := map[string]any{}
+			if budget, exists := thinking["thinking_budget"]; exists {
+				if value, ok := intFromAny(budget); ok {
+					geminiThinking["thinkingBudget"] = value
+					geminiThinking["includeThoughts"] = value > 0
+				}
+			}
+			if include, exists := thinking["include_thoughts"]; exists {
+				if value, ok := boolFromAny(include); ok {
+					geminiThinking["includeThoughts"] = value
+				}
+			}
+			if level := stringValue(thinking["thinking_level"]); level != "" {
+				geminiThinking["thinkingLevel"] = level
+			}
+			if len(geminiThinking) > 0 {
+				cfg["thinkingConfig"] = geminiThinking
+			}
+		}
+	}
+	if _, exists := cfg["thinkingConfig"]; !exists {
+		effort := firstNonEmpty(req.ReasoningEffort, stringValue(req.Reasoning["effort"]))
+		if budget := marketplaceReasoningEffortBudget(effort); budget > 0 {
+			cfg["thinkingConfig"] = map[string]any{"thinkingBudget": budget, "includeThoughts": true}
+		}
 	}
 	if len(cfg) > 0 {
 		out.GenerationConfig = cfg

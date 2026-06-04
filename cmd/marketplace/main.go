@@ -16,15 +16,25 @@ import (
 	"marketplace/internal/control"
 )
 
+// Set via ldflags at build time: -X main.Version=1.0.0 -X main.BuildTime=...
+var (
+	Version   = "dev"
+	BuildTime = "unknown"
+)
+
 var versionText = ""
 
 func init() {
-	exe, _ := os.Executable()
-	dir := filepath.Dir(exe)
-	if b, err := os.ReadFile(filepath.Join(dir, "VERSION")); err == nil {
-		versionText = strings.TrimSpace(string(b))
+	if Version != "dev" {
+		versionText = Version + " (" + BuildTime + ")"
 	} else {
-		versionText = "dev"
+		exe, _ := os.Executable()
+		dir := filepath.Dir(exe)
+		if b, err := os.ReadFile(filepath.Join(dir, "VERSION")); err == nil {
+			versionText = strings.TrimSpace(string(b))
+		} else {
+			versionText = "dev"
+		}
 	}
 }
 

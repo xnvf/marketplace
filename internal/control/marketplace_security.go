@@ -15,20 +15,41 @@ import (
 	"time"
 )
 
-const marketplaceMaxRequestBodyBytes int64 = 64 << 20
+const marketplaceDefaultMaxRequestBodyMB = 128
+const marketplaceMaxConfigurableRequestBodyMB = 2048
 const marketplaceMaxAdminBodyBytes int64 = 8 << 20
 
-func marketplaceBodyLimitMiddleware(next http.Handler) http.Handler {
+func (s *Server) marketplaceBodyLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil && r.ContentLength != 0 {
 			limit := marketplaceMaxAdminBodyBytes
 			if strings.HasPrefix(r.URL.Path, "/v1/") {
-				limit = marketplaceMaxRequestBodyBytes
+				limit = s.marketplaceRequestBodyLimitBytes(r.Context())
 			}
 			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func (s *Server) marketplaceRequestBodyLimitBytes(ctx context.Context) int64 {
+	if s != nil && s.store != nil {
+		if raw, _ := s.store.GetRuntimeValue(ctx, "marketplace_max_request_body_mb"); strings.TrimSpace(raw) != "" {
+			return marketplaceRequestBodyLimitBytesFromOption(raw)
+		}
+	}
+	return int64(marketplaceDefaultMaxRequestBodyMB) << 20
+}
+
+func marketplaceRequestBodyLimitBytesFromOption(raw string) int64 {
+	mb, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || mb < 1 {
+		mb = marketplaceDefaultMaxRequestBodyMB
+	}
+	if mb > marketplaceMaxConfigurableRequestBodyMB {
+		mb = marketplaceMaxConfigurableRequestBodyMB
+	}
+	return int64(mb) << 20
 }
 
 func marketplaceAllowPrivateUpstreams() bool {
@@ -131,6 +152,11 @@ func marketplaceSecureTransport() *http.Transport {
 		transport.MaxIdleConnsPerHost = pool.MaxIdleConnsPerHost
 		transport.MaxConnsPerHost = pool.MaxConnsPerHost
 		transport.IdleConnTimeout = pool.IdleConnTimeout
+		transport.ResponseHeaderTimeout = 30 * time.Second
+		transport.TLSHandshakeTimeout = 10 * time.Second
+		transport.ExpectContinueTimeout = 1 * time.Second
+		transport.DisableKeepAlives = false
+		transport.MaxResponseHeaderBytes = 1 << 20
 		marketplaceSecureTransportState.transport = transport
 	})
 	return marketplaceSecureTransportState.transport
@@ -157,7 +183,7 @@ func marketplaceSecureDialContext(ctx context.Context, network, address string) 
 		return nil, err
 	}
 	var lastErr error
-	d := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	d := net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second, DualStack: true}
 	for _, ip := range ips {
 		if err := rejectMarketplacePrivateAddr(ip); err != nil {
 			lastErr = err

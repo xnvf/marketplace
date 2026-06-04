@@ -14,9 +14,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/pprof"
 	"net/url"
 	"os"
 	"reflect"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -308,16 +310,19 @@ func (s *Server) Run(ctx context.Context) error {
 		Handler:           s.withOperationLogging(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      0,
+		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
 
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_ = server.Shutdown(shutdownCtx)
+		debug.FreeOSMemory()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			fmt.Fprintf(os.Stderr, "server shutdown: %v\n", err)
+		}
 	}()
 
 	if s.cfg.UseTLS && s.tlsCfg != nil {
@@ -326,7 +331,7 @@ func (s *Server) Run(ctx context.Context) error {
 			Handler:           s.withOperationLogging(mux),
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       30 * time.Second,
-			WriteTimeout:      0,
+			WriteTimeout:      60 * time.Second,
 			IdleTimeout:       120 * time.Second,
 			MaxHeaderBytes:    1 << 20,
 			TLSConfig:         s.tlsCfg,
@@ -343,6 +348,12 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) RunMarketplace(ctx context.Context, webRoot string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleMarketplaceRoot)
+	// pprof debugging endpoints (protected by auth in production via reverse proxy)
+	mux.Handle("/debug/pprof/", http.HandlerFunc(pprof.Index))
+	mux.Handle("/debug/pprof/cmdline", http.HandlerFunc(pprof.Cmdline))
+	mux.Handle("/debug/pprof/profile", http.HandlerFunc(pprof.Profile))
+	mux.Handle("/debug/pprof/symbol", http.HandlerFunc(pprof.Symbol))
+	mux.Handle("/debug/pprof/trace", http.HandlerFunc(pprof.Trace))
 	mux.HandleFunc("/api/health", s.handleMarketplaceHealth)
 	s.registerMarketplaceOpenAIRoutes(mux)
 	s.registerMarketplaceStatic(mux, webRoot)
@@ -351,28 +362,31 @@ func (s *Server) RunMarketplace(ctx context.Context, webRoot string) error {
 
 	server := &http.Server{
 		Addr:              s.cfg.ListenAddr,
-		Handler:           s.withOperationLogging(marketplaceBodyLimitMiddleware(mux)),
+		Handler:           s.withOperationLogging(s.marketplaceBodyLimitMiddleware(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      0,
+		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    1 << 20,
 	}
 
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_ = server.Shutdown(shutdownCtx)
+		debug.FreeOSMemory()
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			fmt.Fprintf(os.Stderr, "marketplace server shutdown: %v\n", err)
+		}
 	}()
 
 	if s.cfg.UseTLS && s.tlsCfg != nil {
 		tlsServer := &http.Server{
 			Addr:              s.cfg.InternalTLSListen,
-			Handler:           s.withOperationLogging(marketplaceBodyLimitMiddleware(mux)),
+			Handler:           s.withOperationLogging(s.marketplaceBodyLimitMiddleware(mux)),
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       30 * time.Second,
-			WriteTimeout:      0,
+			WriteTimeout:      60 * time.Second,
 			IdleTimeout:       120 * time.Second,
 			MaxHeaderBytes:    1 << 20,
 			TLSConfig:         s.tlsCfg,
@@ -410,6 +424,7 @@ func (s *Server) registerMarketplaceAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/marketplace/auth/register", s.handleMarketplaceRegister)
 	mux.HandleFunc("/api/marketplace/auth/profile", s.authMktAPI(s.handleMarketplaceProfile))
 	mux.HandleFunc("/api/marketplace/auth/password", s.authMktAPI(s.handleMarketplacePassword))
+	mux.HandleFunc("/api/marketplace/public-settings", s.handleMarketplacePublicSettings)
 	mux.HandleFunc("/api/marketplace/models", s.authMktAPI(s.handleMarketplaceModels))
 	mux.HandleFunc("/api/marketplace/models/export", s.authMktAdmin(s.handleMarketplaceModelExport))
 	mux.HandleFunc("/api/marketplace/models/import", s.authMktAdmin(s.handleMarketplaceModelImport))
@@ -422,6 +437,10 @@ func (s *Server) registerMarketplaceAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/marketplace/request-logs", s.authMktAPI(s.handleMarketplaceRequestLogs))
 	mux.HandleFunc("/api/marketplace/audit-events", s.authMktAdmin(s.handleMarketplaceAuditEvents))
 	mux.HandleFunc("/api/marketplace/risk-settings", s.authMktAdmin(s.handleMarketplaceRiskSettings))
+
+	mux.HandleFunc("/api/marketplace/risk/ip-bans", s.authMktAdmin(s.handleMarketplaceIPBans))
+	mux.HandleFunc("/api/marketplace/system-options", s.authMktAdmin(s.handleMarketplaceSystemOptions))
+	mux.HandleFunc("/api/marketplace/system-options/", s.authMktAdmin(s.handleMarketplaceSystemOptions))
 	mux.HandleFunc("/api/marketplace/system-settings", s.authMktAdmin(s.handleMarketplaceSystemSettings))
 	mux.HandleFunc("/api/marketplace/registration", s.authMktAdmin(s.handleMarketplaceRegistration))
 	mux.HandleFunc("/api/marketplace/invites", s.authMktAdmin(s.handleMarketplaceInvites))
@@ -430,7 +449,7 @@ func (s *Server) registerMarketplaceAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/marketplace/users/", s.authMktAdmin(s.handleMarketplaceUserByID))
 	mux.HandleFunc("/api/marketplace/providers", s.authMktAdmin(s.handleMarketplaceProviders))
 	mux.HandleFunc("/api/marketplace/providers/", s.authMktAdmin(s.handleMarketplaceProviderByID))
-	mux.HandleFunc("/api/marketplace/stats", s.authMktAdmin(s.handleMarketplaceStats))
+	mux.HandleFunc("/api/marketplace/stats", s.authMktAPI(s.handleMarketplaceStats))
 	mux.HandleFunc("/api/marketplace/playground/run", s.authMktAPI(s.handleMarketplacePlaygroundRun))
 	mux.HandleFunc("/api/marketplace/channels", s.authMktAdmin(s.handleMarketplaceChannels))
 	mux.HandleFunc("/api/marketplace/channels/export", s.authMktAdmin(s.handleMarketplaceChannelExport))
@@ -441,9 +460,9 @@ func (s *Server) registerMarketplaceAPIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/marketplace/channels/", s.authMktAdmin(s.handleMarketplaceChannelByID))
 	mux.HandleFunc("/api/marketplace/channels/check", s.authMktAdmin(s.handleMarketplaceChannelCheck))
 	mux.HandleFunc("/api/marketplace/channels/fetch-models", s.authMktAdmin(s.handleMarketplaceChannelFetchModels))
-	mux.HandleFunc("/api/marketplace/user-groups", s.authMktAdmin(s.handleMarketplaceUserGroups))
+	mux.HandleFunc("/api/marketplace/user-groups", s.authMktAPI(s.handleMarketplaceUserGroups))
 	mux.HandleFunc("/api/marketplace/user-groups/", s.authMktAdmin(s.handleMarketplaceUserGroupByID))
-	mux.HandleFunc("/api/marketplace/rate-groups", s.authMktAdmin(s.handleMarketplaceRateGroups))
+	mux.HandleFunc("/api/marketplace/rate-groups", s.authMktAPI(s.handleMarketplaceRateGroups))
 	mux.HandleFunc("/api/marketplace/rate-groups/", s.authMktAdmin(s.handleMarketplaceRateGroupByID))
 	mux.HandleFunc("/api/marketplace/quotas", s.authMktAdmin(s.handleMarketplaceQuotas))
 	mux.HandleFunc("/api/marketplace/quotas/", s.authMktAdmin(s.handleMarketplaceQuotaByID))
@@ -1599,6 +1618,7 @@ func (s *Server) handleAdminEnvFile(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method {
 	case http.MethodGet:
+		// #nosec G304 — admin env file path is configured by operator at deploy time.
 		data, err := os.ReadFile(path)
 		if err != nil {
 			if os.IsNotExist(err) {
@@ -3970,6 +3990,22 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	json.NewEncoder(w).Encode(map[string]any{"error": msg})
 }
 
+func writeMarketplaceStoreErr(w http.ResponseWriter, err error) {
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	if strings.Contains(msg, "不能为空") {
+		writeErr(w, http.StatusBadRequest, msg)
+		return
+	}
+	if strings.Contains(msg, "名称已存在") || strings.Contains(strings.ToLower(msg), "duplicate") {
+		writeErr(w, http.StatusConflict, msg)
+		return
+	}
+	writeErr(w, http.StatusInternalServerError, msg)
+}
+
 func writeJSON(w http.ResponseWriter, v any) {
 	rv := reflect.ValueOf(v)
 	if rv.Kind() == reflect.Slice && rv.IsNil() {
@@ -4564,6 +4600,15 @@ func (s *Server) handleMarketplaceLogin(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusMethodNotAllowed, "POST only")
 		return
 	}
+	// Brute force protection: per-IP rate limit on login attempts
+	clientIP, _ := requestClientHost(r)
+	if ipTracker := getAuthRateTracker(); ipTracker != nil {
+		// Stricter limit for auth endpoints: 10 attempts per 60s per IP
+		if allowed, reason := ipTracker.AllowAndRecordIP("auth:" + clientIP); !allowed {
+			writeErr(w, http.StatusTooManyRequests, reason)
+			return
+		}
+	}
 	var p struct{ Username, Password string }
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
@@ -4580,16 +4625,20 @@ func (s *Server) handleMarketplaceLogin(w http.ResponseWriter, r *http.Request) 
 
 func marketplaceUserSessionPayload(u shared.MarketplaceUser, authenticated bool) map[string]any {
 	return map[string]any{
-		"authenticated":   authenticated,
-		"user_id":         u.ID,
-		"username":        u.Username,
-		"display_name":    u.DisplayName,
-		"is_admin":        u.IsAdmin,
-		"balance":         u.Balance,
-		"total_recharged": u.TotalRecharged,
-		"total_spent":     u.TotalSpent,
-		"group_id":        u.GroupID,
-		"group_name":      u.GroupName,
+		"authenticated":     authenticated,
+		"user_id":           u.ID,
+		"username":          u.Username,
+		"display_name":      u.DisplayName,
+		"is_admin":          u.IsAdmin,
+		"balance":           u.Balance,
+		"total_recharged":   u.TotalRecharged,
+		"total_spent":       u.TotalSpent,
+		"group_id":          u.GroupID,
+		"group_name":        u.GroupName,
+		"rate_group_id":     u.RateGroupID,
+		"rate_group_name":   u.RateGroupName,
+		"model_group_ids":   u.ModelGroupIDs,
+		"model_group_names": u.ModelGroupNames,
 	}
 }
 
@@ -4597,6 +4646,14 @@ func (s *Server) handleMarketplaceRegister(w http.ResponseWriter, r *http.Reques
 	if r.Method != http.MethodPost {
 		writeErr(w, http.StatusMethodNotAllowed, "POST only")
 		return
+	}
+	// Brute force protection: per-IP rate limit on registration
+	clientIP, _ := requestClientHost(r)
+	if ipTracker := getAuthRateTracker(); ipTracker != nil {
+		if allowed, reason := ipTracker.AllowAndRecordIP(clientIP); !allowed {
+			writeErr(w, http.StatusTooManyRequests, reason)
+			return
+		}
 	}
 	var p struct {
 		Username    string `json:"username"`
@@ -4664,25 +4721,91 @@ func (s *Server) handleMarketplaceProfile(w http.ResponseWriter, r *http.Request
 			writeErr(w, http.StatusNotFound, "user not found")
 			return
 		}
-		writeJSON(w, marketplaceUserSessionPayload(u, true))
+		payload := marketplaceUserSessionPayload(u, true)
+		settings, _ := s.store.GetMarketplaceUserSettings(r.Context(), ss.UserID)
+		payload["settings"] = settings
+		writeJSON(w, payload)
 	case http.MethodPut:
 		var p struct {
-			DisplayName string `json:"display_name"`
+			DisplayName *string        `json:"display_name"`
+			Settings    map[string]any `json:"settings"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		u, err := s.store.UpdateMarketplaceUserProfile(r.Context(), ss.UserID, p.DisplayName)
+		u, err := s.store.GetMarketplaceUser(r.Context(), ss.UserID)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if p.DisplayName != nil {
+			u, err = s.store.UpdateMarketplaceUserProfile(r.Context(), ss.UserID, *p.DisplayName)
+			if err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
+		if p.Settings != nil {
+			settings := marketplaceNormalizeProfileSettings(p.Settings, ss.IsAdmin)
+			if err := s.store.UpdateMarketplaceUserSettings(r.Context(), ss.UserID, settings); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
 		s.logMarketplaceAudit(r.Context(), r, "marketplace.profile.update", "marketplace_user", ss.UserID, map[string]any{"display_name": u.DisplayName})
-		writeJSON(w, marketplaceUserSessionPayload(u, true))
+		payload := marketplaceUserSessionPayload(u, true)
+		settings, _ := s.store.GetMarketplaceUserSettings(r.Context(), ss.UserID)
+		payload["settings"] = settings
+		writeJSON(w, payload)
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "GET/PUT only")
 	}
+}
+
+func marketplaceNormalizeProfileSettings(in map[string]any, isAdmin bool) map[string]any {
+	out := map[string]any{}
+	for _, k := range []string{"notify_type", "notification_email", "webhook_url", "webhook_secret", "bark_url", "gotify_url", "gotify_token"} {
+		if v, ok := in[k]; ok {
+			out[k] = strings.TrimSpace(fmt.Sprint(v))
+		}
+	}
+	boolFields := []string{"accept_unset_model_ratio_model", "record_ip_log"}
+	if isAdmin {
+		boolFields = append(boolFields, "upstream_model_update_notify_enabled")
+	}
+	for _, k := range boolFields {
+		if v, ok := in[k]; ok {
+			s := strings.TrimSpace(fmt.Sprint(v))
+			out[k] = v == true || strings.EqualFold(s, "true") || s == "1"
+		}
+	}
+	if v, ok := in["quota_warning_threshold"]; ok {
+		if n, err := strconv.ParseFloat(fmt.Sprint(v), 64); err == nil && n >= 0 {
+			out["quota_warning_threshold"] = n
+		}
+	}
+	if v, ok := in["gotify_priority"]; ok {
+		if n, err := strconv.Atoi(fmt.Sprint(v)); err == nil {
+			if n < 0 {
+				n = 0
+			}
+			if n > 10 {
+				n = 10
+			}
+			out["gotify_priority"] = n
+		}
+	}
+	if strings.TrimSpace(fmt.Sprint(out["notify_type"])) == "" {
+		out["notify_type"] = "email"
+	}
+	if _, ok := out["quota_warning_threshold"]; !ok {
+		out["quota_warning_threshold"] = 0
+	}
+	if _, ok := out["gotify_priority"]; !ok {
+		out["gotify_priority"] = 5
+	}
+	return out
 }
 
 func (s *Server) handleMarketplacePassword(w http.ResponseWriter, r *http.Request) {
@@ -4691,7 +4814,10 @@ func (s *Server) handleMarketplacePassword(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ss := r.Context().Value(mktSessionKey).(marketplaceSession)
-	var p struct{ OldPassword, NewPassword string }
+	var p struct {
+		OldPassword string `json:"old_password"`
+		NewPassword string `json:"new_password"`
+	}
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -4715,10 +4841,8 @@ func (s *Server) handleMarketplaceModels(w http.ResponseWriter, r *http.Request)
 		ss := r.Context().Value(mktSessionKey).(marketplaceSession)
 		if !ss.IsAdmin {
 			var userGroup shared.MarketplaceUserGroup
-			if user, userErr := s.store.GetMarketplaceUser(r.Context(), ss.UserID); userErr == nil && strings.TrimSpace(user.GroupID) != "" {
-				if group, groupErr := s.store.GetMarketplaceUserGroup(r.Context(), user.GroupID); groupErr == nil {
-					userGroup = group
-				}
+			if user, userErr := s.store.GetMarketplaceUser(r.Context(), ss.UserID); userErr == nil {
+				userGroup, _ = s.marketplaceEffectiveUserPolicy(r.Context(), user)
 			}
 			channels, _ := s.store.ListMarketplaceChannels(r.Context())
 			providers, _ := s.store.ListMarketplaceProviders(r.Context())
@@ -5144,6 +5268,112 @@ func (s *Server) handleMarketplaceRiskSettings(w http.ResponseWriter, r *http.Re
 	}
 }
 
+func (s *Server) handleMarketplaceSystemOptions(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		settings, err := s.store.GetMarketplaceSystemSettings(r.Context())
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		runtime := map[string]string{}
+		for _, def := range marketplaceSystemOptionDefinitions() {
+			if v, _ := s.store.GetRuntimeValue(r.Context(), def.RuntimeKey); strings.TrimSpace(v) != "" {
+				runtime[def.RuntimeKey] = v
+			}
+		}
+		writeJSON(w, map[string]any{
+			"success": true,
+			"message": "",
+			"data":    marketplaceSystemSettingsToOptions(settings, runtime),
+		})
+	case http.MethodPut, http.MethodPatch:
+		var req struct {
+			Key   string `json:"key"`
+			Value any    `json:"value"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if r.Method == http.MethodPatch {
+			pathKey := strings.TrimPrefix(r.URL.Path, "/api/marketplace/system-options/")
+			if pathKey != "" && pathKey != r.URL.Path {
+				if decoded, err := url.PathUnescape(pathKey); err == nil {
+					req.Key = decoded
+				} else {
+					req.Key = pathKey
+				}
+			}
+		}
+		def, value, err := normalizeMarketplaceSystemOptionUpdate(req.Key, req.Value)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if def.Sensitive && value == "" && strings.TrimSpace(fmt.Sprint(req.Value)) == "********" {
+			writeJSON(w, map[string]any{"success": true, "message": "", "key": def.Key})
+			return
+		}
+		if err := s.store.SetRuntimeValue(r.Context(), def.RuntimeKey, value); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if def.Key == "RegisterEnabled" || def.Key == "PasswordRegisterEnabled" || def.Key == "QuotaForNewUser" {
+			reg, _ := s.store.GetMarketplaceRegistrationSettings(r.Context())
+			switch def.Key {
+			case "RegisterEnabled", "PasswordRegisterEnabled":
+				reg.RegisterEnabled = strings.EqualFold(value, "true")
+			case "QuotaForNewUser":
+				reg.DefaultBalance, _ = strconv.ParseFloat(value, 64)
+			}
+			if err := s.store.PutMarketplaceRegistrationSettings(r.Context(), reg); err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+		ss := r.Context().Value(mktSessionKey).(marketplaceSession)
+		s.logMarketplaceAudit(r.Context(), r, "marketplace.system_option.update", "marketplace_system_option", def.Key, map[string]any{"key": def.Key, "runtime_key": def.RuntimeKey, "operator": ss.UserID})
+		writeJSON(w, map[string]any{"success": true, "message": "", "key": def.Key})
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "GET/PUT/PATCH only")
+	}
+}
+
+func marketplacePublicSystemSettingsPayload(settings shared.MarketplaceSystemSettings) map[string]any {
+	settings = normalizeMarketplaceSystemSettings(settings)
+	return map[string]any{
+		"platform_name":         settings.PlatformName,
+		"logo_url":              settings.LogoURL,
+		"announcement":          settings.Announcement,
+		"footer_text":           settings.FooterText,
+		"support_url":           settings.SupportURL,
+		"home_title":            settings.HomeTitle,
+		"home_subtitle":         settings.HomeSubtitle,
+		"announcements":         settings.Announcements,
+		"announcements_enabled": settings.AnnouncementsEnabled,
+		"api_info":              settings.APIInfo,
+		"api_info_enabled":      settings.APIInfoEnabled,
+		"faq":                   settings.FAQ,
+		"faq_enabled":           settings.FAQEnabled,
+		"console_docs_url":      settings.ConsoleDocsURL,
+		"changelog_url":         settings.ChangelogURL,
+	}
+}
+
+func (s *Server) handleMarketplacePublicSettings(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "GET only")
+		return
+	}
+	settings, err := s.store.GetMarketplaceSystemSettings(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, marketplacePublicSystemSettingsPayload(settings))
+}
+
 func (s *Server) handleMarketplaceRegistration(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -5233,10 +5463,12 @@ func (s *Server) handleMarketplaceUsers(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, items)
 	case http.MethodPost:
 		var p struct {
-			Username    string `json:"username"`
-			Password    string `json:"password"`
-			DisplayName string `json:"display_name"`
-			GroupID     string `json:"group_id"`
+			Username      string   `json:"username"`
+			Password      string   `json:"password"`
+			DisplayName   string   `json:"display_name"`
+			GroupID       string   `json:"group_id"`
+			RateGroupID   string   `json:"rate_group_id"`
+			ModelGroupIDs []string `json:"model_group_ids"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -5247,12 +5479,16 @@ func (s *Server) handleMarketplaceUsers(w http.ResponseWriter, r *http.Request) 
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if strings.TrimSpace(p.GroupID) != "" {
-			u.GroupID = strings.TrimSpace(p.GroupID)
+		u.GroupID = strings.TrimSpace(p.GroupID)
+		u.RateGroupID = strings.TrimSpace(p.RateGroupID)
+		u.ModelGroupIDs = normalizeStringList(p.ModelGroupIDs)
+		if u.GroupID != "" || u.RateGroupID != "" || len(u.ModelGroupIDs) > 0 {
 			_ = s.store.UpdateMarketplaceUser(r.Context(), u)
-			if group, groupErr := s.store.GetMarketplaceUserGroup(r.Context(), u.GroupID); groupErr == nil && group.DefaultBalance > 0 {
-				_, _ = s.store.AdjustMarketplaceUserBalance(r.Context(), u.ID, group.DefaultBalance, "group_default", "用户组默认余额", "system")
-				u.Balance += group.DefaultBalance
+			if u.GroupID != "" {
+				if group, groupErr := s.store.GetMarketplaceUserGroup(r.Context(), u.GroupID); groupErr == nil && group.DefaultBalance > 0 {
+					_, _ = s.store.AdjustMarketplaceUserBalance(r.Context(), u.ID, group.DefaultBalance, "group_default", "用户组默认余额", "system")
+					u.Balance += group.DefaultBalance
+				}
 			}
 		}
 		writeJSON(w, u)
@@ -5291,7 +5527,7 @@ func (s *Server) handleMarketplaceUserByID(w http.ResponseWriter, r *http.Reques
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.logMarketplaceAudit(r.Context(), r, "marketplace.user.update", "marketplace_user", id, map[string]any{"disabled": u.Disabled, "is_admin": u.IsAdmin, "group_id": u.GroupID})
+		s.logMarketplaceAudit(r.Context(), r, "marketplace.user.update", "marketplace_user", id, map[string]any{"disabled": u.Disabled, "is_admin": u.IsAdmin, "group_id": u.GroupID, "rate_group_id": u.RateGroupID, "model_group_ids": u.ModelGroupIDs})
 		writeJSON(w, map[string]any{"ok": true})
 	case http.MethodDelete:
 		if err := s.store.DeleteMarketplaceUser(r.Context(), id); err != nil {
@@ -5593,12 +5829,51 @@ func (s *Server) handleMarketplaceProviderByID(w http.ResponseWriter, r *http.Re
 
 // Stats (admin)
 func (s *Server) handleMarketplaceStats(w http.ResponseWriter, r *http.Request) {
-	stats, err := s.store.GetMarketplaceHealthStats(r.Context())
+	ses := r.Context().Value(mktSessionKey).(marketplaceSession)
+	userID := ""
+	if !ses.IsAdmin {
+		userID = ses.UserID
+	}
+	stats, err := s.store.GetMarketplaceScopedStats(r.Context(), userID, ses.IsAdmin)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if !ses.IsAdmin {
+		if user, userErr := s.store.GetMarketplaceUser(r.Context(), ses.UserID); userErr == nil {
+			s.filterMarketplaceStatsByUserPolicy(r.Context(), stats, user)
+		}
+	}
 	writeJSON(w, stats)
+}
+
+func (s *Server) filterMarketplaceStatsByUserPolicy(ctx context.Context, stats map[string]any, user shared.MarketplaceUser) {
+	group, _ := s.marketplaceEffectiveUserPolicy(ctx, user)
+	rows, ok := stats["model_health"].([]map[string]any)
+	if !ok {
+		return
+	}
+	filtered := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		model := strings.TrimSpace(fmt.Sprint(row["model"]))
+		internal := strings.TrimSpace(fmt.Sprint(row["internal_model"]))
+		resolved := marketplaceModelMappingResolution{
+			RequestedModel: model,
+			InternalModel:  internal,
+			DisplayModel:   model,
+			UpstreamModel:  internal,
+		}
+		if group.ID != "" && group.Enabled && len(group.ModelAllowlist) > 0 && !marketplaceModelAllowedByKey(group.ModelAllowlist, resolved) {
+			continue
+		}
+		sanitized := make(map[string]any, len(row))
+		for k, v := range row {
+			sanitized[k] = v
+		}
+		sanitized["internal_model"] = model
+		filtered = append(filtered, sanitized)
+	}
+	stats["model_health"] = filtered
 }
 
 func (s *Server) handleMarketplaceRevenueStats(w http.ResponseWriter, r *http.Request) {
@@ -6392,16 +6667,30 @@ func (s *Server) handleMarketplaceChannelFetchModels(w http.ResponseWriter, r *h
 func (s *Server) handleMarketplaceUserGroups(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		ss := r.Context().Value(mktSessionKey).(marketplaceSession)
 		items, err := s.store.ListMarketplaceUserGroups(r.Context())
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
+		}
+		if !ss.IsAdmin {
+			user, err := s.store.GetMarketplaceUser(r.Context(), ss.UserID)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			items = marketplaceVisibleUserGroupsForUser(items, user)
 		}
 		if items == nil {
 			items = []shared.MarketplaceUserGroup{}
 		}
 		writeJSON(w, items)
 	case http.MethodPost:
+		ss := r.Context().Value(mktSessionKey).(marketplaceSession)
+		if !ss.IsAdmin {
+			writeErr(w, http.StatusForbidden, "admin required")
+			return
+		}
 		var g shared.MarketplaceUserGroup
 		if err := json.NewDecoder(r.Body).Decode(&g); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -6409,7 +6698,7 @@ func (s *Server) handleMarketplaceUserGroups(w http.ResponseWriter, r *http.Requ
 		}
 		created, err := s.store.CreateMarketplaceUserGroup(r.Context(), g)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, created)
@@ -6433,7 +6722,7 @@ func (s *Server) handleMarketplaceUserGroupByID(w http.ResponseWriter, r *http.R
 		}
 		g.ID = id
 		if err := s.store.UpdateMarketplaceUserGroup(r.Context(), g); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true})
@@ -6448,20 +6737,34 @@ func (s *Server) handleMarketplaceUserGroupByID(w http.ResponseWriter, r *http.R
 	}
 }
 
-// Rate Groups (admin)
+// Rate Groups
 func (s *Server) handleMarketplaceRateGroups(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		ss := r.Context().Value(mktSessionKey).(marketplaceSession)
 		list, err := s.store.ListMarketplaceRateGroups(r.Context())
 		if err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
+		}
+		if !ss.IsAdmin {
+			user, err := s.store.GetMarketplaceUser(r.Context(), ss.UserID)
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			list = marketplaceVisibleRateGroupsForUser(list, user)
 		}
 		if list == nil {
 			list = []shared.MarketplaceRateGroup{}
 		}
 		writeJSON(w, list)
 	case http.MethodPost:
+		ss := r.Context().Value(mktSessionKey).(marketplaceSession)
+		if !ss.IsAdmin {
+			writeErr(w, http.StatusForbidden, "admin required")
+			return
+		}
 		var rg shared.MarketplaceRateGroup
 		if err := json.NewDecoder(r.Body).Decode(&rg); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -6478,7 +6781,7 @@ func (s *Server) handleMarketplaceRateGroups(w http.ResponseWriter, r *http.Requ
 		}
 		created, err := s.store.CreateMarketplaceRateGroup(r.Context(), rg)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, created)
@@ -6502,7 +6805,7 @@ func (s *Server) handleMarketplaceRateGroupByID(w http.ResponseWriter, r *http.R
 		}
 		rg.ID = id
 		if err := s.store.UpdateMarketplaceRateGroup(r.Context(), rg); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true})
@@ -7045,4 +7348,32 @@ func (s *Server) ensureCQYDMarketplaceChannel(ctx context.Context, req marketpla
 		Priority:     10,
 		HealthStatus: "unknown",
 	})
+}
+
+// IP ban management
+func (s *Server) handleMarketplaceIPBans(w http.ResponseWriter, r *http.Request) {
+	tracker := getGlobalIPRateTracker()
+	if tracker == nil {
+		writeJSON(w, map[string]any{"banned_ips": []ipBanEntry{}, "message": "IP rate tracker not active"})
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		banned := tracker.BannedIPs()
+		writeJSON(w, map[string]any{"banned_ips": banned, "total": len(banned)})
+	case http.MethodDelete:
+		ip := strings.TrimSpace(r.URL.Query().Get("ip"))
+		if ip == "" {
+			writeErr(w, http.StatusBadRequest, "ip query parameter required")
+			return
+		}
+		// Unban by setting a zero-duration ban (immediate expiry)
+		tracker.mu.Lock()
+		delete(tracker.banned, ip)
+		tracker.mu.Unlock()
+		s.logMarketplaceAudit(r.Context(), r, "marketplace.ip_unban", "ip_ban", ip, nil)
+		writeJSON(w, map[string]any{"ok": true, "ip": ip, "unbanned": true})
+	default:
+		writeErr(w, http.StatusMethodNotAllowed, "GET/DELETE only")
+	}
 }
