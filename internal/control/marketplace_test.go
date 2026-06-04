@@ -1896,10 +1896,10 @@ func TestMarketplaceFrontendStaticAndNavigationContract(t *testing.T) {
 	if !strings.Contains(body, "var MARKETPLACE_STATIC_VERSION=") {
 		t.Fatalf("frontend should expose a static version marker")
 	}
-	if !strings.Contains(body, "20260604-routing-modalities") {
+	if !strings.Contains(body, "20260604-ui-drawer-assets") {
 		t.Fatalf("static asset version should be bumped for homepage/group refresh changes")
 	}
-	for _, script := range []string{"marketplace-dashboard.js?v=20260604-routing-modalities", "marketplace-logs.js?v=20260604-routing-modalities", "marketplace-app.js?v=20260604-routing-modalities"} {
+	for _, script := range []string{"marketplace-dashboard.js?v=20260604-ui-drawer-assets", "marketplace-logs.js?v=20260604-ui-drawer-assets", "marketplace-app.js?v=20260604-ui-drawer-assets"} {
 		if !strings.Contains(body, script) {
 			t.Fatalf("frontend index should load %s", script)
 		}
@@ -2149,9 +2149,24 @@ func TestMarketplaceFrontendIconVisualSystemContract(t *testing.T) {
 			t.Fatalf("drawer stability contract missing %s", token)
 		}
 	}
+	for _, token := range []string{".drawer-backdrop{z-index:1500!important}", ".channel-drawer{width:min(760px,100vw)!important", ".model-drawer,.price-template-drawer{width:min(920px,100vw)!important", ".login-metrics .login-metric-icon{position:absolute!important;left:14px!important;top:50%!important"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("drawer/icon final override missing %s", token)
+		}
+	}
 	for _, token := range []string{"channelDrawerHost", "refreshChannelDrawerHost", "openChannelDrawer(idx){", "refreshChannelDrawerHost()"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("channel drawer should refresh only drawer host, missing %s", token)
+		}
+	}
+	for _, token := range []string{"var chinaVendors=['DeepSeek','Qwen','Kimi','智谱 GLM','豆包','MiniMax']", "renderOverridePreviewFromText", ".standard-template-card .price-pills{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("marketplace UI refinement contract missing %s", token)
+		}
+	}
+	for _, token := range []string{"publicHomeBrandChips(['OpenAI','Claude','Gemini'", "<h3>映射测试</h3>"} {
+		if strings.Contains(body, token) {
+			t.Fatalf("marketplace UI should not contain obsolete token %s", token)
 		}
 	}
 	if strings.Contains(body, `<button class="btn btn-p">登录</button>`) || strings.Contains(body, `<button class="btn btn-p">注册</button>`) {
