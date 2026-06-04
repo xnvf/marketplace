@@ -15,10 +15,23 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"marketplace/internal/shared"
 )
+
+const (
+	marketplaceChannelSelectionPriorityWeighted = "priority_weighted"
+	marketplaceChannelSelectionPriorityOnly     = "priority_only"
+	marketplaceChannelSelectionWeighted         = "weighted"
+	marketplaceChannelSelectionRoundRobin       = "round_robin"
+)
+
+var marketplaceRoundRobinRoutes = struct {
+	sync.Mutex
+	next map[string]int
+}{next: map[string]int{}}
 
 type marketplaceModelImportOption struct {
 	Type             string   `json:"type"`
@@ -820,8 +833,15 @@ func normalizeMarketplaceModelPayload(m shared.MarketplaceModel, create bool) (s
 	m.RateGroupID = strings.TrimSpace(m.RateGroupID)
 	m.UpstreamModelName = strings.TrimSpace(m.UpstreamModelName)
 	m.Type = strings.TrimSpace(m.Type)
-	m.BillingUnit = normalizeMarketplaceBillingUnit(m.Type, m.BillingUnit)
 	m.CapabilityTags = normalizeStringList(m.CapabilityTags)
+	inputModalities := normalizeMarketplaceModalities(strings.Join(m.InputModalities, ","))
+	outputModalities := normalizeMarketplaceModalities(strings.Join(m.OutputModalities, ","))
+	if len(m.InputModalities) == 0 && len(m.OutputModalities) == 0 {
+		inputModalities, outputModalities = inferMarketplaceModelModalitiesFromName(firstNonEmpty(m.Name, m.DisplayName, m.UpstreamModelName))
+	}
+	m.InputModalities = inputModalities
+	m.OutputModalities = outputModalities
+	m.CapabilityTags = marketplaceCapabilityTagsWithModalities(m.CapabilityTags, m.InputModalities, m.OutputModalities)
 	m.VisibilityScope = normalizeMarketplaceModelVisibility(m.VisibilityScope)
 	m.DefaultParams = normalizeMarketplaceModelDefaultParams(m.DefaultParams)
 	if m.Name == "" {
@@ -834,14 +854,23 @@ func normalizeMarketplaceModelPayload(m shared.MarketplaceModel, create bool) (s
 		m.UpstreamModelName = m.Name
 	}
 	if m.Type == "" {
-		m.Type = "LLM"
+		m.Type = normalizeMarketplaceModalType("", m.InputModalities, m.OutputModalities)
 	}
+	m.BillingUnit = normalizeMarketplaceBillingUnit(m.Type, m.BillingUnit)
 	m.Aliases = normalizeStringList(m.Aliases)
+	if stringSliceContains(m.InputModalities, "image") {
+		m.SupportsVision = true
+	}
+	if stringSliceContains(m.OutputModalities, "text") {
+		m.SupportsStream = true
+	}
 	if m.DefaultParams == nil {
 		m.DefaultParams = map[string]any{}
 	}
 	if create {
-		m.SupportsStream = true
+		if len(m.OutputModalities) == 0 || stringSliceContains(m.OutputModalities, "text") {
+			m.SupportsStream = true
+		}
 		m.Enabled = true
 	}
 	return m, nil
@@ -1058,6 +1087,8 @@ func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared
 			RateGroupID:          strings.TrimSpace(req.RateGroupID),
 			UpstreamModelName:    upstream,
 			CapabilityTags:       capabilityTags,
+			InputModalities:      inputModalities,
+			OutputModalities:     outputModalities,
 			VisibilityScope:      normalizeMarketplaceModelVisibility(req.VisibilityScope),
 			DefaultParams:        normalizeMarketplaceModelDefaultParams(req.DefaultParams),
 			Type:                 modelType,
@@ -1271,6 +1302,8 @@ func buildMarketplaceModelsFromChannelSync(ch shared.MarketplaceChannel, names [
 			DisplayName:       name,
 			UpstreamModelName: name,
 			CapabilityTags:    tags,
+			InputModalities:   inputModalities,
+			OutputModalities:  outputModalities,
 			VisibilityScope:   "public",
 			Type:              modelType,
 			SupportsVision:    stringSliceContains(inputModalities, "image"),
@@ -1657,6 +1690,52 @@ func availableMarketplaceChannelsWithCooldown(channels []shared.MarketplaceChann
 }
 
 func sortMarketplaceChannels(channels []shared.MarketplaceChannel) {
+	ordered := orderMarketplaceChannelsByStrategy(channels, marketplaceChannelSelectionPriorityWeighted, "")
+	copy(channels, ordered)
+}
+
+func normalizeMarketplaceChannelSelectionStrategy(strategy string) string {
+	switch strings.ToLower(strings.TrimSpace(strategy)) {
+	case marketplaceChannelSelectionPriorityOnly:
+		return marketplaceChannelSelectionPriorityOnly
+	case marketplaceChannelSelectionWeighted:
+		return marketplaceChannelSelectionWeighted
+	case marketplaceChannelSelectionRoundRobin:
+		return marketplaceChannelSelectionRoundRobin
+	default:
+		return marketplaceChannelSelectionPriorityWeighted
+	}
+}
+
+func orderMarketplaceChannelsByStrategy(channels []shared.MarketplaceChannel, strategy, routeKey string) []shared.MarketplaceChannel {
+	out := append([]shared.MarketplaceChannel(nil), channels...)
+	strategy = normalizeMarketplaceChannelSelectionStrategy(strategy)
+	switch strategy {
+	case marketplaceChannelSelectionWeighted:
+		sort.SliceStable(out, func(i, j int) bool {
+			ai := marketplaceChannelHealthRank(out[i])
+			aj := marketplaceChannelHealthRank(out[j])
+			if ai != aj {
+				return ai > aj
+			}
+			if out[i].Weight != out[j].Weight {
+				return out[i].Weight > out[j].Weight
+			}
+			return out[i].Priority > out[j].Priority
+		})
+	case marketplaceChannelSelectionPriorityOnly, marketplaceChannelSelectionRoundRobin:
+		sortMarketplaceChannelsByPriority(out)
+		if strategy == marketplaceChannelSelectionRoundRobin && len(out) > 1 {
+			out = rotateMarketplaceChannels(out, routeKey)
+		}
+	default:
+		sortMarketplaceChannelsByPriority(out)
+		randomizeMarketplaceChannelTiers(out)
+	}
+	return out
+}
+
+func sortMarketplaceChannelsByPriority(channels []shared.MarketplaceChannel) {
 	sort.SliceStable(channels, func(i, j int) bool {
 		ai := marketplaceChannelHealthRank(channels[i])
 		aj := marketplaceChannelHealthRank(channels[j])
@@ -1671,7 +1750,26 @@ func sortMarketplaceChannels(channels []shared.MarketplaceChannel) {
 		}
 		return false
 	})
-	randomizeMarketplaceChannelTiers(channels)
+}
+
+func rotateMarketplaceChannels(channels []shared.MarketplaceChannel, routeKey string) []shared.MarketplaceChannel {
+	if len(channels) <= 1 {
+		return channels
+	}
+	key := strings.TrimSpace(routeKey)
+	if key == "" {
+		key = "default"
+	}
+	marketplaceRoundRobinRoutes.Lock()
+	idx := marketplaceRoundRobinRoutes.next[key] % len(channels)
+	marketplaceRoundRobinRoutes.next[key] = idx + 1
+	marketplaceRoundRobinRoutes.Unlock()
+	if idx == 0 {
+		return channels
+	}
+	out := append([]shared.MarketplaceChannel(nil), channels[idx:]...)
+	out = append(out, channels[:idx]...)
+	return out
 }
 
 func randomizeMarketplaceChannelTiers(channels []shared.MarketplaceChannel) {
@@ -2039,6 +2137,12 @@ func marketplaceSystemOptionDefinitions() []marketplaceSystemOptionDefinition {
 		{Key: "GlobalTimeoutSeconds", RuntimeKey: "marketplace_global_timeout_seconds", Default: "120"},
 		{Key: "GlobalRetryCount", RuntimeKey: "marketplace_global_retry_count", Default: "2"},
 		{Key: "ChannelCooldownSeconds", RuntimeKey: "marketplace_channel_cooldown_seconds", Default: "300"},
+		{Key: "routing.session_sticky_enabled", RuntimeKey: "marketplace_routing_session_sticky_enabled", Default: "false"},
+		{Key: "routing.session_sticky_ttl_seconds", RuntimeKey: "marketplace_routing_session_sticky_ttl_seconds", Default: "600"},
+		{Key: "routing.channel_selection_strategy", RuntimeKey: "marketplace_routing_channel_selection_strategy", Default: marketplaceChannelSelectionPriorityWeighted},
+		{Key: "routing.response_header_passthrough_enabled", RuntimeKey: "marketplace_routing_response_header_passthrough_enabled", Default: "false"},
+		{Key: "routing.response_header_passthrough_allowlist", RuntimeKey: "marketplace_routing_response_header_passthrough_allowlist", Default: `["x-request-id","x-ratelimit-limit-requests","x-ratelimit-remaining-requests","x-ratelimit-reset-requests"]`},
+		{Key: "websocket.auth_enabled", RuntimeKey: "marketplace_websocket_auth_enabled", Default: "true"},
 		{Key: "performance_setting.disk_cache_enabled", RuntimeKey: "marketplace_performance_disk_cache_enabled", Default: "false"},
 		{Key: "performance_setting.disk_cache_threshold_mb", RuntimeKey: "marketplace_performance_disk_cache_threshold_mb", Default: "10"},
 		{Key: "performance_setting.disk_cache_max_size_mb", RuntimeKey: "marketplace_performance_disk_cache_max_size_mb", Default: "1024"},
@@ -2188,6 +2292,12 @@ func normalizeMarketplaceSystemOptionUpdate(key string, value any) (marketplaceS
 		out, validateErr = normalizeMarketplaceEnumSystemOption(def.Key, out, []string{"minute", "5min", "hour"})
 	case "general_setting.request_body_storage_strategy":
 		out, validateErr = normalizeMarketplaceEnumSystemOption(def.Key, out, []string{"auto", "memory", "disk"})
+	case "routing.channel_selection_strategy":
+		out, validateErr = normalizeMarketplaceEnumSystemOption(def.Key, out, []string{marketplaceChannelSelectionPriorityWeighted, marketplaceChannelSelectionPriorityOnly, marketplaceChannelSelectionWeighted, marketplaceChannelSelectionRoundRobin})
+	case "routing.session_sticky_ttl_seconds":
+		out, validateErr = normalizeMarketplaceIntegerSystemOption(def.Key, out, 30, 86400)
+	case "routing.response_header_passthrough_allowlist":
+		out, validateErr = normalizeMarketplaceHeaderAllowlistOption(out)
 	}
 	if validateErr != nil {
 		return marketplaceSystemOptionDefinition{}, "", validateErr
@@ -2218,6 +2328,45 @@ func normalizeMarketplaceEnumSystemOption(key, value string, allowed []string) (
 		}
 	}
 	return "", fmt.Errorf("%s must be one of %s", key, strings.Join(allowed, ", "))
+}
+
+func normalizeMarketplaceHeaderAllowlistOption(value string) (string, error) {
+	items := []string{}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return "[]", nil
+	}
+	if strings.HasPrefix(value, "[") {
+		if err := json.Unmarshal([]byte(value), &items); err != nil {
+			return "", fmt.Errorf("routing.response_header_passthrough_allowlist must be a JSON array or comma list")
+		}
+	} else {
+		items = strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == '\n' || r == '\r' || r == '\t' })
+	}
+	normalized := normalizeMarketplaceResponseHeaderAllowlist(items)
+	raw, _ := json.Marshal(normalized)
+	return string(raw), nil
+}
+
+func normalizeMarketplaceResponseHeaderAllowlist(values []string) []string {
+	out := []string{}
+	for _, value := range values {
+		key := strings.ToLower(strings.TrimSpace(value))
+		if key == "" || !marketplaceResponseHeaderMayPass(key) || stringSliceContains(out, key) {
+			continue
+		}
+		out = append(out, key)
+	}
+	return out
+}
+
+func marketplaceResponseHeaderMayPass(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "", "authorization", "proxy-authorization", "set-cookie", "cookie", "connection", "keep-alive", "proxy-authenticate", "te", "trailer", "transfer-encoding", "upgrade", "host", "content-length":
+		return false
+	default:
+		return true
+	}
 }
 
 func normalizeMarketplaceSystemSettings(settings shared.MarketplaceSystemSettings) shared.MarketplaceSystemSettings {

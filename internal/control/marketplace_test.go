@@ -446,7 +446,12 @@ func TestNormalizeMarketplaceModelOperatingFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(model.CapabilityTags, []string{"vision", "tools"}) || model.VisibilityScope != "group" {
+	for _, tag := range []string{"vision", "tools", "input:text", "input:image", "output:text"} {
+		if !stringSliceContains(model.CapabilityTags, tag) {
+			t.Fatalf("normalized model metadata missing %s: %#v", tag, model)
+		}
+	}
+	if model.VisibilityScope != "group" {
 		t.Fatalf("normalized model metadata = %#v", model)
 	}
 	if _, ok := model.DefaultParams["stream"]; ok || model.DefaultParams["temperature"] == nil {
@@ -835,7 +840,7 @@ func TestMarketplaceSystemOptionsMapNewAPIKeys(t *testing.T) {
 		"routing.session_sticky_ttl_seconds":            "600",
 		"routing.channel_selection_strategy":            "priority_weighted",
 		"routing.response_header_passthrough_enabled":   "false",
-		"routing.response_header_passthrough_allowlist":  `["x-request-id","x-ratelimit-limit-requests","x-ratelimit-remaining-requests","x-ratelimit-reset-requests"]`,
+		"routing.response_header_passthrough_allowlist": `["x-request-id","x-ratelimit-limit-requests","x-ratelimit-remaining-requests","x-ratelimit-reset-requests"]`,
 		"websocket.auth_enabled":                        "true",
 	} {
 		if got, ok := byKey[key]; !ok || got != want {
@@ -1891,10 +1896,10 @@ func TestMarketplaceFrontendStaticAndNavigationContract(t *testing.T) {
 	if !strings.Contains(body, "var MARKETPLACE_STATIC_VERSION=") {
 		t.Fatalf("frontend should expose a static version marker")
 	}
-	if !strings.Contains(body, "20260604-public-home-cache") {
+	if !strings.Contains(body, "20260604-routing-modalities") {
 		t.Fatalf("static asset version should be bumped for homepage/group refresh changes")
 	}
-	for _, script := range []string{"marketplace-dashboard.js?v=20260604-public-home-cache", "marketplace-logs.js?v=20260604-public-home-cache", "marketplace-app.js?v=20260604-public-home-cache"} {
+	for _, script := range []string{"marketplace-dashboard.js?v=20260604-routing-modalities", "marketplace-logs.js?v=20260604-routing-modalities", "marketplace-app.js?v=20260604-routing-modalities"} {
 		if !strings.Contains(body, script) {
 			t.Fatalf("frontend index should load %s", script)
 		}

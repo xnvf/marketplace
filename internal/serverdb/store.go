@@ -306,6 +306,8 @@ func (s *Store) initMarketplacePostgres(ctx context.Context) error {
 			upstream_model_name TEXT NOT NULL DEFAULT '',
 			aliases_json TEXT NOT NULL DEFAULT '[]',
 			capability_tags_json TEXT NOT NULL DEFAULT '[]',
+			input_modalities_json TEXT NOT NULL DEFAULT '[]',
+			output_modalities_json TEXT NOT NULL DEFAULT '[]',
 			visibility_scope TEXT NOT NULL DEFAULT 'public',
 			default_params_json TEXT NOT NULL DEFAULT '{}',
 			type TEXT NOT NULL DEFAULT 'LLM',
@@ -566,6 +568,8 @@ func (s *Store) ensureMarketplacePostgresCompat(ctx context.Context) error {
 		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS upstream_model_name TEXT NOT NULL DEFAULT ''`,
 		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS aliases_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS capability_tags_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS input_modalities_json TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS output_modalities_json TEXT NOT NULL DEFAULT '[]'`,
 		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS visibility_scope TEXT NOT NULL DEFAULT 'public'`,
 		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS default_params_json TEXT NOT NULL DEFAULT '{}'`,
 		`ALTER TABLE marketplace_models ADD COLUMN IF NOT EXISTS context_length INTEGER NOT NULL DEFAULT 0`,
@@ -5207,7 +5211,7 @@ func (s *Store) ListMarketplaceBalanceTransactionsPaged(ctx context.Context, use
 // Models
 
 func marketplaceModelColumns(prefix string) string {
-	cols := `id,name,display_name,provider_id,rate_group_id,upstream_model_name,aliases_json,capability_tags_json,visibility_scope,default_params_json,type,context_length,max_output_tokens,supports_vision,supports_function_call,supports_json_mode,supports_stream,price_per_1k,input_price_per_1k,cache_write_price_per_1k,cache_read_price_per_1k,output_price_per_1k,input_cost_per_1k,cache_write_cost_per_1k,cache_read_cost_per_1k,output_cost_per_1k,billing_unit,unit_price,unit_cost,enabled,created_at,updated_at`
+	cols := `id,name,display_name,provider_id,rate_group_id,upstream_model_name,aliases_json,capability_tags_json,input_modalities_json,output_modalities_json,visibility_scope,default_params_json,type,context_length,max_output_tokens,supports_vision,supports_function_call,supports_json_mode,supports_stream,price_per_1k,input_price_per_1k,cache_write_price_per_1k,cache_read_price_per_1k,output_price_per_1k,input_cost_per_1k,cache_write_cost_per_1k,cache_read_cost_per_1k,output_cost_per_1k,billing_unit,unit_price,unit_cost,enabled,created_at,updated_at`
 	if strings.TrimSpace(prefix) == "" {
 		return cols
 	}
@@ -5220,7 +5224,7 @@ func marketplaceModelColumns(prefix string) string {
 
 func scanMarketplaceModel(row interface{ Scan(dest ...any) error }, m *shared.MarketplaceModel, includeJoined bool) error {
 	var ca, ua time.Time
-	dest := []any{&m.ID, &m.Name, &m.DisplayName, &m.ProviderID, &m.RateGroupID, &m.UpstreamModelName, &m.AliasesJSON, &m.CapabilityTagsJSON, &m.VisibilityScope, &m.DefaultParamsJSON, &m.Type, &m.ContextLength, &m.MaxOutputTokens, &m.SupportsVision, &m.SupportsFunctionCall, &m.SupportsJSONMode, &m.SupportsStream, &m.PricePer1K, &m.InputPricePer1K, &m.CacheWritePricePer1K, &m.CacheReadPricePer1K, &m.OutputPricePer1K, &m.InputCostPer1K, &m.CacheWriteCostPer1K, &m.CacheReadCostPer1K, &m.OutputCostPer1K, &m.BillingUnit, &m.UnitPrice, &m.UnitCost, &m.Enabled, &ca, &ua}
+	dest := []any{&m.ID, &m.Name, &m.DisplayName, &m.ProviderID, &m.RateGroupID, &m.UpstreamModelName, &m.AliasesJSON, &m.CapabilityTagsJSON, &m.InputModalitiesJSON, &m.OutputModalitiesJSON, &m.VisibilityScope, &m.DefaultParamsJSON, &m.Type, &m.ContextLength, &m.MaxOutputTokens, &m.SupportsVision, &m.SupportsFunctionCall, &m.SupportsJSONMode, &m.SupportsStream, &m.PricePer1K, &m.InputPricePer1K, &m.CacheWritePricePer1K, &m.CacheReadPricePer1K, &m.OutputPricePer1K, &m.InputCostPer1K, &m.CacheWriteCostPer1K, &m.CacheReadCostPer1K, &m.OutputCostPer1K, &m.BillingUnit, &m.UnitPrice, &m.UnitCost, &m.Enabled, &ca, &ua}
 	if includeJoined {
 		dest = append(dest, &m.Provider, &m.RateGroup, &m.InputRatio, &m.OutputRatio, &m.CacheRatio)
 	}
@@ -5229,7 +5233,15 @@ func scanMarketplaceModel(row interface{ Scan(dest ...any) error }, m *shared.Ma
 	}
 	json.Unmarshal([]byte(m.AliasesJSON), &m.Aliases)
 	json.Unmarshal([]byte(m.CapabilityTagsJSON), &m.CapabilityTags)
+	json.Unmarshal([]byte(m.InputModalitiesJSON), &m.InputModalities)
+	json.Unmarshal([]byte(m.OutputModalitiesJSON), &m.OutputModalities)
 	json.Unmarshal([]byte(m.DefaultParamsJSON), &m.DefaultParams)
+	if len(m.InputModalities) == 0 {
+		m.InputModalities = []string{"text"}
+	}
+	if len(m.OutputModalities) == 0 {
+		m.OutputModalities = []string{"text"}
+	}
 	if strings.TrimSpace(m.VisibilityScope) == "" {
 		m.VisibilityScope = "public"
 	}
@@ -5242,11 +5254,11 @@ func scanMarketplaceModel(row interface{ Scan(dest ...any) error }, m *shared.Ma
 }
 
 func marketplaceModelInsertColumns() string {
-	return `id,name,display_name,provider_id,rate_group_id,upstream_model_name,aliases_json,capability_tags_json,visibility_scope,default_params_json,type,context_length,max_output_tokens,supports_vision,supports_function_call,supports_json_mode,supports_stream,price_per_1k,input_price_per_1k,cache_write_price_per_1k,cache_read_price_per_1k,output_price_per_1k,input_cost_per_1k,cache_write_cost_per_1k,cache_read_cost_per_1k,output_cost_per_1k,billing_unit,unit_price,unit_cost,enabled,created_at,updated_at`
+	return `id,name,display_name,provider_id,rate_group_id,upstream_model_name,aliases_json,capability_tags_json,input_modalities_json,output_modalities_json,visibility_scope,default_params_json,type,context_length,max_output_tokens,supports_vision,supports_function_call,supports_json_mode,supports_stream,price_per_1k,input_price_per_1k,cache_write_price_per_1k,cache_read_price_per_1k,output_price_per_1k,input_cost_per_1k,cache_write_cost_per_1k,cache_read_cost_per_1k,output_cost_per_1k,billing_unit,unit_price,unit_cost,enabled,created_at,updated_at`
 }
 
 func marketplaceModelInsertValues() string {
-	return `$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,NOW(),NOW()`
+	return `$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,NOW(),NOW()`
 }
 
 func prepareMarketplaceModelForStore(m shared.MarketplaceModel) shared.MarketplaceModel {
@@ -5256,6 +5268,18 @@ func prepareMarketplaceModelForStore(m shared.MarketplaceModel) shared.Marketpla
 	m.CapabilityTags = normalizeMarketplaceStringList(m.CapabilityTags)
 	tagsJSON, _ := json.Marshal(m.CapabilityTags)
 	m.CapabilityTagsJSON = string(tagsJSON)
+	m.InputModalities = normalizeMarketplaceStringList(m.InputModalities)
+	if len(m.InputModalities) == 0 {
+		m.InputModalities = []string{"text"}
+	}
+	inputJSON, _ := json.Marshal(m.InputModalities)
+	m.InputModalitiesJSON = string(inputJSON)
+	m.OutputModalities = normalizeMarketplaceStringList(m.OutputModalities)
+	if len(m.OutputModalities) == 0 {
+		m.OutputModalities = []string{"text"}
+	}
+	outputJSON, _ := json.Marshal(m.OutputModalities)
+	m.OutputModalitiesJSON = string(outputJSON)
 	m.VisibilityScope = normalizeMarketplaceStoreVisibility(m.VisibilityScope)
 	if m.DefaultParams == nil {
 		m.DefaultParams = map[string]any{}
@@ -5279,7 +5303,7 @@ func normalizeMarketplaceStoreVisibility(scope string) string {
 
 func marketplaceModelExecArgs(m shared.MarketplaceModel) []any {
 	m = prepareMarketplaceModelForStore(m)
-	return []any{m.ID, m.Name, m.DisplayName, m.ProviderID, m.RateGroupID, m.UpstreamModelName, m.AliasesJSON, m.CapabilityTagsJSON, m.VisibilityScope, m.DefaultParamsJSON, m.Type, m.ContextLength, m.MaxOutputTokens, m.SupportsVision, m.SupportsFunctionCall, m.SupportsJSONMode, m.SupportsStream, m.PricePer1K, m.InputPricePer1K, m.CacheWritePricePer1K, m.CacheReadPricePer1K, m.OutputPricePer1K, m.InputCostPer1K, m.CacheWriteCostPer1K, m.CacheReadCostPer1K, m.OutputCostPer1K, m.BillingUnit, m.UnitPrice, m.UnitCost, m.Enabled}
+	return []any{m.ID, m.Name, m.DisplayName, m.ProviderID, m.RateGroupID, m.UpstreamModelName, m.AliasesJSON, m.CapabilityTagsJSON, m.InputModalitiesJSON, m.OutputModalitiesJSON, m.VisibilityScope, m.DefaultParamsJSON, m.Type, m.ContextLength, m.MaxOutputTokens, m.SupportsVision, m.SupportsFunctionCall, m.SupportsJSONMode, m.SupportsStream, m.PricePer1K, m.InputPricePer1K, m.CacheWritePricePer1K, m.CacheReadPricePer1K, m.OutputPricePer1K, m.InputCostPer1K, m.CacheWriteCostPer1K, m.CacheReadCostPer1K, m.OutputCostPer1K, m.BillingUnit, m.UnitPrice, m.UnitCost, m.Enabled}
 }
 
 func marketplaceAbilityID(groupID, modelName, channelID string) string {
@@ -5288,6 +5312,12 @@ func marketplaceAbilityID(groupID, modelName, channelID string) string {
 
 func marketplaceAbilityTagsForModel(m shared.MarketplaceModel) []string {
 	tags := append([]string{}, m.CapabilityTags...)
+	for _, item := range m.InputModalities {
+		tags = append(tags, "input:"+strings.ToLower(strings.TrimSpace(item)))
+	}
+	for _, item := range m.OutputModalities {
+		tags = append(tags, "output:"+strings.ToLower(strings.TrimSpace(item)))
+	}
 	if strings.TrimSpace(m.Type) != "" {
 		tags = append(tags, strings.ToLower(strings.TrimSpace(m.Type)))
 	}
@@ -5395,12 +5425,14 @@ func syncMarketplaceAbilitiesTx(ctx context.Context, tx *sql.Tx) error {
 
 func scanMarketplaceModelAndChannelAbility(row interface{ Scan(dest ...any) error }, m *shared.MarketplaceModel, channelID *string, providerType *string, priority *int, weight *int, channelEnabled *bool, modelsJSON *string, mappingJSON *string) error {
 	var ca, ua time.Time
-	dest := []any{&m.ID, &m.Name, &m.DisplayName, &m.ProviderID, &m.RateGroupID, &m.UpstreamModelName, &m.AliasesJSON, &m.CapabilityTagsJSON, &m.VisibilityScope, &m.DefaultParamsJSON, &m.Type, &m.ContextLength, &m.MaxOutputTokens, &m.SupportsVision, &m.SupportsFunctionCall, &m.SupportsJSONMode, &m.SupportsStream, &m.PricePer1K, &m.InputPricePer1K, &m.OutputPricePer1K, &m.InputCostPer1K, &m.OutputCostPer1K, &m.BillingUnit, &m.UnitPrice, &m.UnitCost, &m.Enabled, &ca, &ua, channelID, providerType, priority, weight, channelEnabled, modelsJSON, mappingJSON}
+	dest := []any{&m.ID, &m.Name, &m.DisplayName, &m.ProviderID, &m.RateGroupID, &m.UpstreamModelName, &m.AliasesJSON, &m.CapabilityTagsJSON, &m.InputModalitiesJSON, &m.OutputModalitiesJSON, &m.VisibilityScope, &m.DefaultParamsJSON, &m.Type, &m.ContextLength, &m.MaxOutputTokens, &m.SupportsVision, &m.SupportsFunctionCall, &m.SupportsJSONMode, &m.SupportsStream, &m.PricePer1K, &m.InputPricePer1K, &m.CacheWritePricePer1K, &m.CacheReadPricePer1K, &m.OutputPricePer1K, &m.InputCostPer1K, &m.CacheWriteCostPer1K, &m.CacheReadCostPer1K, &m.OutputCostPer1K, &m.BillingUnit, &m.UnitPrice, &m.UnitCost, &m.Enabled, &ca, &ua, channelID, providerType, priority, weight, channelEnabled, modelsJSON, mappingJSON}
 	if err := row.Scan(dest...); err != nil {
 		return err
 	}
 	_ = json.Unmarshal([]byte(m.AliasesJSON), &m.Aliases)
 	_ = json.Unmarshal([]byte(m.CapabilityTagsJSON), &m.CapabilityTags)
+	_ = json.Unmarshal([]byte(m.InputModalitiesJSON), &m.InputModalities)
+	_ = json.Unmarshal([]byte(m.OutputModalitiesJSON), &m.OutputModalities)
 	_ = json.Unmarshal([]byte(m.DefaultParamsJSON), &m.DefaultParams)
 	return nil
 }
@@ -5531,8 +5563,8 @@ func (s *Store) UpsertMarketplaceModels(ctx context.Context, models []shared.Mar
 			}
 			m = mergeMarketplaceImportedModel(existing, m)
 			m.ID = existingID
-			_, err = s.pg.ExecContext(ctx, `UPDATE marketplace_models SET display_name=$2,provider_id=$3,rate_group_id=$4,upstream_model_name=$5,aliases_json=$6,capability_tags_json=$7,visibility_scope=$8,default_params_json=$9,type=$10,context_length=$11,max_output_tokens=$12,supports_vision=$13,supports_function_call=$14,supports_json_mode=$15,supports_stream=$16,price_per_1k=$17,input_price_per_1k=$18,cache_write_price_per_1k=$19,cache_read_price_per_1k=$20,output_price_per_1k=$21,input_cost_per_1k=$22,cache_write_cost_per_1k=$23,cache_read_cost_per_1k=$24,output_cost_per_1k=$25,billing_unit=$26,unit_price=$27,unit_cost=$28,enabled=$29,updated_at=NOW() WHERE id=$1`,
-				existingID, m.DisplayName, m.ProviderID, m.RateGroupID, m.UpstreamModelName, m.AliasesJSON, m.CapabilityTagsJSON, m.VisibilityScope, m.DefaultParamsJSON, m.Type, m.ContextLength, m.MaxOutputTokens, m.SupportsVision, m.SupportsFunctionCall, m.SupportsJSONMode, m.SupportsStream, m.PricePer1K, m.InputPricePer1K, m.CacheWritePricePer1K, m.CacheReadPricePer1K, m.OutputPricePer1K, m.InputCostPer1K, m.CacheWriteCostPer1K, m.CacheReadCostPer1K, m.OutputCostPer1K, m.BillingUnit, m.UnitPrice, m.UnitCost, m.Enabled)
+			_, err = s.pg.ExecContext(ctx, `UPDATE marketplace_models SET display_name=$2,provider_id=$3,rate_group_id=$4,upstream_model_name=$5,aliases_json=$6,capability_tags_json=$7,input_modalities_json=$8,output_modalities_json=$9,visibility_scope=$10,default_params_json=$11,type=$12,context_length=$13,max_output_tokens=$14,supports_vision=$15,supports_function_call=$16,supports_json_mode=$17,supports_stream=$18,price_per_1k=$19,input_price_per_1k=$20,cache_write_price_per_1k=$21,cache_read_price_per_1k=$22,output_price_per_1k=$23,input_cost_per_1k=$24,cache_write_cost_per_1k=$25,cache_read_cost_per_1k=$26,output_cost_per_1k=$27,billing_unit=$28,unit_price=$29,unit_cost=$30,enabled=$31,updated_at=NOW() WHERE id=$1`,
+				existingID, m.DisplayName, m.ProviderID, m.RateGroupID, m.UpstreamModelName, m.AliasesJSON, m.CapabilityTagsJSON, m.InputModalitiesJSON, m.OutputModalitiesJSON, m.VisibilityScope, m.DefaultParamsJSON, m.Type, m.ContextLength, m.MaxOutputTokens, m.SupportsVision, m.SupportsFunctionCall, m.SupportsJSONMode, m.SupportsStream, m.PricePer1K, m.InputPricePer1K, m.CacheWritePricePer1K, m.CacheReadPricePer1K, m.OutputPricePer1K, m.InputCostPer1K, m.CacheWriteCostPer1K, m.CacheReadCostPer1K, m.OutputCostPer1K, m.BillingUnit, m.UnitPrice, m.UnitCost, m.Enabled)
 		}
 		if err != nil {
 			return out, err
@@ -5560,6 +5592,12 @@ func mergeMarketplaceImportedModel(existing, incoming shared.MarketplaceModel) s
 	}
 	if len(existing.Aliases) > 0 {
 		incoming.Aliases = existing.Aliases
+	}
+	if len(existing.InputModalities) > 0 {
+		incoming.InputModalities = existing.InputModalities
+	}
+	if len(existing.OutputModalities) > 0 {
+		incoming.OutputModalities = existing.OutputModalities
 	}
 	if len(existing.DefaultParams) > 0 {
 		incoming.DefaultParams = existing.DefaultParams
@@ -7582,8 +7620,8 @@ func (s *Store) UpdateMarketplaceModel(ctx context.Context, m shared.Marketplace
 	if err := ensureMarketplaceModelNameAvailable(ctx, tx, m.Name, m.ID); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE marketplace_models SET name=$2,display_name=$3,provider_id=$4,rate_group_id=$5,upstream_model_name=$6,aliases_json=$7,capability_tags_json=$8,visibility_scope=$9,default_params_json=$10,type=$11,context_length=$12,max_output_tokens=$13,supports_vision=$14,supports_function_call=$15,supports_json_mode=$16,supports_stream=$17,price_per_1k=$18,input_price_per_1k=$19,cache_write_price_per_1k=$20,cache_read_price_per_1k=$21,output_price_per_1k=$22,input_cost_per_1k=$23,cache_write_cost_per_1k=$24,cache_read_cost_per_1k=$25,output_cost_per_1k=$26,billing_unit=$27,unit_price=$28,unit_cost=$29,enabled=$30,updated_at=NOW() WHERE id=$1`,
-		m.ID, m.Name, m.DisplayName, m.ProviderID, m.RateGroupID, m.UpstreamModelName, m.AliasesJSON, m.CapabilityTagsJSON, m.VisibilityScope, m.DefaultParamsJSON, m.Type, m.ContextLength, m.MaxOutputTokens, m.SupportsVision, m.SupportsFunctionCall, m.SupportsJSONMode, m.SupportsStream, m.PricePer1K, m.InputPricePer1K, m.CacheWritePricePer1K, m.CacheReadPricePer1K, m.OutputPricePer1K, m.InputCostPer1K, m.CacheWriteCostPer1K, m.CacheReadCostPer1K, m.OutputCostPer1K, m.BillingUnit, m.UnitPrice, m.UnitCost, m.Enabled)
+	_, err = tx.ExecContext(ctx, `UPDATE marketplace_models SET name=$2,display_name=$3,provider_id=$4,rate_group_id=$5,upstream_model_name=$6,aliases_json=$7,capability_tags_json=$8,input_modalities_json=$9,output_modalities_json=$10,visibility_scope=$11,default_params_json=$12,type=$13,context_length=$14,max_output_tokens=$15,supports_vision=$16,supports_function_call=$17,supports_json_mode=$18,supports_stream=$19,price_per_1k=$20,input_price_per_1k=$21,cache_write_price_per_1k=$22,cache_read_price_per_1k=$23,output_price_per_1k=$24,input_cost_per_1k=$25,cache_write_cost_per_1k=$26,cache_read_cost_per_1k=$27,output_cost_per_1k=$28,billing_unit=$29,unit_price=$30,unit_cost=$31,enabled=$32,updated_at=NOW() WHERE id=$1`,
+		m.ID, m.Name, m.DisplayName, m.ProviderID, m.RateGroupID, m.UpstreamModelName, m.AliasesJSON, m.CapabilityTagsJSON, m.InputModalitiesJSON, m.OutputModalitiesJSON, m.VisibilityScope, m.DefaultParamsJSON, m.Type, m.ContextLength, m.MaxOutputTokens, m.SupportsVision, m.SupportsFunctionCall, m.SupportsJSONMode, m.SupportsStream, m.PricePer1K, m.InputPricePer1K, m.CacheWritePricePer1K, m.CacheReadPricePer1K, m.OutputPricePer1K, m.InputCostPer1K, m.CacheWriteCostPer1K, m.CacheReadCostPer1K, m.OutputCostPer1K, m.BillingUnit, m.UnitPrice, m.UnitCost, m.Enabled)
 	if err != nil {
 		return err
 	}

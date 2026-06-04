@@ -12,6 +12,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -30,6 +31,25 @@ type marketplaceRuntimeCache struct {
 	channels []shared.MarketplaceChannel
 	settings shared.MarketplaceSystemSettings
 }
+
+type marketplaceRoutingRuntimeOptions struct {
+	SessionStickyEnabled               bool
+	SessionStickyTTL                   time.Duration
+	ChannelSelectionStrategy           string
+	ResponseHeaderPassthroughEnabled   bool
+	ResponseHeaderPassthroughAllowlist []string
+	WebSocketAuthEnabled               bool
+}
+
+type marketplaceStickyRoute struct {
+	ChannelID string
+	ExpiresAt time.Time
+}
+
+var marketplaceStickyRoutes = struct {
+	sync.Mutex
+	m map[string]marketplaceStickyRoute
+}{m: map[string]marketplaceStickyRoute{}}
 
 func (s *Server) marketplaceRuntimeSnapshot(ctx context.Context) ([]shared.MarketplaceModel, []shared.MarketplaceChannel, shared.MarketplaceSystemSettings, error) {
 	now := time.Now()
@@ -57,6 +77,130 @@ func (s *Server) marketplaceRuntimeSnapshot(ctx context.Context) ([]shared.Marke
 	s.mktCache.expires = now.Add(marketplaceRuntimeCacheTTL)
 	s.mktCache.mu.Unlock()
 	return models, channels, settings, nil
+}
+
+func (s *Server) marketplaceRoutingOptions(ctx context.Context) marketplaceRoutingRuntimeOptions {
+	opts := marketplaceRoutingRuntimeOptions{
+		SessionStickyTTL:                   10 * time.Minute,
+		ChannelSelectionStrategy:           marketplaceChannelSelectionPriorityWeighted,
+		ResponseHeaderPassthroughAllowlist: []string{"x-request-id", "x-ratelimit-limit-requests", "x-ratelimit-remaining-requests", "x-ratelimit-reset-requests"},
+		WebSocketAuthEnabled:               true,
+	}
+	if s == nil || s.store == nil {
+		return opts
+	}
+	if raw, _ := s.store.GetRuntimeValue(ctx, "marketplace_routing_session_sticky_enabled"); strings.EqualFold(strings.TrimSpace(raw), "true") {
+		opts.SessionStickyEnabled = true
+	}
+	if raw, _ := s.store.GetRuntimeValue(ctx, "marketplace_routing_session_sticky_ttl_seconds"); strings.TrimSpace(raw) != "" {
+		if secs, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && secs >= 30 && secs <= 86400 {
+			opts.SessionStickyTTL = time.Duration(secs) * time.Second
+		}
+	}
+	if raw, _ := s.store.GetRuntimeValue(ctx, "marketplace_routing_channel_selection_strategy"); strings.TrimSpace(raw) != "" {
+		opts.ChannelSelectionStrategy = normalizeMarketplaceChannelSelectionStrategy(raw)
+	}
+	if raw, _ := s.store.GetRuntimeValue(ctx, "marketplace_routing_response_header_passthrough_enabled"); strings.EqualFold(strings.TrimSpace(raw), "true") {
+		opts.ResponseHeaderPassthroughEnabled = true
+	}
+	if raw, _ := s.store.GetRuntimeValue(ctx, "marketplace_routing_response_header_passthrough_allowlist"); strings.TrimSpace(raw) != "" {
+		if normalized, err := normalizeMarketplaceHeaderAllowlistOption(raw); err == nil {
+			var allow []string
+			if json.Unmarshal([]byte(normalized), &allow) == nil {
+				opts.ResponseHeaderPassthroughAllowlist = allow
+			}
+		}
+	}
+	if raw, _ := s.store.GetRuntimeValue(ctx, "marketplace_websocket_auth_enabled"); strings.TrimSpace(raw) != "" {
+		opts.WebSocketAuthEnabled = strings.EqualFold(strings.TrimSpace(raw), "true")
+	}
+	return opts
+}
+
+func marketplaceStickyRouteKey(r *http.Request, body []byte, keyID, modelName string) string {
+	parts := []string{}
+	for _, header := range []string{"X-Session-Id", "OpenAI-Conversation-Id", "Conversation-Id", "X-Request-Session"} {
+		if value := strings.TrimSpace(r.Header.Get(header)); value != "" {
+			parts = append(parts, strings.ToLower(header)+":"+value)
+			break
+		}
+	}
+	if len(parts) == 0 {
+		var payload map[string]any
+		if json.Unmarshal(body, &payload) == nil {
+			if user := strings.TrimSpace(stringValue(payload["user"])); user != "" {
+				parts = append(parts, "user:"+user)
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(keyID) + "|" + strings.TrimSpace(modelName) + "|" + strings.Join(parts, "|")
+}
+
+func preferStickyRelayCandidate(candidates []marketplaceRelayCandidate, stickyKey string, now time.Time) []marketplaceRelayCandidate {
+	stickyKey = strings.TrimSpace(stickyKey)
+	if stickyKey == "" || len(candidates) <= 1 {
+		return candidates
+	}
+	marketplaceStickyRoutes.Lock()
+	route, ok := marketplaceStickyRoutes.m[stickyKey]
+	if ok && !route.ExpiresAt.IsZero() && route.ExpiresAt.Before(now) {
+		delete(marketplaceStickyRoutes.m, stickyKey)
+		ok = false
+	}
+	marketplaceStickyRoutes.Unlock()
+	if !ok || strings.TrimSpace(route.ChannelID) == "" {
+		return candidates
+	}
+	for idx, candidate := range candidates {
+		if candidate.ChannelID == route.ChannelID {
+			out := append([]marketplaceRelayCandidate{candidate}, candidates[:idx]...)
+			out = append(out, candidates[idx+1:]...)
+			return out
+		}
+	}
+	return candidates
+}
+
+func rememberStickyRelayCandidate(stickyKey string, candidate marketplaceRelayCandidate, ttl time.Duration, now time.Time) {
+	stickyKey = strings.TrimSpace(stickyKey)
+	if stickyKey == "" || strings.TrimSpace(candidate.ChannelID) == "" {
+		return
+	}
+	if ttl <= 0 {
+		ttl = 10 * time.Minute
+	}
+	marketplaceStickyRoutes.Lock()
+	marketplaceStickyRoutes.m[stickyKey] = marketplaceStickyRoute{ChannelID: candidate.ChannelID, ExpiresAt: now.Add(ttl)}
+	marketplaceStickyRoutes.Unlock()
+}
+
+func orderMarketplaceRelayCandidatesByStrategy(candidates []marketplaceRelayCandidate, strategy, routeKey string) []marketplaceRelayCandidate {
+	if len(candidates) <= 1 {
+		return candidates
+	}
+	indexByID := map[string]marketplaceRelayCandidate{}
+	channels := make([]shared.MarketplaceChannel, 0, len(candidates))
+	fallbacks := []marketplaceRelayCandidate{}
+	for _, candidate := range candidates {
+		if strings.TrimSpace(candidate.ChannelID) == "" {
+			fallbacks = append(fallbacks, candidate)
+			continue
+		}
+		indexByID[candidate.ChannelID] = candidate
+		channels = append(channels, candidate.Channel)
+	}
+	orderedChannels := orderMarketplaceChannelsByStrategy(channels, strategy, routeKey)
+	out := make([]marketplaceRelayCandidate, 0, len(candidates))
+	for _, ch := range orderedChannels {
+		if candidate, ok := indexByID[ch.ID]; ok {
+			out = append(out, candidate)
+		}
+	}
+	out = append(out, fallbacks...)
+	return out
 }
 
 type openAIUsage struct {
@@ -740,6 +884,40 @@ func writeGatewayProxyResponseWithStatus(w http.ResponseWriter, resp *http.Respo
 	return copyAndCapture(w, resp.Body, maxGatewayUsageCapture)
 }
 
+func writeMarketplaceGatewayProxyResponseWithStatus(w http.ResponseWriter, resp *http.Response, statusCode int, opts marketplaceRoutingRuntimeOptions) []byte {
+	setOpenAICORSHeaders(w.Header())
+	if contentType := strings.TrimSpace(resp.Header.Get("Content-Type")); contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
+	copyMarketplaceResponseHeaders(w.Header(), resp.Header, opts.ResponseHeaderPassthroughEnabled, opts.ResponseHeaderPassthroughAllowlist)
+	w.WriteHeader(statusCode)
+	return copyAndCapture(w, resp.Body, maxGatewayUsageCapture)
+}
+
+func (s *Server) handleMarketplaceWebSocket(w http.ResponseWriter, r *http.Request) {
+	opts := s.marketplaceRoutingOptions(r.Context())
+	if opts.WebSocketAuthEnabled {
+		token := bearerTokenFromRequest(r)
+		if token == "" {
+			token = strings.TrimSpace(r.URL.Query().Get("access_token"))
+		}
+		if token == "" {
+			writeOpenAIError(w, http.StatusUnauthorized, "missing bearer token", "invalid_request_error")
+			return
+		}
+		key, err := s.store.GetMarketplaceKeyWithQuota(r.Context(), token)
+		if err != nil || !key.Enabled {
+			writeOpenAIError(w, http.StatusUnauthorized, "invalid key", "invalid_request_error")
+			return
+		}
+	}
+	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		writeOpenAIError(w, http.StatusBadRequest, "websocket upgrade required", "invalid_request_error")
+		return
+	}
+	writeOpenAIError(w, http.StatusNotImplemented, "websocket relay is not implemented", "api_error")
+}
+
 func (s *Server) proxyOpenAIToInternalService(r *http.Request, service shared.AIServiceInstance, targetPath string, body io.Reader) (*http.Response, shared.AIServiceInstance, error) {
 	revision, err := s.store.GetAIServiceRevision(r.Context(), service.CurrentRevisionID)
 	if err != nil {
@@ -872,6 +1050,30 @@ func copyGatewayHeaders(dst, src http.Header) {
 		}
 		for _, value := range values {
 			dst.Add(key, value)
+		}
+	}
+}
+
+func copyMarketplaceResponseHeaders(dst, src http.Header, enabled bool, allowlist []string) {
+	if !enabled {
+		return
+	}
+	allowed := map[string]bool{}
+	for _, key := range normalizeMarketplaceResponseHeaderAllowlist(allowlist) {
+		allowed[strings.ToLower(key)] = true
+	}
+	if len(allowed) == 0 {
+		return
+	}
+	for key, values := range src {
+		normalized := strings.ToLower(strings.TrimSpace(key))
+		if !allowed[normalized] || !marketplaceResponseHeaderMayPass(normalized) {
+			continue
+		}
+		for _, value := range values {
+			if strings.TrimSpace(value) != "" {
+				dst.Add(key, value)
+			}
 		}
 	}
 }
@@ -1404,6 +1606,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
 		return
 	}
+	routingOptions := s.marketplaceRoutingOptions(r.Context())
 	channelCooldown := marketplaceChannelCooldown(systemSettings)
 	channels = availableMarketplaceChannelsWithCooldown(channels, time.Now().UTC(), channelCooldown)
 	resolved, ok := resolveMarketplaceModelMapping(modelName, models, channels, "")
@@ -1443,6 +1646,13 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 	provider, pErr := s.store.GetMarketplaceProvider(r.Context(), mktModel.ProviderID)
 	tries := marketplaceRelayCandidates(resolved, modelName, channels, mktModel, provider, pErr == nil, userGroup)
 	tries, routeModalityErr := marketplaceRelayCandidatesSupportingInputModalities(tries, resolved, modelName, requestInputModalities)
+	routeKey := resolved.InternalModel
+	tries = orderMarketplaceRelayCandidatesByStrategy(tries, routingOptions.ChannelSelectionStrategy, routeKey)
+	stickyKey := ""
+	if routingOptions.SessionStickyEnabled {
+		stickyKey = marketplaceStickyRouteKey(r, body, key.ID, resolved.InternalModel)
+		tries = preferStickyRelayCandidate(tries, stickyKey, time.Now().UTC())
+	}
 	if len(tries) == 0 {
 		logRequest(http.StatusNotFound, firstNonEmpty(routeModalityErr, "model not available: "+modelName))
 		writeOpenAIError(w, http.StatusNotFound, firstNonEmpty(routeModalityErr, "model not available: "+modelName), "invalid_request_error")
@@ -1687,7 +1897,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			releaseQuotaReservation()
 			logAttempt(lastAttemptIndex, resp.StatusCode, mappedStatus, lastAttemptElapsed, fmt.Sprintf("upstream returned %d", mappedStatus))
 			logRequest(mappedStatus, fmt.Sprintf("upstream returned %d", mappedStatus))
-			writeGatewayProxyResponseWithStatus(w, resp, mappedStatus)
+			writeMarketplaceGatewayProxyResponseWithStatus(w, resp, mappedStatus, routingOptions)
 			return
 		}
 
@@ -1715,6 +1925,7 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			converted, convertedOK, convErr := adapter.ConvertResponseBody(targetPath, raw, modelName)
 			if convErr == nil && convertedOK {
 				setOpenAICORSHeaders(w.Header())
+				copyMarketplaceResponseHeaders(w.Header(), resp.Header, routingOptions.ResponseHeaderPassthroughEnabled, routingOptions.ResponseHeaderPassthroughAllowlist)
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(mappedStatus)
 				_, _ = w.Write(converted)
@@ -1722,7 +1933,10 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			} else {
 				captured = raw
 				setOpenAICORSHeaders(w.Header())
-				copyGatewayHeaders(w.Header(), resp.Header)
+				if contentType := strings.TrimSpace(resp.Header.Get("Content-Type")); contentType != "" {
+					w.Header().Set("Content-Type", contentType)
+				}
+				copyMarketplaceResponseHeaders(w.Header(), resp.Header, routingOptions.ResponseHeaderPassthroughEnabled, routingOptions.ResponseHeaderPassthroughAllowlist)
 				w.WriteHeader(mappedStatus)
 				_, _ = w.Write(raw)
 			}
@@ -1760,6 +1974,9 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			_ = s.store.IncrementMarketplaceKeyMoneyUsed(r.Context(), key.ID, charge.TotalRevenue)
 		}
 		s.store.MarkMarketplaceKeyUsed(r.Context(), key.ID, totalTk, clientIP)
+		if routingOptions.SessionStickyEnabled {
+			rememberStickyRelayCandidate(stickyKey, try, routingOptions.SessionStickyTTL, time.Now().UTC())
+		}
 		quotaLogMessage := ""
 		if quotaOK, quotaErr := s.store.SettleMarketplaceQuotaReservation(r.Context(), key.UserID, resolved.InternalModel, reservedQuotaTokens, totalTk); quotaErr != nil {
 			quotaLogMessage = "quota settlement failed: " + quotaErr.Error()
@@ -1976,6 +2193,12 @@ func marketplaceModelSupportsInputModalities(model shared.MarketplaceModel, requ
 
 func marketplaceModelInputModalities(model shared.MarketplaceModel) []string {
 	allowed := []string{"text"}
+	for _, item := range model.InputModalities {
+		item = strings.ToLower(strings.TrimSpace(item))
+		if item != "" {
+			allowed = appendUniqueString(allowed, item)
+		}
+	}
 	for _, tag := range model.CapabilityTags {
 		tag = strings.ToLower(strings.TrimSpace(tag))
 		if strings.HasPrefix(tag, "input:") {

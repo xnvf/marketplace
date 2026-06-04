@@ -415,6 +415,7 @@ func (s *Server) registerMarketplaceOpenAIRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/v1/audio/", s.handleMarketplaceOpenAIProxy)
 	mux.HandleFunc("/v1/rerank", s.handleMarketplaceOpenAIProxy)
 	mux.HandleFunc("/v1/reranks", s.handleMarketplaceOpenAIProxy)
+	mux.HandleFunc("/v1/ws", s.handleMarketplaceWebSocket)
 }
 
 func (s *Server) registerMarketplaceAPIRoutes(mux *http.ServeMux) {

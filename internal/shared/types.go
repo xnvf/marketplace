@@ -1867,6 +1867,10 @@ type MarketplaceModel struct {
 	Aliases              []string       `json:"aliases"`
 	CapabilityTagsJSON   string         `json:"capability_tags_json,omitempty"`
 	CapabilityTags       []string       `json:"capability_tags"`
+	InputModalitiesJSON  string         `json:"input_modalities_json,omitempty"`
+	InputModalities      []string       `json:"input_modalities"`
+	OutputModalitiesJSON string         `json:"output_modalities_json,omitempty"`
+	OutputModalities     []string       `json:"output_modalities"`
 	VisibilityScope      string         `json:"visibility_scope"`
 	DefaultParamsJSON    string         `json:"default_params_json,omitempty"`
 	DefaultParams        map[string]any `json:"default_params"`
