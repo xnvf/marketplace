@@ -37,6 +37,17 @@ func TestMarketplacePasswordHashingUsesBcryptAndLegacyVerify(t *testing.T) {
 	}
 }
 
+func TestMarketplacePasswordValidationRejectsWeakValues(t *testing.T) {
+	for _, password := range []string{"", "   ", "short7"} {
+		if err := validateMarketplacePassword(password); err == nil {
+			t.Fatalf("weak password accepted: %q", password)
+		}
+	}
+	if err := validateMarketplacePassword("long-enough"); err != nil {
+		t.Fatalf("valid password rejected: %v", err)
+	}
+}
+
 func TestMarketplaceUserGroupStoreMethodContract(t *testing.T) {
 	var list func(*Store, context.Context) ([]shared.MarketplaceUserGroup, error) = (*Store).ListMarketplaceUserGroups
 	var create func(*Store, context.Context, shared.MarketplaceUserGroup) (shared.MarketplaceUserGroup, error) = (*Store).CreateMarketplaceUserGroup
