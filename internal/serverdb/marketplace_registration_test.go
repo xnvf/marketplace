@@ -115,3 +115,42 @@ func TestMarketplaceRegistrationSettingsReadErrorsFailClosedContract(t *testing.
 		}
 	}
 }
+
+func TestMarketplaceSystemSettingsReadErrorsFailClosedContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Store) GetMarketplaceSystemSettings(")
+	if start < 0 {
+		t.Fatalf("GetMarketplaceSystemSettings missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	for _, token := range []string{
+		`registration, _ := s.GetMarketplaceRegistrationSettings(ctx)`,
+		`_, _ := s.GetRuntimeValue`,
+		`raw, _ := s.GetRuntimeValue`,
+		`settings.PlatformName, _ = s.GetRuntimeValue`,
+		`settings.DefaultRPM, _ = strconv.Atoi(raw)`,
+		`_ = json.Unmarshal`,
+	} {
+		if strings.Contains(fn, token) {
+			t.Fatalf("system settings must not ignore read/parse errors: %s", token)
+		}
+	}
+	for _, token := range []string{
+		`registration, err := s.GetMarketplaceRegistrationSettings(ctx)`,
+		`readRuntime := func(key string) (string, error)`,
+		`parseContentItems := func(key string) ([]shared.MarketplaceContentItem, error)`,
+		`parseIntSetting := func(key string) (int, error)`,
+		`return settings, err`,
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("system settings fail-closed contract missing %s", token)
+		}
+	}
+}
