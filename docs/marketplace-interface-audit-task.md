@@ -210,3 +210,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-19 | Security scanner remediation | 修复: clear gosec medium+ findings through real fixes and reviewed `#nosec` annotations; full security audit passes with 0 warnings |
 | 2026-06-05 pass-20 | Model pricing/cache contract and channel fetch/check URLs | 修复: collapse pricing to input/input-cache-hit/output only, ignore legacy cache-write price fields, and remove sensitive query params from returned upstream URLs |
 | 2026-06-05 pass-21 | Channel batch check/sync ID handling | 修复: explicit channel ID batches now require every requested ID to exist instead of silently skipping missing IDs |
+| 2026-06-05 pass-22 | Post-fix security regression | 验证: `go test ./...`, `scripts/marketplace_security_audit.sh`, and `scripts/marketplace_security_smoke.sh` pass after pricing and channel batch fixes |
