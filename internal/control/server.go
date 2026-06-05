@@ -4775,7 +4775,11 @@ func (s *Server) handleMarketplaceProfile(w http.ResponseWriter, r *http.Request
 			return
 		}
 		payload := marketplaceUserSessionPayload(u, true)
-		settings, _ := s.store.GetMarketplaceUserSettings(r.Context(), ss.UserID)
+		settings, err := s.store.GetMarketplaceUserSettings(r.Context(), ss.UserID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 		payload["settings"] = settings
 		writeJSON(w, payload)
 	case http.MethodPut:
@@ -4783,6 +4787,7 @@ func (s *Server) handleMarketplaceProfile(w http.ResponseWriter, r *http.Request
 			DisplayName *string        `json:"display_name"`
 			Settings    map[string]any `json:"settings"`
 		}
+		var settings map[string]any
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -4808,7 +4813,11 @@ func (s *Server) handleMarketplaceProfile(w http.ResponseWriter, r *http.Request
 		}
 		s.logMarketplaceAudit(r.Context(), r, "marketplace.profile.update", "marketplace_user", ss.UserID, map[string]any{"display_name": u.DisplayName})
 		payload := marketplaceUserSessionPayload(u, true)
-		settings, _ := s.store.GetMarketplaceUserSettings(r.Context(), ss.UserID)
+		settings, err = s.store.GetMarketplaceUserSettings(r.Context(), ss.UserID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 		payload["settings"] = settings
 		writeJSON(w, payload)
 	default:

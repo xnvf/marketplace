@@ -46,7 +46,7 @@ Audit checklist for every route:
 | `/api/marketplace/auth/logout` | Session optional | POST | session cleanup | 待审计 |
 | `/api/marketplace/auth/session` | Cookie session | GET | disabled user invalidation | 待审计 |
 | `/api/marketplace/auth/register` | Public auth | POST | registration settings, invite race, session persistence | 待审计 |
-| `/api/marketplace/auth/profile` | Marketplace session | GET/PUT | user-only fields, settings validation | 待审计 |
+| `/api/marketplace/auth/profile` | Marketplace session | GET/PUT | user-only fields, settings validation, settings read errors | 已审计 |
 | `/api/marketplace/auth/password` | Marketplace session | PUT | password validation, session continuity | 待审计 |
 | `/api/marketplace/public-settings` | Public | GET | no admin-only setting leak | 待审计 |
 | `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation, commercial values | 已审计 |
@@ -196,3 +196,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-5 | Model visibility and route-source reads | 修复: return errors when channel/provider/settings reads fail instead of computing with empty sources |
 | 2026-06-05 pass-6 | Provider create/update | 修复: validate provider base URL and preserve stored API key when edit omits/empties secret |
 | 2026-06-05 pass-7 | Model asset writes and import/batch update | 修复: reject negative or non-finite pricing/cost values across model create/import/update/batch and CQYD publish upsert path |
+| 2026-06-05 pass-8 | Auth profile settings | 修复: return 500 on profile settings read failure instead of silently returning empty settings |
