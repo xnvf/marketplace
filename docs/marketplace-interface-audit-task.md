@@ -205,3 +205,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-14 | WebSocket auth | 修复: when websocket auth is enabled, validate key expiry/IP allowlist and owning user state before upgrade handling |
 | 2026-06-05 pass-15 | Effective user policy reads | 修复: return and handle policy read errors so model catalog, gateway proxy, and stats fail closed instead of using an empty policy |
 | 2026-06-05 pass-16 | Risk settings | 修复: propagate runtime read/parse errors and reject negative attack thresholds instead of silently disabling risk controls |
+| 2026-06-05 pass-17 | Channel lookup SQL parameter | 修复: build model JSON containment parameter via `json.Marshal` instead of hand-concatenating model names |

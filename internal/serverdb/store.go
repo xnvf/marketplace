@@ -4507,6 +4507,14 @@ func marketplaceStringListJSONFromPayload(values []string, raw, field string) ([
 	return normalized, string(data), nil
 }
 
+func marketplaceModelNameJSONArray(modelName string) (string, error) {
+	data, err := json.Marshal([]string{strings.TrimSpace(modelName)})
+	if err != nil {
+		return "", err
+	}
+	return string(data), nil
+}
+
 func validateMarketplaceKeyLimits(k shared.MarketplaceKey) error {
 	if k.TokenQuota < 0 {
 		return fmt.Errorf("密钥 token 额度不能为负")
@@ -7772,8 +7780,12 @@ func (s *Store) GetMarketplaceChannel(ctx context.Context, id string) (shared.Ma
 }
 
 func (s *Store) GetEnabledChannels(ctx context.Context, modelName string) ([]shared.MarketplaceChannel, error) {
+	modelsJSON, err := marketplaceModelNameJSONArray(modelName)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := s.pg.QueryContext(ctx, `SELECT `+marketplaceChannelColumns(true)+` FROM marketplace_channels WHERE enabled=true AND models_json::jsonb @> $1::jsonb ORDER BY priority DESC, weight DESC`,
-		`["`+modelName+`"]`)
+		modelsJSON)
 	if err != nil {
 		return nil, err
 	}
