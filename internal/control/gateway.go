@@ -502,8 +502,17 @@ func marketplaceBillingDetailJSON(model shared.MarketplaceModel, charge marketpl
 
 func (s *Server) marketplaceEffectiveUserPolicy(ctx context.Context, user shared.MarketplaceUser) (shared.MarketplaceUserGroup, shared.MarketplaceRateGroup) {
 	var base shared.MarketplaceUserGroup
-	if strings.TrimSpace(user.GroupID) != "" {
-		if group, err := s.store.GetMarketplaceUserGroup(ctx, user.GroupID); err == nil {
+	groupID := strings.TrimSpace(user.GroupID)
+	if groupID == "" {
+		groupID = "default"
+	}
+	if groupID != "" {
+		if group, err := s.store.GetMarketplaceUserGroup(ctx, groupID); err == nil && group.Enabled {
+			base = group
+		}
+	}
+	if base.ID == "" && !strings.EqualFold(groupID, "default") {
+		if group, err := s.store.GetMarketplaceUserGroup(ctx, "default"); err == nil && group.Enabled {
 			base = group
 		}
 	}
@@ -512,7 +521,7 @@ func (s *Server) marketplaceEffectiveUserPolicy(ctx context.Context, user shared
 		if strings.TrimSpace(id) == "" || strings.EqualFold(strings.TrimSpace(id), strings.TrimSpace(user.GroupID)) {
 			continue
 		}
-		if group, err := s.store.GetMarketplaceUserGroup(ctx, id); err == nil {
+		if group, err := s.store.GetMarketplaceUserGroup(ctx, id); err == nil && group.Enabled {
 			modelGroups = append(modelGroups, group)
 		}
 	}

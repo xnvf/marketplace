@@ -3281,11 +3281,9 @@ func marketplaceUserCatalogModels(models []shared.MarketplaceModel, key shared.M
 }
 
 func mergeMarketplaceUserGroups(base shared.MarketplaceUserGroup, groups []shared.MarketplaceUserGroup) shared.MarketplaceUserGroup {
-	merged := base
-	if merged.ID == "" && len(groups) > 0 {
-		merged.ID = groups[0].ID
-		merged.Name = groups[0].Name
-		merged.Enabled = groups[0].Enabled
+	merged := shared.MarketplaceUserGroup{}
+	if base.ID != "" && base.Enabled {
+		merged = base
 	}
 	if merged.PriceRatio <= 0 {
 		merged.PriceRatio = 1
