@@ -6493,7 +6493,11 @@ func (s *Store) DeleteMarketplaceModel(ctx context.Context, id string) error {
 	if err := cleanupMarketplaceModelReferencesTx(ctx, tx, []shared.MarketplaceModel{model}, removedRefs); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_models WHERE id=$1`, id); err != nil {
+	res, err := tx.ExecContext(ctx, `DELETE FROM marketplace_models WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
 		return err
 	}
 	if err := syncMarketplaceAbilitiesTx(ctx, tx); err != nil {
@@ -7716,7 +7720,11 @@ func (s *Store) DeleteMarketplaceChannel(ctx context.Context, id string) error {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_channels WHERE id=$1`, id); err != nil {
+	res, err := tx.ExecContext(ctx, `DELETE FROM marketplace_channels WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
 		return err
 	}
 	if err := syncMarketplaceAbilitiesTx(ctx, tx); err != nil {

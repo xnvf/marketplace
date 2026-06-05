@@ -50,7 +50,7 @@ Audit checklist for every route:
 | `/api/marketplace/auth/password` | Marketplace session | PUT | old password check, password validation, bcrypt write | 已审计 |
 | `/api/marketplace/public-settings` | Public | GET | public payload only, no payment/routing setting leak | 已审计 |
 | `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation, commercial values, policy read fail-closed | 已审计 |
-| `/api/marketplace/models/` | Session, admin writes | DELETE | user cannot delete, cleanup refs | 待审计 |
+| `/api/marketplace/models/` | Admin | DELETE | user cannot delete, cleanup refs, rows affected | 已审计 |
 | `/api/marketplace/models/export` | Admin | GET/POST | export no secrets/internal-only data | 待审计 |
 | `/api/marketplace/models/import` | Admin | POST | duplicate/race, malformed import, commercial values | 部分审计 |
 | `/api/marketplace/models/mapping-test` | Admin | POST | mapping resolution correctness | 待审计 |
@@ -77,7 +77,7 @@ Audit checklist for every route:
 | `/api/marketplace/stats/revenue` | Admin | GET | admin-only revenue, date filters | 待审计 |
 | `/api/marketplace/playground/run` | Marketplace session | POST | user model permission, billing bypass, request body redaction | 待审计 |
 | `/api/marketplace/channels` | Admin | GET/POST | secret redaction, create models, duplicate/race | 待审计 |
-| `/api/marketplace/channels/` | Admin | PUT/DELETE/POST copy | secret preservation, model cleanup, copy no secrets | 待审计 |
+| `/api/marketplace/channels/` | Admin | PUT/DELETE/POST copy | secret preservation, orphan model cleanup, copy no secrets, rows affected | 部分审计 |
 | `/api/marketplace/channels/export` | Admin | GET/POST | export no secrets/internal IDs | 待审计 |
 | `/api/marketplace/channels/import` | Admin | POST | malformed import, duplicate, secret handling | 待审计 |
 | `/api/marketplace/channels/batch` | Admin | POST | all IDs affected, enabled-only patch | 待审计 |
