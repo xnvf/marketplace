@@ -66,7 +66,7 @@ Audit checklist for every route:
 | `/api/marketplace/system-options` | Admin | GET/PUT/PATCH | option key allowlist, types, no unsafe defaults | 已审计 |
 | `/api/marketplace/system-options/` | Admin | GET/PUT/PATCH | option key path handling | 已审计 |
 | `/api/marketplace/system-settings` | Admin | GET/PUT | public/private setting separation | 待审计 |
-| `/api/marketplace/registration` | Admin | GET/PUT | invite-required logic, defaults, settings read fail-closed | 部分审计 |
+| `/api/marketplace/registration` | Admin | GET/PUT | invite-required logic, defaults, settings read fail-closed, default balance validation | 已审计 |
 | `/api/marketplace/invites` | Admin | GET/POST | duplicate invite, max uses, expiry, create starts unused | 已审计 |
 | `/api/marketplace/invites/` | Admin | DELETE | id validation, rows affected | 已审计 |
 | `/api/marketplace/users` | Admin | GET/POST | duplicate username, group refs, initial balance transaction | 部分审计 |

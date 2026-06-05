@@ -7900,10 +7900,26 @@ func (s *Store) GetMarketplaceRegistrationSettings(ctx context.Context) (shared.
 	if err != nil {
 		return settings, fmt.Errorf("marketplace registration setting marketplace_default_group_id: %w", err)
 	}
+	if err := validateMarketplaceRegistrationSettings(settings); err != nil {
+		return settings, err
+	}
 	return settings, nil
 }
 
+func validateMarketplaceRegistrationSettings(settings shared.MarketplaceRegistrationSettings) error {
+	if math.IsNaN(settings.DefaultBalance) || math.IsInf(settings.DefaultBalance, 0) {
+		return fmt.Errorf("注册默认余额必须是有效数字")
+	}
+	if settings.DefaultBalance < 0 {
+		return fmt.Errorf("注册默认余额不能为负")
+	}
+	return nil
+}
+
 func (s *Store) PutMarketplaceRegistrationSettings(ctx context.Context, settings shared.MarketplaceRegistrationSettings) error {
+	if err := validateMarketplaceRegistrationSettings(settings); err != nil {
+		return err
+	}
 	values := map[string]string{
 		"marketplace_register_enabled": strconv.FormatBool(settings.RegisterEnabled),
 		"marketplace_invite_required":  strconv.FormatBool(settings.InviteRequired),
