@@ -207,6 +207,29 @@ func TestMarketplaceLimitValidationRejectsNegativeValues(t *testing.T) {
 	}
 }
 
+func TestMarketplaceStringListJSONFromPayloadRejectsNonArrayJSON(t *testing.T) {
+	if _, _, err := marketplaceStringListJSONFromPayload(nil, `{"model":"gpt"}`, "模型权限"); err == nil {
+		t.Fatalf("object JSON should not be accepted as a string-list field")
+	}
+	if _, _, err := marketplaceStringListJSONFromPayload(nil, `"gpt-4o"`, "模型权限"); err == nil {
+		t.Fatalf("string JSON should not be accepted as a string-list field")
+	}
+	values, raw, err := marketplaceStringListJSONFromPayload(nil, `[" gpt-4o ","gpt-4o",""]`, "模型权限")
+	if err != nil {
+		t.Fatalf("array JSON should be accepted: %v", err)
+	}
+	if len(values) != 1 || values[0] != "gpt-4o" || raw != `["gpt-4o"]` {
+		t.Fatalf("string-list JSON was not normalized: values=%#v raw=%s", values, raw)
+	}
+	values, raw, err = marketplaceStringListJSONFromPayload([]string{" 10.0.0.1 ", "10.0.0.1"}, `{"ignored":true}`, "IP 白名单")
+	if err != nil {
+		t.Fatalf("explicit list should take precedence over raw JSON: %v", err)
+	}
+	if len(values) != 1 || values[0] != "10.0.0.1" || raw != `["10.0.0.1"]` {
+		t.Fatalf("explicit string list was not normalized: values=%#v raw=%s", values, raw)
+	}
+}
+
 func TestMarketplaceRechargeAndRedeemWriteContracts(t *testing.T) {
 	body, err := os.ReadFile("store.go")
 	if err != nil {
