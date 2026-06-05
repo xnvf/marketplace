@@ -506,39 +506,49 @@ func marketplaceBillingDetailJSON(model shared.MarketplaceModel, charge marketpl
 	return string(out)
 }
 
-func (s *Server) marketplaceEffectiveUserPolicy(ctx context.Context, user shared.MarketplaceUser) (shared.MarketplaceUserGroup, shared.MarketplaceRateGroup) {
+func (s *Server) marketplaceEffectiveUserPolicy(ctx context.Context, user shared.MarketplaceUser) (shared.MarketplaceUserGroup, shared.MarketplaceRateGroup, error) {
 	var base shared.MarketplaceUserGroup
 	groupID := strings.TrimSpace(user.GroupID)
 	if groupID == "" {
 		groupID = "default"
 	}
 	if groupID != "" {
-		if group, err := s.store.GetMarketplaceUserGroup(ctx, groupID); err == nil && group.Enabled {
-			base = group
+		group, err := s.store.GetMarketplaceUserGroup(ctx, groupID)
+		if err != nil {
+			return shared.MarketplaceUserGroup{}, shared.MarketplaceRateGroup{}, fmt.Errorf("effective policy user group %q: %w", groupID, err)
 		}
-	}
-	if base.ID == "" && !strings.EqualFold(groupID, "default") {
-		if group, err := s.store.GetMarketplaceUserGroup(ctx, "default"); err == nil && group.Enabled {
-			base = group
+		if !group.Enabled {
+			return shared.MarketplaceUserGroup{}, shared.MarketplaceRateGroup{}, fmt.Errorf("effective policy user group %q disabled", groupID)
 		}
+		base = group
 	}
 	modelGroups := make([]shared.MarketplaceUserGroup, 0, len(user.ModelGroupIDs))
 	for _, id := range user.ModelGroupIDs {
 		if strings.TrimSpace(id) == "" || strings.EqualFold(strings.TrimSpace(id), strings.TrimSpace(user.GroupID)) {
 			continue
 		}
-		if group, err := s.store.GetMarketplaceUserGroup(ctx, id); err == nil && group.Enabled {
-			modelGroups = append(modelGroups, group)
+		group, err := s.store.GetMarketplaceUserGroup(ctx, id)
+		if err != nil {
+			return shared.MarketplaceUserGroup{}, shared.MarketplaceRateGroup{}, fmt.Errorf("effective policy model group %q: %w", id, err)
 		}
+		if !group.Enabled {
+			return shared.MarketplaceUserGroup{}, shared.MarketplaceRateGroup{}, fmt.Errorf("effective policy model group %q disabled", id)
+		}
+		modelGroups = append(modelGroups, group)
 	}
 	effective := mergeMarketplaceUserGroups(base, modelGroups)
 	var rateGroup shared.MarketplaceRateGroup
 	if strings.TrimSpace(user.RateGroupID) != "" {
-		if group, err := s.store.GetMarketplaceRateGroup(ctx, user.RateGroupID); err == nil && group.Enabled {
-			rateGroup = group
+		group, err := s.store.GetMarketplaceRateGroup(ctx, user.RateGroupID)
+		if err != nil {
+			return shared.MarketplaceUserGroup{}, shared.MarketplaceRateGroup{}, fmt.Errorf("effective policy rate group %q: %w", user.RateGroupID, err)
 		}
+		if !group.Enabled {
+			return shared.MarketplaceUserGroup{}, shared.MarketplaceRateGroup{}, fmt.Errorf("effective policy rate group %q disabled", user.RateGroupID)
+		}
+		rateGroup = group
 	}
-	return effective, rateGroup
+	return effective, rateGroup, nil
 }
 
 func openAIModelFromMultipart(contentType string, data []byte) string {
@@ -1224,7 +1234,11 @@ func (s *Server) handleMarketplaceOpenAIModels(w http.ResponseWriter, r *http.Re
 		writeOpenAIError(w, http.StatusForbidden, err.Error(), "invalid_request_error")
 		return
 	}
-	userGroup, _ = s.marketplaceEffectiveUserPolicy(r.Context(), user)
+	userGroup, _, policyErr := s.marketplaceEffectiveUserPolicy(r.Context(), user)
+	if policyErr != nil {
+		writeOpenAIError(w, http.StatusBadGateway, policyErr.Error(), "api_error")
+		return
+	}
 	models, err := s.store.ListMarketplaceModels(r.Context())
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
@@ -1292,7 +1306,11 @@ func (s *Server) handleMarketplaceOpenAIModelDetail(w http.ResponseWriter, r *ht
 		writeOpenAIError(w, http.StatusForbidden, err.Error(), "invalid_request_error")
 		return
 	}
-	userGroup, _ = s.marketplaceEffectiveUserPolicy(r.Context(), user)
+	userGroup, _, policyErr := s.marketplaceEffectiveUserPolicy(r.Context(), user)
+	if policyErr != nil {
+		writeOpenAIError(w, http.StatusBadGateway, policyErr.Error(), "api_error")
+		return
+	}
 	models, err := s.store.ListMarketplaceModels(r.Context())
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
@@ -1575,7 +1593,12 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		writeOpenAIError(w, http.StatusForbidden, err.Error(), "invalid_request_error")
 		return
 	}
-	userGroup, userRateGroup := s.marketplaceEffectiveUserPolicy(r.Context(), user)
+	userGroup, userRateGroup, policyErr := s.marketplaceEffectiveUserPolicy(r.Context(), user)
+	if policyErr != nil {
+		logRequest(http.StatusBadGateway, policyErr.Error())
+		writeOpenAIError(w, http.StatusBadGateway, policyErr.Error(), "api_error")
+		return
+	}
 	if userGroup.ID != "" {
 		logUserGroupID = userGroup.ID
 		logUserGroupName = userGroup.Name

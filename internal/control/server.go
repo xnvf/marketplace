@@ -4903,8 +4903,15 @@ func (s *Server) handleMarketplaceModels(w http.ResponseWriter, r *http.Request)
 		ss := r.Context().Value(mktSessionKey).(marketplaceSession)
 		if !ss.IsAdmin {
 			var userGroup shared.MarketplaceUserGroup
-			if user, userErr := s.store.GetMarketplaceUser(r.Context(), ss.UserID); userErr == nil {
-				userGroup, _ = s.marketplaceEffectiveUserPolicy(r.Context(), user)
+			user, userErr := s.store.GetMarketplaceUser(r.Context(), ss.UserID)
+			if userErr != nil {
+				writeErr(w, http.StatusInternalServerError, userErr.Error())
+				return
+			}
+			userGroup, _, policyErr := s.marketplaceEffectiveUserPolicy(r.Context(), user)
+			if policyErr != nil {
+				writeErr(w, http.StatusInternalServerError, policyErr.Error())
+				return
 			}
 			channels, err := s.store.ListMarketplaceChannels(r.Context())
 			if err != nil {
@@ -5923,18 +5930,27 @@ func (s *Server) handleMarketplaceStats(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if !ses.IsAdmin {
-		if user, userErr := s.store.GetMarketplaceUser(r.Context(), ses.UserID); userErr == nil {
-			s.filterMarketplaceStatsByUserPolicy(r.Context(), stats, user)
+		user, userErr := s.store.GetMarketplaceUser(r.Context(), ses.UserID)
+		if userErr != nil {
+			writeErr(w, http.StatusInternalServerError, userErr.Error())
+			return
+		}
+		if err := s.filterMarketplaceStatsByUserPolicy(r.Context(), stats, user); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
 		}
 	}
 	writeJSON(w, stats)
 }
 
-func (s *Server) filterMarketplaceStatsByUserPolicy(ctx context.Context, stats map[string]any, user shared.MarketplaceUser) {
-	group, _ := s.marketplaceEffectiveUserPolicy(ctx, user)
+func (s *Server) filterMarketplaceStatsByUserPolicy(ctx context.Context, stats map[string]any, user shared.MarketplaceUser) error {
+	group, _, policyErr := s.marketplaceEffectiveUserPolicy(ctx, user)
+	if policyErr != nil {
+		return policyErr
+	}
 	rows, ok := stats["model_health"].([]map[string]any)
 	if !ok {
-		return
+		return nil
 	}
 	filtered := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
@@ -5957,6 +5973,7 @@ func (s *Server) filterMarketplaceStatsByUserPolicy(ctx context.Context, stats m
 		filtered = append(filtered, sanitized)
 	}
 	stats["model_health"] = filtered
+	return nil
 }
 
 func (s *Server) handleMarketplaceRevenueStats(w http.ResponseWriter, r *http.Request) {

@@ -31,16 +31,16 @@ Audit checklist for every route:
 | `/debug/pprof/profile` | Debug | GET | production exposure, CPU load | 已移除 |
 | `/debug/pprof/symbol` | Debug | GET/POST | production exposure | 已移除 |
 | `/debug/pprof/trace` | Debug | GET | production exposure, CPU/load | 已移除 |
-| `/v1/models` | Marketplace API key | GET/OPTIONS | key auth, user/model group visibility, mapping aliases | 已审计 |
-| `/v1/models/` | Marketplace API key | GET/OPTIONS | model detail visibility, mapping aliases | 已审计 |
-| `/v1/chat/completions` | Marketplace API key | POST/OPTIONS | routing, quota, billing, streaming settlement | 待审计 |
-| `/v1/completions` | Marketplace API key | POST/OPTIONS | routing, quota, billing, legacy payloads | 待审计 |
-| `/v1/embeddings` | Marketplace API key | POST/OPTIONS | modality, token estimate, billing | 待审计 |
-| `/v1/responses` | Marketplace API key | POST/OPTIONS | OpenAI compatibility, reasoning params, billing | 待审计 |
-| `/v1/images/` | Marketplace API key | POST/OPTIONS | image modality, non-token billing | 待审计 |
-| `/v1/audio/` | Marketplace API key | POST/OPTIONS | audio modality, upload/body limit | 待审计 |
-| `/v1/rerank` | Marketplace API key | POST/OPTIONS | rerank modality, billing | 待审计 |
-| `/v1/reranks` | Marketplace API key | POST/OPTIONS | rerank alias compatibility | 待审计 |
+| `/v1/models` | Marketplace API key | GET/OPTIONS | key auth, user/model group visibility, mapping aliases, policy read fail-closed | 已审计 |
+| `/v1/models/` | Marketplace API key | GET/OPTIONS | model detail visibility, mapping aliases, policy read fail-closed | 已审计 |
+| `/v1/chat/completions` | Marketplace API key | POST/OPTIONS | routing, quota, billing, streaming settlement, policy read fail-closed | 部分审计 |
+| `/v1/completions` | Marketplace API key | POST/OPTIONS | routing, quota, billing, legacy payloads, policy read fail-closed | 部分审计 |
+| `/v1/embeddings` | Marketplace API key | POST/OPTIONS | modality, token estimate, billing, policy read fail-closed | 部分审计 |
+| `/v1/responses` | Marketplace API key | POST/OPTIONS | OpenAI compatibility, reasoning params, billing, policy read fail-closed | 部分审计 |
+| `/v1/images/` | Marketplace API key | POST/OPTIONS | image modality, non-token billing, policy read fail-closed | 部分审计 |
+| `/v1/audio/` | Marketplace API key | POST/OPTIONS | audio modality, upload/body limit, policy read fail-closed | 部分审计 |
+| `/v1/rerank` | Marketplace API key | POST/OPTIONS | rerank modality, billing, policy read fail-closed | 部分审计 |
+| `/v1/reranks` | Marketplace API key | POST/OPTIONS | rerank alias compatibility, policy read fail-closed | 部分审计 |
 | `/v1/ws` | Marketplace API key / WS auth setting | GET | WebSocket auth, key expiry/IP allowlist, user state, upgrade limits | 已审计 |
 | `/api/marketplace/auth/login` | Public auth | POST | brute force, session persistence | 待审计 |
 | `/api/marketplace/auth/logout` | Session optional | POST | session cleanup | 待审计 |
@@ -49,7 +49,7 @@ Audit checklist for every route:
 | `/api/marketplace/auth/profile` | Marketplace session | GET/PUT | user-only fields, settings validation, settings read errors | 已审计 |
 | `/api/marketplace/auth/password` | Marketplace session | PUT | password validation, session continuity | 待审计 |
 | `/api/marketplace/public-settings` | Public | GET | no admin-only setting leak | 待审计 |
-| `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation, commercial values | 已审计 |
+| `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation, commercial values, policy read fail-closed | 已审计 |
 | `/api/marketplace/models/` | Session, admin writes | DELETE | user cannot delete, cleanup refs | 待审计 |
 | `/api/marketplace/models/export` | Admin | GET/POST | export no secrets/internal-only data | 待审计 |
 | `/api/marketplace/models/import` | Admin | POST | duplicate/race, malformed import, commercial values | 部分审计 |
@@ -203,3 +203,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-12 | User update/delete writes | 修复: require rows affected for admin user update/delete so missing users do not return false success |
 | 2026-06-05 pass-13 | Rate groups and quotas | 修复: reject negative rate ratios and quota token limits; centralize rate-group default normalization |
 | 2026-06-05 pass-14 | WebSocket auth | 修复: when websocket auth is enabled, validate key expiry/IP allowlist and owning user state before upgrade handling |
+| 2026-06-05 pass-15 | Effective user policy reads | 修复: return and handle policy read errors so model catalog, gateway proxy, and stats fail closed instead of using an empty policy |
