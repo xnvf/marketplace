@@ -1074,6 +1074,37 @@ func TestMarketplaceSystemOptionsHandleRegistrationSettingsReadErrorsContract(t 
 	}
 }
 
+func TestMarketplaceModelVisibilityHandlersDoNotIgnoreRouteSourceErrorsContract(t *testing.T) {
+	serverBody, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gatewayBody, err := os.ReadFile("gateway.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverSrc := string(serverBody)
+	gatewaySrc := string(gatewayBody)
+	for _, forbidden := range []string{
+		"channels, _ := s.store.ListMarketplaceChannels(r.Context())",
+		"providers, _ := s.store.ListMarketplaceProviders(r.Context())",
+	} {
+		if strings.Contains(serverSrc, forbidden) || strings.Contains(gatewaySrc, forbidden) {
+			t.Fatalf("model visibility handlers must not ignore route source errors: %s", forbidden)
+		}
+	}
+	for _, token := range []string{
+		"channels, err := s.store.ListMarketplaceChannels(r.Context())",
+		"providers, err := s.store.ListMarketplaceProviders(r.Context())",
+		"writeOpenAIError(w, http.StatusBadGateway, err.Error(), \"api_error\")",
+		"writeErr(w, http.StatusInternalServerError, err.Error())",
+	} {
+		if !strings.Contains(serverSrc, token) && !strings.Contains(gatewaySrc, token) {
+			t.Fatalf("model visibility route-source error handling missing %s", token)
+		}
+	}
+}
+
 func TestMarketplaceRechargeCommercialContracts(t *testing.T) {
 	plan := normalizeMarketplaceRechargePlan(shared.MarketplaceRechargePlan{Name: " Pro ", Amount: 100, BonusAmount: 20, Price: 99, Enabled: true})
 	if plan.Name != "Pro" || plan.CreditAmount != 120 || plan.Status != "enabled" {
