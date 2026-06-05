@@ -67,7 +67,7 @@ Audit checklist for every route:
 | `/api/marketplace/system-options/` | Admin | GET/PUT/PATCH | option key path handling | 已审计 |
 | `/api/marketplace/system-settings` | Admin | GET/PUT | public/private setting separation | 待审计 |
 | `/api/marketplace/registration` | Admin | GET/PUT | invite-required logic, defaults | 待审计 |
-| `/api/marketplace/invites` | Admin | GET/POST | duplicate invite, max uses, expiry | 待审计 |
+| `/api/marketplace/invites` | Admin | GET/POST | duplicate invite, max uses, expiry, create starts unused | 已审计 |
 | `/api/marketplace/invites/` | Admin | DELETE | id validation, rows affected | 待审计 |
 | `/api/marketplace/users` | Admin | GET/POST | duplicate username, group refs, initial balance transaction | 待审计 |
 | `/api/marketplace/users/` | Admin | PUT/DELETE plus subroutes | update refs, last admin guard, cleanup | 待审计 |
@@ -96,7 +96,7 @@ Audit checklist for every route:
 | `/api/marketplace/recharge/orders` | Marketplace session | GET/POST | owner scope, pending idempotency | 待审计 |
 | `/api/marketplace/recharge/orders/` | Marketplace session/admin | POST confirm | owner/admin scope, idempotent payment | 待审计 |
 | `/api/marketplace/recharge/callback` | External callback | POST | signature/auth, idempotent payment, replay | 已审计 |
-| `/api/marketplace/redeem-codes` | Session, admin for POST | GET/POST | normal user redeem only, admin create validation | 已审计 |
+| `/api/marketplace/redeem-codes` | Session, admin for POST | GET/POST | normal user redeem only, admin create validation, create starts unused | 已审计 |
 | `/api/integrations/cqyd/publish` | Integration | POST | service key auth, secret handling | 已审计 |
 | `/api/integrations/cqyd/published` | Integration | GET | auth, no private leak | 待审计 |
 | `/api/integrations/cqyd/unpublish` | Integration | POST | auth, cleanup | 待审计 |
@@ -199,3 +199,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-8 | Auth profile settings | 修复: return 500 on profile settings read failure instead of silently returning empty settings |
 | 2026-06-05 pass-9 | Marketplace key create/update | 修复: validate model/IP allowlist raw JSON as string arrays and normalize before storing |
 | 2026-06-05 pass-10 | Usage/request logs and bills scope | 修复: enforce GET-only on bills; verified normal user log/usage queries force session user scope |
+| 2026-06-05 pass-11 | Invite/redeem code creation | 修复: ignore client-supplied used_count so new invite/redeem codes always start unused |

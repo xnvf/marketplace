@@ -5350,6 +5350,7 @@ func normalizeMarketplaceStoreRedeemCode(code shared.MarketplaceRedeemCode) shar
 	if code.MaxUses <= 0 {
 		code.MaxUses = 1
 	}
+	code.UsedCount = 0
 	code.Status = strings.ToLower(strings.TrimSpace(code.Status))
 	if code.Status == "" {
 		if code.Enabled {
@@ -5360,6 +5361,21 @@ func normalizeMarketplaceStoreRedeemCode(code shared.MarketplaceRedeemCode) shar
 	}
 	code.Enabled = code.Status != "disabled"
 	return code
+}
+
+func normalizeMarketplaceStoreInviteCode(invite shared.MarketplaceInviteCode) shared.MarketplaceInviteCode {
+	invite.Code = strings.TrimSpace(invite.Code)
+	if invite.Code == "" {
+		invite.Code = strings.ToUpper(randomToken()[:10])
+	}
+	if invite.MaxUses <= 0 {
+		invite.MaxUses = 1
+	}
+	invite.UsedCount = 0
+	if !invite.Enabled {
+		invite.Enabled = true
+	}
+	return invite
 }
 
 func (s *Store) CreateMarketplaceRedeemCode(ctx context.Context, code shared.MarketplaceRedeemCode) (shared.MarketplaceRedeemCode, error) {
@@ -7939,18 +7955,9 @@ func (s *Store) PutMarketplaceSystemSettings(ctx context.Context, settings share
 }
 
 func (s *Store) CreateMarketplaceInviteCode(ctx context.Context, invite shared.MarketplaceInviteCode) (shared.MarketplaceInviteCode, error) {
+	invite = normalizeMarketplaceStoreInviteCode(invite)
 	if invite.ID == "" {
 		invite.ID = "mkti-" + randomToken()[:12]
-	}
-	invite.Code = strings.TrimSpace(invite.Code)
-	if invite.Code == "" {
-		invite.Code = strings.ToUpper(randomToken()[:10])
-	}
-	if invite.MaxUses <= 0 {
-		invite.MaxUses = 1
-	}
-	if !invite.Enabled {
-		invite.Enabled = true
 	}
 	invite.CreatedAt = time.Now().UTC()
 	var expiresAt any
