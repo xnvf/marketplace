@@ -2,6 +2,7 @@ package serverdb
 
 import (
 	"context"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -29,6 +30,18 @@ func TestMarketplaceRegistrationStoreMethodContract(t *testing.T) {
 	var register func(*Store, context.Context, string, string, string, shared.MarketplaceRegistrationSettings, string) (shared.MarketplaceUser, error) = (*Store).RegisterMarketplaceUser
 	if getSettings == nil || putSettings == nil || createInvite == nil || useInvite == nil || deleteInvite == nil || register == nil {
 		t.Fatalf("registration store contract missing")
+	}
+}
+
+func TestMarketplaceRegistrationSettingsValidationRejectsInvalidDefaultBalance(t *testing.T) {
+	for _, balance := range []float64{-0.01, math.NaN(), math.Inf(1)} {
+		err := validateMarketplaceRegistrationSettings(shared.MarketplaceRegistrationSettings{RegisterEnabled: true, DefaultBalance: balance})
+		if err == nil {
+			t.Fatalf("invalid default balance accepted: %v", balance)
+		}
+	}
+	if err := validateMarketplaceRegistrationSettings(shared.MarketplaceRegistrationSettings{RegisterEnabled: true, DefaultBalance: 10}); err != nil {
+		t.Fatalf("valid registration settings rejected: %v", err)
 	}
 }
 
