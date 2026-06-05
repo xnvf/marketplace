@@ -1,6 +1,7 @@
 package control
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +40,25 @@ func TestNormalizeMarketplaceChannelPayloadRejectsPrivateBaseURL(t *testing.T) {
 	_, err := normalizeMarketplaceChannelPayload(sharedMarketplaceChannelForSecurityTest("http://127.0.0.1:11434"), true)
 	if err == nil || !strings.Contains(err.Error(), "not allowed") {
 		t.Fatalf("expected private base_url rejection, got %v", err)
+	}
+}
+
+func TestMarketplaceCQYDPublishValidatesGatewayURLContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Server) handleMarketplaceCQYDPublish(")
+	if start < 0 {
+		t.Fatalf("handleMarketplaceCQYDPublish missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	if !strings.Contains(fn, "validateMarketplaceUpstreamBaseURL(req.CQYDGatewayURL)") {
+		t.Fatalf("cqyd publish must validate gateway url before storing provider/channel upstream")
 	}
 }
 
