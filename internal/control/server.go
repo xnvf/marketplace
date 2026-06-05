@@ -4553,15 +4553,18 @@ func marketplaceSessionTokenHash(token string) string {
 	return fmt.Sprintf("%x", sum[:])
 }
 
-func (s *Server) mktSetSession(w http.ResponseWriter, r *http.Request, userID, username string, isAdmin bool) {
+func (s *Server) mktSetSession(w http.ResponseWriter, r *http.Request, userID, username string, isAdmin bool) error {
 	token := s.mktSessionToken()
 	expires := time.Now().Add(12 * time.Hour)
 	ss := marketplaceSession{UserID: userID, Username: username, IsAdmin: isAdmin, Expires: expires}
-	_ = s.store.CreateMarketplaceSession(context.Background(), serverdb.MarketplaceSession{TokenHash: marketplaceSessionTokenHash(token), UserID: userID, Username: username, IsAdmin: isAdmin, ExpiresAt: expires})
+	if err := s.store.CreateMarketplaceSession(r.Context(), serverdb.MarketplaceSession{TokenHash: marketplaceSessionTokenHash(token), UserID: userID, Username: username, IsAdmin: isAdmin, ExpiresAt: expires}); err != nil {
+		return err
+	}
 	mktSessions.Lock()
 	mktSessions.m[token] = ss
 	mktSessions.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: "mkt_session", Value: token, Path: "/", HttpOnly: true, Secure: requestIsHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: 43200})
+	return nil
 }
 
 func (s *Server) mktGetSession(r *http.Request) (marketplaceSession, bool) {
@@ -4679,7 +4682,10 @@ func (s *Server) handleMarketplaceLogin(w http.ResponseWriter, r *http.Request) 
 		writeErr(w, http.StatusUnauthorized, "用户名或密码错误")
 		return
 	}
-	s.mktSetSession(w, r, u.ID, u.Username, u.IsAdmin)
+	if err := s.mktSetSession(w, r, u.ID, u.Username, u.IsAdmin); err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to create session")
+		return
+	}
 	writeJSON(w, marketplaceUserSessionPayload(u, true))
 }
 
@@ -4735,7 +4741,10 @@ func (s *Server) handleMarketplaceRegister(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.mktSetSession(w, r, u.ID, u.Username, u.IsAdmin)
+	if err := s.mktSetSession(w, r, u.ID, u.Username, u.IsAdmin); err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to create session")
+		return
+	}
 	writeJSON(w, marketplaceUserSessionPayload(u, true))
 }
 
