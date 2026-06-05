@@ -49,13 +49,13 @@ Audit checklist for every route:
 | `/api/marketplace/auth/profile` | Marketplace session | GET/PUT | user-only fields, settings validation | 待审计 |
 | `/api/marketplace/auth/password` | Marketplace session | PUT | password validation, session continuity | 待审计 |
 | `/api/marketplace/public-settings` | Public | GET | no admin-only setting leak | 待审计 |
-| `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation | 已审计 |
+| `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation, commercial values | 已审计 |
 | `/api/marketplace/models/` | Session, admin writes | DELETE | user cannot delete, cleanup refs | 待审计 |
 | `/api/marketplace/models/export` | Admin | GET/POST | export no secrets/internal-only data | 待审计 |
-| `/api/marketplace/models/import` | Admin | POST | duplicate/race, malformed import | 待审计 |
+| `/api/marketplace/models/import` | Admin | POST | duplicate/race, malformed import, commercial values | 部分审计 |
 | `/api/marketplace/models/mapping-test` | Admin | POST | mapping resolution correctness | 待审计 |
-| `/api/marketplace/models/batch` | Admin | POST | all-or-none, rows affected | 待审计 |
-| `/api/marketplace/models/update` | Admin | POST | update identity, duplicate prevention | 待审计 |
+| `/api/marketplace/models/batch` | Admin | POST | all-or-none, rows affected, commercial values | 部分审计 |
+| `/api/marketplace/models/update` | Admin | POST | update identity, duplicate prevention, commercial values | 部分审计 |
 | `/api/marketplace/keys` | Marketplace session | GET/POST | owner scoping, one-time secret, atomic create | 待审计 |
 | `/api/marketplace/keys/` | Marketplace session/admin | GET/PUT/DELETE | owner scoping, reveal, rate-window cleanup | 待审计 |
 | `/api/marketplace/usage` | Marketplace session | GET | user/admin filtering, no cross-user leak | 待审计 |
@@ -195,3 +195,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-4 | System options registration sync | 修复: handle registration settings read failures before writing mirrored settings |
 | 2026-06-05 pass-5 | Model visibility and route-source reads | 修复: return errors when channel/provider/settings reads fail instead of computing with empty sources |
 | 2026-06-05 pass-6 | Provider create/update | 修复: validate provider base URL and preserve stored API key when edit omits/empties secret |
+| 2026-06-05 pass-7 | Model asset writes and import/batch update | 修复: reject negative or non-finite pricing/cost values across model create/import/update/batch and CQYD publish upsert path |

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -5693,6 +5694,64 @@ func prepareMarketplaceModelForStore(m shared.MarketplaceModel) shared.Marketpla
 	return m
 }
 
+func validateMarketplaceModelCommercialValues(m shared.MarketplaceModel) error {
+	values := []struct {
+		name  string
+		value float64
+	}{
+		{name: "基础价格", value: m.PricePer1K},
+		{name: "输入价格", value: m.InputPricePer1K},
+		{name: "缓存写入价格", value: m.CacheWritePricePer1K},
+		{name: "缓存读取价格", value: m.CacheReadPricePer1K},
+		{name: "输出价格", value: m.OutputPricePer1K},
+		{name: "输入成本", value: m.InputCostPer1K},
+		{name: "缓存写入成本", value: m.CacheWriteCostPer1K},
+		{name: "缓存读取成本", value: m.CacheReadCostPer1K},
+		{name: "输出成本", value: m.OutputCostPer1K},
+		{name: "非 token 售价", value: m.UnitPrice},
+		{name: "非 token 成本", value: m.UnitCost},
+	}
+	for _, item := range values {
+		if math.IsNaN(item.value) || math.IsInf(item.value, 0) {
+			return fmt.Errorf("模型%s必须是有效数字", item.name)
+		}
+		if item.value < 0 {
+			return fmt.Errorf("模型%s不能为负", item.name)
+		}
+	}
+	return nil
+}
+
+func validateMarketplaceModelBatchCommercialValues(patch shared.MarketplaceModelBatchUpdate) error {
+	values := []struct {
+		name  string
+		value *float64
+	}{
+		{name: "输入价格", value: patch.InputPricePer1K},
+		{name: "缓存写入价格", value: patch.CacheWritePricePer1K},
+		{name: "缓存读取价格", value: patch.CacheReadPricePer1K},
+		{name: "输出价格", value: patch.OutputPricePer1K},
+		{name: "输入成本", value: patch.InputCostPer1K},
+		{name: "缓存写入成本", value: patch.CacheWriteCostPer1K},
+		{name: "缓存读取成本", value: patch.CacheReadCostPer1K},
+		{name: "输出成本", value: patch.OutputCostPer1K},
+		{name: "非 token 售价", value: patch.UnitPrice},
+		{name: "非 token 成本", value: patch.UnitCost},
+	}
+	for _, item := range values {
+		if item.value == nil {
+			continue
+		}
+		if math.IsNaN(*item.value) || math.IsInf(*item.value, 0) {
+			return fmt.Errorf("模型%s必须是有效数字", item.name)
+		}
+		if *item.value < 0 {
+			return fmt.Errorf("模型%s不能为负", item.name)
+		}
+	}
+	return nil
+}
+
 func normalizeMarketplaceStoreVisibility(scope string) string {
 	switch strings.ToLower(strings.TrimSpace(scope)) {
 	case "private", "owner":
@@ -6008,6 +6067,9 @@ func (s *Store) ListMarketplaceModels(ctx context.Context) ([]shared.Marketplace
 func (s *Store) CreateMarketplaceModel(ctx context.Context, m shared.MarketplaceModel) (shared.MarketplaceModel, error) {
 	m.ID = "mktm-" + randomToken()[:12]
 	m = prepareMarketplaceModelForStore(m)
+	if err := validateMarketplaceModelCommercialValues(m); err != nil {
+		return m, err
+	}
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {
 		return m, err
@@ -6061,6 +6123,9 @@ func (s *Store) UpsertMarketplaceModels(ctx context.Context, models []shared.Mar
 			m.Type = "LLM"
 		}
 		m = prepareMarketplaceModelForStore(m)
+		if err := validateMarketplaceModelCommercialValues(m); err != nil {
+			return out, err
+		}
 		var existingID string
 		err := tx.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 ORDER BY created_at ASC LIMIT 1`, m.Name).Scan(&existingID)
 		if err == sql.ErrNoRows {
@@ -6072,6 +6137,9 @@ func (s *Store) UpsertMarketplaceModels(ctx context.Context, models []shared.Mar
 			}
 			m = mergeMarketplaceImportedModel(existing, m)
 			m.ID = existingID
+			if err := validateMarketplaceModelCommercialValues(m); err != nil {
+				return out, err
+			}
 			res, execErr := tx.ExecContext(ctx, `UPDATE marketplace_models SET display_name=$2,provider_id=$3,rate_group_id=$4,upstream_model_name=$5,aliases_json=$6,capability_tags_json=$7,input_modalities_json=$8,output_modalities_json=$9,visibility_scope=$10,default_params_json=$11,type=$12,context_length=$13,max_output_tokens=$14,supports_vision=$15,supports_function_call=$16,supports_json_mode=$17,supports_stream=$18,price_per_1k=$19,input_price_per_1k=$20,cache_write_price_per_1k=$21,cache_read_price_per_1k=$22,output_price_per_1k=$23,input_cost_per_1k=$24,cache_write_cost_per_1k=$25,cache_read_cost_per_1k=$26,output_cost_per_1k=$27,billing_unit=$28,unit_price=$29,unit_cost=$30,enabled=$31,updated_at=NOW() WHERE id=$1`,
 				existingID, m.DisplayName, m.ProviderID, m.RateGroupID, m.UpstreamModelName, m.AliasesJSON, m.CapabilityTagsJSON, m.InputModalitiesJSON, m.OutputModalitiesJSON, m.VisibilityScope, m.DefaultParamsJSON, m.Type, m.ContextLength, m.MaxOutputTokens, m.SupportsVision, m.SupportsFunctionCall, m.SupportsJSONMode, m.SupportsStream, m.PricePer1K, m.InputPricePer1K, m.CacheWritePricePer1K, m.CacheReadPricePer1K, m.OutputPricePer1K, m.InputCostPer1K, m.CacheWriteCostPer1K, m.CacheReadCostPer1K, m.OutputCostPer1K, m.BillingUnit, m.UnitPrice, m.UnitCost, m.Enabled)
 			err = execErr
@@ -6203,6 +6271,9 @@ func (s *Store) CreateMissingMarketplaceModels(ctx context.Context, models []sha
 		}
 		m.Enabled = true
 		m = prepareMarketplaceModelForStore(m)
+		if err := validateMarketplaceModelCommercialValues(m); err != nil {
+			return out, err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO marketplace_models (`+marketplaceModelInsertColumns()+`) VALUES (`+marketplaceModelInsertValues()+`)`, marketplaceModelExecArgs(m)...); err != nil {
 			return out, err
 		}
@@ -8702,6 +8773,9 @@ func (s *Store) GetMarketplaceBillsForMonth(ctx context.Context, year, month int
 // Additional Model methods
 func (s *Store) UpdateMarketplaceModel(ctx context.Context, m shared.MarketplaceModel) error {
 	m = prepareMarketplaceModelForStore(m)
+	if err := validateMarketplaceModelCommercialValues(m); err != nil {
+		return err
+	}
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -8733,6 +8807,9 @@ func (s *Store) BulkUpdateMarketplaceModelsEnabled(ctx context.Context, ids []st
 }
 
 func (s *Store) BulkUpdateMarketplaceModels(ctx context.Context, ids []string, patch shared.MarketplaceModelBatchUpdate) error {
+	if err := validateMarketplaceModelBatchCommercialValues(patch); err != nil {
+		return err
+	}
 	ids = normalizeMarketplaceStringList(ids)
 	if len(ids) == 0 {
 		return nil
