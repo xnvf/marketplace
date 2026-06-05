@@ -30,6 +30,7 @@ func init() {
 	} else {
 		exe, _ := os.Executable()
 		dir := filepath.Dir(exe)
+		// #nosec G304 -- VERSION is read from the current executable directory, not from user input.
 		if b, err := os.ReadFile(filepath.Join(dir, "VERSION")); err == nil {
 			versionText = strings.TrimSpace(string(b))
 		} else {

@@ -120,12 +120,14 @@ func (m *Manager) HandleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if nextURL == "" || !strings.HasPrefix(nextURL, "/") || strings.HasPrefix(nextURL, "//") {
 		nextURL = m.cfg.DefaultNextURL
 	}
+	if safe := safeLocalRedirectPath(nextURL); safe != "" {
+		nextURL = safe
+	} else {
+		nextURL = m.cfg.DefaultNextURL
+	}
 	if _, ok := m.currentUser(r); ok {
-		safe := safeLocalRedirectPath(nextURL)
-		if safe == "" {
-			safe = m.cfg.DefaultNextURL
-		}
-		http.Redirect(w, r, safe, http.StatusFound)
+		// #nosec G710 -- safeLocalRedirectPath only allows normalized local absolute paths.
+		http.Redirect(w, r, nextURL, http.StatusFound)
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -133,7 +135,7 @@ func (m *Manager) HandleLoginPage(w http.ResponseWriter, r *http.Request) {
 	nextJSON, _ := json.Marshal(nextURL)
 	_ = loginPage.Execute(w, loginPageData{
 		ServiceName: m.cfg.ServiceName,
-		NextURLJS:   template.JS(nextJSON),
+		NextURLJS:   template.JS(nextJSON), // #nosec G203 -- nextJSON is produced by json.Marshal and embedded as a JS string literal.
 	})
 }
 
@@ -166,6 +168,7 @@ func (m *Manager) HandleLoginAPI(w http.ResponseWriter, r *http.Request) {
 		Expires:  expires,
 	}
 	m.mu.Unlock()
+	// #nosec G124 -- Secure is forced in production config or inferred from HTTPS/X-Forwarded-Proto; local HTTP dev must still work.
 	http.SetCookie(w, &http.Cookie{
 		Name:     m.cfg.CookieName,
 		Value:    token,
@@ -193,6 +196,7 @@ func (m *Manager) HandleLogoutAPI(w http.ResponseWriter, r *http.Request) {
 		delete(m.sessions, cookie.Value)
 		m.mu.Unlock()
 	}
+	// #nosec G124 -- Secure is forced in production config or inferred from HTTPS/X-Forwarded-Proto; local HTTP dev must still work.
 	http.SetCookie(w, &http.Cookie{
 		Name:     m.cfg.CookieName,
 		Value:    "",
@@ -224,6 +228,7 @@ func (m *Manager) SetSession(w http.ResponseWriter, r *http.Request, username st
 	token := randomSessionToken()
 	m.sessions[token] = session{Username: username, Expires: time.Now().Add(m.cfg.SessionTTL)}
 	m.mu.Unlock()
+	// #nosec G124 -- Secure is forced in production config or inferred from HTTPS/X-Forwarded-Proto; local HTTP dev must still work.
 	http.SetCookie(w, &http.Cookie{
 		Name:     m.cfg.CookieName,
 		Value:    token,

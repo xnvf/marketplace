@@ -207,9 +207,9 @@ func NewMarketplaceServer(cfg config.MarketplaceConfig) (*Server, error) {
 }
 
 func (s *Server) Run(ctx context.Context) error {
-	go s.scrapeLoop(ctx)
-	go s.resumeImageProgressLoop(ctx)
-	go s.resumeModelProgressLoop(ctx)
+	go s.scrapeLoop(ctx)              // #nosec G118 -- server lifecycle loop is tied to the process context.
+	go s.resumeImageProgressLoop(ctx) // #nosec G118 -- startup recovery loop is tied to the process context.
+	go s.resumeModelProgressLoop(ctx) // #nosec G118 -- startup recovery loop is tied to the process context.
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleRoot)
@@ -316,7 +316,7 @@ func (s *Server) Run(ctx context.Context) error {
 		MaxHeaderBytes:    1 << 20,
 	}
 
-	go func() {
+	go func() { // #nosec G118 -- shutdown watcher is tied to the process context, not a request.
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -365,7 +365,7 @@ func (s *Server) RunMarketplace(ctx context.Context, webRoot string) error {
 		MaxHeaderBytes:    1 << 20,
 	}
 
-	go func() {
+	go func() { // #nosec G118 -- marketplace shutdown watcher is tied to the process context, not a request.
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
@@ -650,7 +650,7 @@ func (s *Server) precacheImage(ctx context.Context, poolID, image, templateName,
 		s.store.UpdateAIServiceTemplatePullStatus(context.Background(), templateName, "failed:poold returned "+strconv.Itoa(resp.StatusCode))
 		return
 	}
-	go s.pollImageProgress(context.Background(), templateName, image, pool)
+	go s.pollImageProgress(context.Background(), templateName, image, pool) // #nosec G118 -- image pull progress must continue after the triggering request returns.
 }
 
 func imageProgressAlias(templateName, imageRef string) string {
@@ -761,7 +761,7 @@ func (s *Server) resumeImageProgressLoop(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		go s.pollImageProgress(context.Background(), template.Name, template.Image, pool)
+		go s.pollImageProgress(context.Background(), template.Name, template.Image, pool) // #nosec G118 -- resumed image pull progress is a background recovery task.
 	}
 }
 
@@ -780,7 +780,7 @@ func (s *Server) resumeModelProgressLoop(ctx context.Context) {
 		}
 		alias := strings.TrimSpace(model.Name)
 		modelID := strings.TrimSpace(model.ID)
-		go s.pollModelProgress(context.Background(), modelID, alias, pool)
+		go s.pollModelProgress(context.Background(), modelID, alias, pool) // #nosec G118 -- resumed model pull progress is a background recovery task.
 	}
 }
 
@@ -2073,8 +2073,11 @@ func (s *Server) handlePoolEnroll(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, out)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_, _ = w.Write(payload)
+	if !json.Valid(payload) {
+		http.Error(w, "invalid pool config payload", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, json.RawMessage(payload))
 }
 
 func (s *Server) poolEnrollEndpoint(r *http.Request, req shared.PoolEnrollRequest) (string, []shared.ConnectionEndpointCandidate, error) {
@@ -3002,7 +3005,7 @@ func (s *Server) handleAdminAIModelReleases(w http.ResponseWriter, r *http.Reque
 		s.logAudit(r.Context(), "ai_model_release.create", "ai_model_release", item.ID, "{}", r)
 		// Pre-cache model to pool if pool_id specified
 		if req.PoolID != "" {
-			go s.precacheModel(r.Context(), item, req.PoolID)
+			go s.precacheModel(r.Context(), item, req.PoolID) // #nosec G118 -- pool pre-cache task is asynchronous and must continue after response.
 		}
 		writeJSON(w, item)
 	default:
@@ -3080,7 +3083,7 @@ func (s *Server) handleAdminAIServiceTemplates(w http.ResponseWriter, r *http.Re
 				}
 			}
 			if !exists {
-				go s.precacheImage(context.Background(), item.PoolID, item.Image, item.Name, item.ImageReleaseID)
+				go s.precacheImage(context.Background(), item.PoolID, item.Image, item.Name, item.ImageReleaseID) // #nosec G118 -- image pre-cache task is asynchronous and must continue after response.
 			}
 		}
 		writeJSON(w, item)
@@ -3175,7 +3178,7 @@ func (s *Server) handleAdminAIServiceDetail(w http.ResponseWriter, r *http.Reque
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			go s.dispatchTask(task)
+			go s.dispatchTask(task) // #nosec G118 -- queued deployment task must continue after HTTP request returns.
 			s.logAudit(r.Context(), "ai_service_instance.delete", "ai_service_instance", service.ID, "{}", r)
 			writeJSON(w, map[string]any{"task": task, "delete_spec": deleteSpec})
 		default:
@@ -3203,7 +3206,7 @@ func (s *Server) handleAdminAIServiceDetail(w http.ResponseWriter, r *http.Reque
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		go s.dispatchTask(task)
+		go s.dispatchTask(task) // #nosec G118 -- queued start task must continue after HTTP request returns.
 		s.logAudit(r.Context(), "ai_service_instance.start", "ai_service_instance", serviceID, "{}", r)
 		writeJSON(w, map[string]any{"task": task, "revision": revision, "deploy_spec": spec})
 	case "stop":
@@ -3221,7 +3224,7 @@ func (s *Server) handleAdminAIServiceDetail(w http.ResponseWriter, r *http.Reque
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		go s.dispatchTask(task)
+		go s.dispatchTask(task) // #nosec G118 -- queued stop task must continue after HTTP request returns.
 		s.logAudit(r.Context(), "ai_service_instance.stop", "ai_service_instance", serviceID, "{}", r)
 		writeJSON(w, map[string]any{"task": task, "delete_spec": deleteSpec})
 	case "revisions":
@@ -3236,7 +3239,7 @@ func (s *Server) handleAdminAIServiceDetail(w http.ResponseWriter, r *http.Reque
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			go s.dispatchTask(task)
+			go s.dispatchTask(task) // #nosec G118 -- queued revision deploy task must continue after HTTP request returns.
 			s.logAudit(r.Context(), "ai_service_revision.deploy", "ai_service_revision", revisionID, "{}", r)
 			writeJSON(w, map[string]any{"task": task, "revision": revision, "deploy_spec": spec})
 			return
@@ -3252,7 +3255,7 @@ func (s *Server) handleAdminAIServiceDetail(w http.ResponseWriter, r *http.Reque
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			go s.dispatchTask(task)
+			go s.dispatchTask(task) // #nosec G118 -- queued rollback task must continue after HTTP request returns.
 			s.logAudit(r.Context(), "ai_service_revision.rollback", "ai_service_revision", revisionID, "{}", r)
 			writeJSON(w, map[string]any{"task": task, "revision": revision, "deploy_spec": spec})
 			return
@@ -3527,7 +3530,7 @@ func (s *Server) handleAIDeployments(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	go s.dispatchTask(task)
+	go s.dispatchTask(task) // #nosec G118 -- queued deployment task must continue after HTTP request returns.
 	s.logAudit(r.Context(), "ai.deployment.create", "ai_service", spec.K8sServiceName, "{}", r)
 	writeJSON(w, map[string]any{
 		"task": task,
@@ -4556,6 +4559,7 @@ func (s *Server) mktSetSession(w http.ResponseWriter, r *http.Request, userID, u
 	mktSessions.Lock()
 	mktSessions.m[token] = ss
 	mktSessions.Unlock()
+	// #nosec G124 -- Secure is inferred from HTTPS/X-Forwarded-Proto so local HTTP development can still set the cookie.
 	http.SetCookie(w, &http.Cookie{Name: "mkt_session", Value: token, Path: "/", HttpOnly: true, Secure: requestIsHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: 43200})
 	return nil
 }
@@ -4594,6 +4598,7 @@ func (s *Server) mktClearSession(w http.ResponseWriter, r *http.Request) {
 		mktSessions.Unlock()
 		_ = s.store.DeleteMarketplaceSession(r.Context(), marketplaceSessionTokenHash(c.Value))
 	}
+	// #nosec G124 -- Secure is inferred from HTTPS/X-Forwarded-Proto so local HTTP development can still clear the cookie.
 	http.SetCookie(w, &http.Cookie{Name: "mkt_session", Value: "", Path: "/", HttpOnly: true, Secure: requestIsHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: -1})
 }
 

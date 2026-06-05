@@ -1154,7 +1154,7 @@ func (s *Server) handleWorkspaceModelImportURL(w http.ResponseWriter, r *http.Re
 	objectPrefix = fmt.Sprintf("models/%s/%s/", item.ID, normalizeName(version, "version"))
 	internalS3Path = fmt.Sprintf("s3://%s/%s", resource.Bucket, objectPrefix)
 	// Store internal S3 path separately, keep source_uri as the original download URL
-	go s.runWorkspaceModelImportURL(item.ID, pool, poolID, name, internalS3Path, req)
+	go s.runWorkspaceModelImportURL(item.ID, pool, poolID, name, internalS3Path, req) // #nosec G118 -- workspace import must continue after the HTTP request returns.
 	s.logAudit(r.Context(), "workspace.ai_model_release.import_url", "ai_model_release", item.ID, "{}", r)
 	writeJSON(w, map[string]any{"model": item, "download_url": downloadURL, "status": "downloading"})
 }
@@ -1611,7 +1611,7 @@ func (s *Server) handleWorkspaceImages(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if !exists {
-				go s.precacheImage(context.Background(), item.PoolID, item.Image, item.Name, item.ImageReleaseID)
+				go s.precacheImage(context.Background(), item.PoolID, item.Image, item.Name, item.ImageReleaseID) // #nosec G118 -- image pre-cache task is asynchronous and must continue after response.
 			}
 		}
 		writeJSON(w, item)
@@ -2147,7 +2147,7 @@ func (s *Server) handleWorkspaceServiceDetail(w http.ResponseWriter, r *http.Req
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			go s.dispatchTask(task)
+			go s.dispatchTask(task) // #nosec G118 -- queued delete task must continue after HTTP request returns.
 			writeJSON(w, map[string]any{"task": task, "delete_spec": deleteSpec})
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -2170,7 +2170,7 @@ func (s *Server) handleWorkspaceServiceDetail(w http.ResponseWriter, r *http.Req
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		go s.dispatchTask(task)
+		go s.dispatchTask(task) // #nosec G118 -- queued start task must continue after HTTP request returns.
 		writeJSON(w, map[string]any{"task": task, "revision": revision, "deploy_spec": spec})
 	case "stop":
 		if r.Method != http.MethodPost {
@@ -2182,7 +2182,7 @@ func (s *Server) handleWorkspaceServiceDetail(w http.ResponseWriter, r *http.Req
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		go s.dispatchTask(task)
+		go s.dispatchTask(task) // #nosec G118 -- queued stop task must continue after HTTP request returns.
 		writeJSON(w, map[string]any{"task": task, "delete_spec": deleteSpec})
 	case "publish-template":
 		if r.Method != http.MethodPost {
@@ -2326,7 +2326,7 @@ func (s *Server) handleWorkspaceServiceDetail(w http.ResponseWriter, r *http.Req
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			go s.dispatchTask(task)
+			go s.dispatchTask(task) // #nosec G118 -- queued revision deploy task must continue after HTTP request returns.
 			writeJSON(w, map[string]any{"task": task, "revision": revision, "deploy_spec": spec})
 			return
 		}
@@ -2341,7 +2341,7 @@ func (s *Server) handleWorkspaceServiceDetail(w http.ResponseWriter, r *http.Req
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			go s.dispatchTask(task)
+			go s.dispatchTask(task) // #nosec G118 -- queued rollback task must continue after HTTP request returns.
 			writeJSON(w, map[string]any{"task": task, "revision": revision, "deploy_spec": spec})
 			return
 		}
