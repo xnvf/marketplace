@@ -112,6 +112,34 @@ func TestMarketplaceSessionCreationErrorsAreHandledContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceRegisterHandlesSettingsReadErrorsContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Server) handleMarketplaceRegister(")
+	if start < 0 {
+		t.Fatalf("handleMarketplaceRegister missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	for _, token := range []string{
+		"settings, err := s.store.GetMarketplaceRegistrationSettings(r.Context())",
+		"writeErr(w, http.StatusInternalServerError, err.Error())",
+		"marketplaceRegistrationAllowed(settings, p.InviteCode)",
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("register settings error handling contract missing %s", token)
+		}
+	}
+	if strings.Contains(fn, "settings, _ := s.store.GetMarketplaceRegistrationSettings") {
+		t.Fatalf("register should not ignore registration settings read errors")
+	}
+}
+
 func TestMarketplaceAuditEventsRequireAdminContract(t *testing.T) {
 	body, err := os.ReadFile("server.go")
 	if err != nil {
