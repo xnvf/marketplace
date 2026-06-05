@@ -47,17 +47,64 @@ ensure_files() {
 }
 
 validate_env() {
-  local admin_password app_image pg_image ch_image
+  local admin_password app_image pg_image ch_image data_dir
   admin_password="$(read_env_value MARKETPLACE_AUTH_PASSWORD)"
   app_image="$(read_env_value MARKETPLACE_IMAGE "${APP_IMAGE_DEFAULT}")"
   pg_image="$(read_env_value MARKETPLACE_POSTGRES_IMAGE "${POSTGRES_IMAGE_DEFAULT}")"
   ch_image="$(read_env_value MARKETPLACE_CLICKHOUSE_IMAGE "${CLICKHOUSE_IMAGE_DEFAULT}")"
+  data_dir="$(read_env_value MARKETPLACE_DATA_DIR /opt/marketplace-data)"
 
   [[ -n "${admin_password}" ]] || die "MARKETPLACE_AUTH_PASSWORD is required in ${ENV_FILE}"
   [[ "${admin_password}" != "replace-with-long-random-admin-password" ]] || die "replace MARKETPLACE_AUTH_PASSWORD with a strong password in ${ENV_FILE}"
   [[ "${app_image}" == ghcr.io/xnvf/marketplace:* ]] || die "MARKETPLACE_IMAGE must use ghcr.io/xnvf/marketplace, got ${app_image}"
   [[ "${pg_image}" == ghcr.io/xnvf/marketplace-postgres:* ]] || die "MARKETPLACE_POSTGRES_IMAGE must use ghcr.io/xnvf/marketplace-postgres, got ${pg_image}"
   [[ "${ch_image}" == ghcr.io/xnvf/marketplace-clickhouse:* ]] || die "MARKETPLACE_CLICKHOUSE_IMAGE must use ghcr.io/xnvf/marketplace-clickhouse, got ${ch_image}"
+  [[ "${data_dir}" = /* ]] || die "MARKETPLACE_DATA_DIR must be an absolute path, got ${data_dir}"
+}
+
+ensure_data_dirs() {
+  local data_dir
+  data_dir="$(read_env_value MARKETPLACE_DATA_DIR /opt/marketplace-data)"
+  log "ensuring persistent data directories under ${data_dir}"
+  mkdir -p \
+    "${data_dir}/postgres" \
+    "${data_dir}/clickhouse" \
+    "${data_dir}/downloads"
+  [[ -w "${data_dir}" ]] || die "MARKETPLACE_DATA_DIR is not writable: ${data_dir}"
+}
+
+check_legacy_named_volumes() {
+  if [[ "${MARKETPLACE_IGNORE_LEGACY_VOLUMES:-}" == "1" ]]; then
+    log "skip legacy named volume check because MARKETPLACE_IGNORE_LEGACY_VOLUMES=1"
+    return 0
+  fi
+
+  local data_dir volume found=()
+  data_dir="$(read_env_value MARKETPLACE_DATA_DIR /opt/marketplace-data)"
+  for volume in \
+    marketplace_postgres_data \
+    marketplace_clickhouse_data \
+    marketplace_marketplace_downloads \
+    marketplace-deploy_postgres_data \
+    marketplace-deploy_clickhouse_data \
+    marketplace-deploy_marketplace_downloads; do
+    if docker volume inspect "${volume}" >/dev/null 2>&1; then
+      found+=("${volume}")
+    fi
+  done
+
+  if (( ${#found[@]} == 0 )); then
+    return 0
+  fi
+  if [[ -f "${data_dir}/postgres/PG_VERSION" ]]; then
+    log "legacy named volumes exist, but ${data_dir}/postgres is already initialized"
+    return 0
+  fi
+
+  printf '[marketplace-deploy] ERROR: legacy Docker named volumes were found:\n' >&2
+  printf '  - %s\n' "${found[@]}" >&2
+  printf '[marketplace-deploy] ERROR: %s/postgres is not initialized. Migrate or back up old data before switching to MARKETPLACE_DATA_DIR, or set MARKETPLACE_IGNORE_LEGACY_VOLUMES=1 for a confirmed fresh install.\n' "${data_dir}" >&2
+  exit 1
 }
 
 login_ghcr() {
@@ -113,6 +160,8 @@ main() {
   docker compose version >/dev/null 2>&1 || die "docker compose plugin is required"
   ensure_files
   validate_env
+  ensure_data_dirs
+  check_legacy_named_volumes
   login_ghcr
   log "rendering compose config"
   compose config >/dev/null

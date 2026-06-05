@@ -48,6 +48,10 @@ func TestMarketplaceDeployScriptContract(t *testing.T) {
 		"docker compose --env-file",
 		"docker compose pull",
 		"docker compose up -d",
+		"MARKETPLACE_DATA_DIR",
+		"ensure_data_dirs",
+		"check_legacy_named_volumes",
+		"MARKETPLACE_IGNORE_LEGACY_VOLUMES",
 		"GHCR_TOKEN",
 		"MARKETPLACE_AUTH_PASSWORD",
 		"replace-with-long-random-admin-password",
@@ -83,6 +87,9 @@ func TestMarketplaceDeployConfigRequiresExplicitSecrets(t *testing.T) {
 	compose := string(composeBytes)
 	for _, token := range []string{
 		"${MARKETPLACE_AUTH_PASSWORD:?",
+		"${MARKETPLACE_DATA_DIR:-/opt/marketplace-data}/postgres:/var/lib/postgresql/data",
+		"${MARKETPLACE_DATA_DIR:-/opt/marketplace-data}/clickhouse:/var/lib/clickhouse",
+		"${MARKETPLACE_DATA_DIR:-/opt/marketplace-data}/downloads:/app/downloads",
 		"ghcr.io/xnvf/marketplace-postgres:16-alpine",
 		"ghcr.io/xnvf/marketplace-clickhouse:24-alpine",
 		"MARKETPLACE_POSTGRES_DSN",
@@ -95,6 +102,9 @@ func TestMarketplaceDeployConfigRequiresExplicitSecrets(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{
+		"postgres_data:",
+		"clickhouse_data:",
+		"marketplace_downloads:",
 		"${MARKETPLACE_PG_PASSWORD:?",
 		"${MARKETPLACE_CH_PASSWORD:?",
 		"${MARKETPLACE_PG_PORT:-",

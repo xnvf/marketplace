@@ -37,10 +37,31 @@ MARKETPLACE_AUTH_PASSWORD=replace-with-long-random-admin-password
 把它改成真实强密码。常用可选项：
 
 ```bash
+MARKETPLACE_DATA_DIR=/opt/marketplace-data
 MARKETPLACE_PORT=28083
 MARKETPLACE_DOCKER_LOG_MAX_SIZE=100m
 MARKETPLACE_DOCKER_LOG_MAX_FILE=5
 MARKETPLACE_RETENTION_DAYS=0
+```
+
+生产数据默认落在宿主机：
+
+```text
+/opt/marketplace-data/postgres
+/opt/marketplace-data/clickhouse
+/opt/marketplace-data/downloads
+```
+
+如果服务器有独立数据盘，可以把 `.env` 改成：
+
+```bash
+MARKETPLACE_DATA_DIR=/data/marketplace
+```
+
+如果旧服务器之前用过 Docker named volume 部署，脚本会检测到旧 volume 并中止，避免新目录为空导致误以为数据丢失。确认是全新安装时才可以临时跳过：
+
+```bash
+MARKETPLACE_IGNORE_LEGACY_VOLUMES=1 ./deploy.sh
 ```
 
 启动后访问：
@@ -63,7 +84,7 @@ MARKETPLACE_IMAGE=ghcr.io/xnvf/marketplace:1.0.2
 ./deploy.sh
 ```
 
-脚本会重新拉取镜像并执行 `docker compose up -d`，不会删除 PostgreSQL/ClickHouse 数据卷。
+脚本会重新拉取镜像并执行 `docker compose up -d`，不会删除 `MARKETPLACE_DATA_DIR` 里的生产数据。
 
 不要执行：
 
@@ -71,4 +92,4 @@ MARKETPLACE_IMAGE=ghcr.io/xnvf/marketplace:1.0.2
 docker compose --env-file .env down -v
 ```
 
-这个命令会删除数据库数据卷。
+使用当前 bind mount 部署时，这个命令不会删除 `MARKETPLACE_DATA_DIR` 目录，但会删除 compose 里未来新增的 named volume。生产操作仍然不要用它来升级。

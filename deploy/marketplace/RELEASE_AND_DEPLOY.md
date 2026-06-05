@@ -9,6 +9,7 @@
 - GitHub Token 占位：`xx`
 - 本地项目目录：`/root/marketplace`
 - 服务器部署目录：`/opt/marketplace-deploy`
+- 服务器数据目录：`/opt/marketplace-data`
 
 不要把真实 token 写入文档、脚本或 git 历史。下面所有 `xx` 都是占位符。
 
@@ -31,6 +32,18 @@ Marketplace 使用两个数据库，各自职责不同：
 | `N > 0` | 只清理超过 N 天的运行指标采样。 |
 
 Docker 容器自身 stdout/stderr 日志轮转不是应用内数据，不能在前端热修改；它属于容器运行参数，需要改 `.env` 后重建容器。
+
+Compose 生产部署默认使用宿主机 bind mount，不使用 opaque Docker named volume。业务数据和运行数据默认落在：
+
+| 宿主机目录 | 容器目录 | 数据 |
+| --- | --- | --- |
+| `/opt/marketplace-data/postgres` | `/var/lib/postgresql/data` | PostgreSQL 业务数据：用户、密钥、渠道、模型资产、余额、充值、账单、使用记录等。 |
+| `/opt/marketplace-data/clickhouse` | `/var/lib/clickhouse` | ClickHouse 分析数据：运行指标、模型健康度、看板采样等。 |
+| `/opt/marketplace-data/downloads` | `/app/downloads` | 平台运行生成或下载的文件。 |
+
+如果服务器有独立数据盘，改 `.env` 的 `MARKETPLACE_DATA_DIR` 即可，例如 `/data/marketplace`。
+
+旧版部署如果使用过 Docker named volume，新的 `deploy.sh` 会检测旧 volume。当旧 volume 存在、但 `MARKETPLACE_DATA_DIR/postgres` 还没有初始化时，脚本会中止，避免升级后连接到空数据库。不要在数据库运行时直接复制 `/var/lib/docker/volumes/.../_data`；迁移应先停服务并做数据库备份/恢复。确认是全新安装时，可以临时设置 `MARKETPLACE_IGNORE_LEGACY_VOLUMES=1` 跳过保护。
 
 ## 2. 并发能力边界
 
@@ -222,6 +235,7 @@ MARKETPLACE_CLICKHOUSE_IMAGE=ghcr.io/xnvf/marketplace-clickhouse:24-alpine
 MARKETPLACE_AUTH_PASSWORD=replace-with-long-random-admin-password
 MARKETPLACE_PORT=28083
 MARKETPLACE_RETENTION_DAYS=0
+MARKETPLACE_DATA_DIR=/opt/marketplace-data
 MARKETPLACE_DOCKER_LOG_MAX_SIZE=100m
 MARKETPLACE_DOCKER_LOG_MAX_FILE=5
 ```
@@ -236,6 +250,7 @@ MARKETPLACE_DOCKER_LOG_MAX_FILE=5
 | `MARKETPLACE_AUTH_PASSWORD` | 管理员密码，必须换成强密码。 |
 | `MARKETPLACE_PORT` | 对外 Web/API 端口。 |
 | `MARKETPLACE_RETENTION_DAYS` | 运行指标保留天数，`0` 表示永久。该配置启动时生效，运行中可在前端系统设置里改。 |
+| `MARKETPLACE_DATA_DIR` | 生产数据宿主机根目录。默认 `/opt/marketplace-data`，下面会自动创建 `postgres`、`clickhouse`、`downloads`。 |
 | `MARKETPLACE_DOCKER_LOG_MAX_SIZE` | Docker 容器 stdout/stderr 单日志文件大小。 |
 | `MARKETPLACE_DOCKER_LOG_MAX_FILE` | Docker 容器 stdout/stderr 日志文件保留数量。 |
 
@@ -246,6 +261,8 @@ MARKETPLACE_DOCKER_LOG_MAX_FILE=5
 | 检查 Docker Compose | 确认服务器有 Docker 和 `docker compose` 插件。 |
 | 创建 `.env` | 如果 `.env` 不存在，从 `.env.example` 复制并要求你先编辑。 |
 | 校验 `.env` | 强制要求替换 `MARKETPLACE_AUTH_PASSWORD`，并确认镜像来自 `ghcr.io/xnvf`。 |
+| 创建数据目录 | 自动创建 `MARKETPLACE_DATA_DIR/postgres`、`MARKETPLACE_DATA_DIR/clickhouse`、`MARKETPLACE_DATA_DIR/downloads`。 |
+| 检测旧数据卷 | 如果发现旧 Docker named volume 且新数据目录未初始化，会中止并提示先迁移。 |
 | 登录 GHCR | 如果提供 `GHCR_TOKEN`，脚本会执行 `docker login ghcr.io -u xnvf --password-stdin`。 |
 | 渲染配置 | 执行 `docker compose --env-file .env config`，提前发现 compose 配置错误。 |
 | 拉取镜像 | 执行 `docker compose pull`，拉取应用、PostgreSQL、ClickHouse 镜像。 |
@@ -264,6 +281,13 @@ docker compose --env-file .env -f docker-compose.yml ps
 
 ```text
 http://服务器IP:28083
+```
+
+确认数据目录：
+
+```bash
+grep '^MARKETPLACE_DATA_DIR=' .env
+ls -ld /opt/marketplace-data/postgres /opt/marketplace-data/clickhouse /opt/marketplace-data/downloads
 ```
 
 ## 9. 单容器运行命令
@@ -321,14 +345,12 @@ docker buildx build \
 服务器升级：
 
 ```bash
-cd /opt/marketplace-deploy
+cd /opt/marketplace/deploy/marketplace
 nano .env
-docker compose --env-file .env pull
-docker compose --env-file .env up -d
-docker compose --env-file .env ps
+./deploy.sh
 ```
 
-升级时把 `.env` 里的 `MARKETPLACE_IMAGE` 改为新版本 tag。PostgreSQL 和 ClickHouse 数据在 Docker volume 中，正常 `up -d` 升级不会删除数据。
+升级时把 `.env` 里的 `MARKETPLACE_IMAGE` 改为新版本 tag。PostgreSQL 和 ClickHouse 数据在 `MARKETPLACE_DATA_DIR` 中，正常 `./deploy.sh` 升级不会删除数据。
 
 不要执行：
 
@@ -336,4 +358,4 @@ docker compose --env-file .env ps
 docker compose --env-file .env down -v
 ```
 
-这个命令会删除数据卷，等同于清空生产数据库。
+当前部署使用宿主机 bind mount，`down -v` 不会删除 `MARKETPLACE_DATA_DIR` 里的目录，但生产升级仍然不要使用它。真正危险的是删除或覆盖 `MARKETPLACE_DATA_DIR` 指向的目录。
