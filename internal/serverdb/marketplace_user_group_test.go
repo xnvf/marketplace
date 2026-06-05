@@ -140,12 +140,18 @@ func TestMarketplaceUserDeleteAndAdminGuardContract(t *testing.T) {
 }
 
 func TestMarketplaceKeyWriteContracts(t *testing.T) {
+	var createWithOptions func(*Store, context.Context, string, shared.MarketplaceKey) (shared.MarketplaceKey, error) = (*Store).CreateMarketplaceKeyWithOptions
+	if createWithOptions == nil {
+		t.Fatalf("store key create-with-options method contract missing")
+	}
 	body, err := os.ReadFile("store.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	src := string(body)
 	for _, token := range []string{
+		"func (s *Store) CreateMarketplaceKeyWithOptions(ctx context.Context, userID string, req shared.MarketplaceKey)",
+		"createMarketplaceKeyTx(ctx, tx, userID, req)",
 		"ensureMarketplaceKeyNameAvailable",
 		"LOCK TABLE marketplace_keys IN SHARE ROW EXCLUSIVE MODE",
 		"密钥名称已存在",
@@ -157,6 +163,17 @@ func TestMarketplaceKeyWriteContracts(t *testing.T) {
 		if !strings.Contains(src, token) {
 			t.Fatalf("marketplace key write contract missing %s", token)
 		}
+	}
+	control, err := os.ReadFile("../control/server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := string(control)
+	if strings.Contains(handler, "_ = s.store.UpdateMarketplaceKey(r.Context(), k)") {
+		t.Fatalf("key create handler must not create then silently ignore update errors")
+	}
+	if !strings.Contains(handler, "CreateMarketplaceKeyWithOptions(r.Context(), ss.UserID, req)") {
+		t.Fatalf("key create handler should persist options in one store transaction")
 	}
 }
 
