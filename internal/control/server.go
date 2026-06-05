@@ -5221,6 +5221,11 @@ func (s *Server) handleMarketplaceAuditEvents(w http.ResponseWriter, r *http.Req
 		writeErr(w, http.StatusMethodNotAllowed, "GET only")
 		return
 	}
+	ses := r.Context().Value(mktSessionKey).(marketplaceSession)
+	if !ses.IsAdmin {
+		writeErr(w, http.StatusForbidden, "admin required")
+		return
+	}
 	limit := atoiSafe(r.URL.Query().Get("limit"))
 	offset := atoiSafe(r.URL.Query().Get("offset"))
 	items, err := s.store.ListAuditEventsByRole(r.Context(), "marketplace", limit, offset)

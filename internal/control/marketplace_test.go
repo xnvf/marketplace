@@ -90,6 +90,31 @@ func TestMarketplaceUserDeleteUsesStoreErrorMappingContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceAuditEventsRequireAdminContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Server) handleMarketplaceAuditEvents(")
+	if start < 0 {
+		t.Fatalf("handleMarketplaceAuditEvents missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	for _, token := range []string{
+		"ses := r.Context().Value(mktSessionKey).(marketplaceSession)",
+		"if !ses.IsAdmin",
+		"writeErr(w, http.StatusForbidden, \"admin required\")",
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("audit events admin guard missing %s", token)
+		}
+	}
+}
+
 func TestMarketplaceChannelJSONAcceptsSubmittedAPIKey(t *testing.T) {
 	var ch shared.MarketplaceChannel
 	if err := json.Unmarshal([]byte(`{"name":"fast","provider_type":"openai","base_url":"https://api.example.com/v1","api_key":"sk-channel","models":["gpt-4o"]}`), &ch); err != nil {
