@@ -452,6 +452,27 @@ func TestMarketplaceWriteRowsAffectedContracts(t *testing.T) {
 	}
 }
 
+func TestMarketplaceModelAndChannelDeletesRequireRowsAffectedContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, name := range []string{"DeleteMarketplaceModel", "DeleteMarketplaceChannel"} {
+		start := strings.Index(src, "func (s *Store) "+name+"(")
+		if start < 0 {
+			t.Fatalf("%s missing", name)
+		}
+		fn := src[start:]
+		if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+			fn = fn[:next+1]
+		}
+		if !strings.Contains(fn, "ensureMarketplaceRowsAffected(res)") {
+			t.Fatalf("%s must verify delete rows affected", name)
+		}
+	}
+}
+
 func TestMarketplaceUserWriteRowsAffectedContract(t *testing.T) {
 	body, err := os.ReadFile("store.go")
 	if err != nil {
