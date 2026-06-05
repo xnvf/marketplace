@@ -1047,6 +1047,33 @@ func TestMarketplaceSystemOptionsMapNewAPIKeys(t *testing.T) {
 	}
 }
 
+func TestMarketplaceSystemOptionsHandleRegistrationSettingsReadErrorsContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Server) handleMarketplaceSystemOptions(")
+	if start < 0 {
+		t.Fatalf("handleMarketplaceSystemOptions missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	if strings.Contains(fn, "reg, _ := s.store.GetMarketplaceRegistrationSettings") {
+		t.Fatalf("system options must not ignore registration settings read errors")
+	}
+	for _, token := range []string{
+		"reg, err := s.store.GetMarketplaceRegistrationSettings(r.Context())",
+		"writeErr(w, http.StatusInternalServerError, err.Error())",
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("system options registration sync error handling missing %s", token)
+		}
+	}
+}
+
 func TestMarketplaceRechargeCommercialContracts(t *testing.T) {
 	plan := normalizeMarketplaceRechargePlan(shared.MarketplaceRechargePlan{Name: " Pro ", Amount: 100, BonusAmount: 20, Price: 99, Enabled: true})
 	if plan.Name != "Pro" || plan.CreditAmount != 120 || plan.Status != "enabled" {
