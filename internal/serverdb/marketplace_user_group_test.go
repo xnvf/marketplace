@@ -177,6 +177,36 @@ func TestMarketplaceKeyWriteContracts(t *testing.T) {
 	}
 }
 
+func TestMarketplaceLimitValidationRejectsNegativeValues(t *testing.T) {
+	keyCases := []shared.MarketplaceKey{
+		{Name: "k", TokenQuota: -1},
+		{Name: "k", MoneyQuota: -0.01},
+		{Name: "k", RateLimitPerMin: -1},
+		{Name: "k", TPM: -1},
+	}
+	for _, tc := range keyCases {
+		if err := validateMarketplaceKeyLimits(tc); err == nil {
+			t.Fatalf("negative key limit accepted: %#v", tc)
+		}
+	}
+	groupCases := []shared.MarketplaceUserGroup{
+		{Name: "g", RateLimitPerMin: -1},
+		{Name: "g", TPM: -1},
+		{Name: "g", DefaultBalance: -0.01},
+	}
+	for _, tc := range groupCases {
+		if err := validateMarketplaceUserGroupLimits(tc); err == nil {
+			t.Fatalf("negative group limit accepted: %#v", tc)
+		}
+	}
+	if err := validateMarketplaceKeyLimits(shared.MarketplaceKey{Name: "k"}); err != nil {
+		t.Fatalf("zero key limits should be allowed as unlimited: %v", err)
+	}
+	if err := validateMarketplaceUserGroupLimits(shared.MarketplaceUserGroup{Name: "g"}); err != nil {
+		t.Fatalf("zero group limits should be allowed as unlimited: %v", err)
+	}
+}
+
 func TestMarketplaceRechargeAndRedeemWriteContracts(t *testing.T) {
 	body, err := os.ReadFile("store.go")
 	if err != nil {
