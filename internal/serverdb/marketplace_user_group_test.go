@@ -235,6 +235,50 @@ func TestMarketplaceQuotaValidationRejectsNegativeLimit(t *testing.T) {
 	}
 }
 
+func TestMarketplaceRiskSettingsRejectNegativeValues(t *testing.T) {
+	cases := []shared.MarketplaceRiskSettings{
+		{FailureWindowMinutes: -1},
+		{MaxFailuresPerWindow: -1},
+		{UserRequestWindowMinutes: -1},
+		{MaxUserRequestsPerWindow: -1},
+	}
+	for _, tc := range cases {
+		if err := validateMarketplaceRiskSettings(tc); err == nil {
+			t.Fatalf("negative risk setting accepted: %#v", tc)
+		}
+	}
+	if err := validateMarketplaceRiskSettings(shared.MarketplaceRiskSettings{}); err != nil {
+		t.Fatalf("zero risk thresholds should be allowed as defaults/disabled: %v", err)
+	}
+}
+
+func TestMarketplaceRiskSettingsReadErrorsFailClosedContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Store) GetMarketplaceRiskSettings(")
+	if start < 0 {
+		t.Fatalf("GetMarketplaceRiskSettings missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	if strings.Contains(fn, "raw, _ := s.GetRuntimeValue") {
+		t.Fatalf("risk settings reads must not ignore runtime read errors")
+	}
+	for _, token := range []string{
+		"return settings, err",
+		"json.Unmarshal",
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("risk settings fail-closed read contract missing %s", token)
+		}
+	}
+}
+
 func TestMarketplaceStringListJSONFromPayloadRejectsNonArrayJSON(t *testing.T) {
 	if _, _, err := marketplaceStringListJSONFromPayload(nil, `{"model":"gpt"}`, "模型权限"); err == nil {
 		t.Fatalf("object JSON should not be accepted as a string-list field")
