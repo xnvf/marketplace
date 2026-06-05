@@ -140,6 +140,34 @@ func TestMarketplaceRegisterHandlesSettingsReadErrorsContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceProfileHandlesSettingsReadErrorsContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Server) handleMarketplaceProfile(")
+	if start < 0 {
+		t.Fatalf("handleMarketplaceProfile missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	for _, token := range []string{
+		"settings, err := s.store.GetMarketplaceUserSettings(r.Context(), ss.UserID)",
+		"settings, err = s.store.GetMarketplaceUserSettings(r.Context(), ss.UserID)",
+		"writeErr(w, http.StatusInternalServerError, err.Error())",
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("profile settings error handling contract missing %s", token)
+		}
+	}
+	if strings.Contains(fn, "settings, _ := s.store.GetMarketplaceUserSettings") {
+		t.Fatalf("profile should not ignore user settings read errors")
+	}
+}
+
 func TestMarketplaceInterfaceAuditTaskListsEveryRegisteredRoute(t *testing.T) {
 	body, err := os.ReadFile("server.go")
 	if err != nil {
