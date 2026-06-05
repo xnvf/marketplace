@@ -71,8 +71,8 @@ Audit checklist for every route:
 | `/api/marketplace/invites/` | Admin | DELETE | id validation, rows affected | 待审计 |
 | `/api/marketplace/users` | Admin | GET/POST | duplicate username, group refs, initial balance transaction | 待审计 |
 | `/api/marketplace/users/` | Admin | PUT/DELETE plus subroutes | update refs, last admin guard, cleanup | 待审计 |
-| `/api/marketplace/providers` | Admin | GET/POST | API key redaction, duplicate names | 待审计 |
-| `/api/marketplace/providers/` | Admin | PUT/DELETE | secret preservation, model/channel cleanup | 待审计 |
+| `/api/marketplace/providers` | Admin | GET/POST | API key redaction, duplicate names | 已审计 |
+| `/api/marketplace/providers/` | Admin | PUT/DELETE | secret preservation, model/channel cleanup | 已审计 |
 | `/api/marketplace/stats` | Marketplace session | GET | user/admin data split, chart data correctness | 待审计 |
 | `/api/marketplace/stats/revenue` | Admin | GET | admin-only revenue, date filters | 待审计 |
 | `/api/marketplace/playground/run` | Marketplace session | POST | user model permission, billing bypass, request body redaction | 待审计 |
@@ -194,3 +194,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-3 | Integration CQYD publish | 修复: validate gateway URL before storing provider/channel upstream |
 | 2026-06-05 pass-4 | System options registration sync | 修复: handle registration settings read failures before writing mirrored settings |
 | 2026-06-05 pass-5 | Model visibility and route-source reads | 修复: return errors when channel/provider/settings reads fail instead of computing with empty sources |
+| 2026-06-05 pass-6 | Provider create/update | 修复: validate provider base URL and preserve stored API key when edit omits/empties secret |

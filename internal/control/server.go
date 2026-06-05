@@ -5834,6 +5834,12 @@ func (s *Server) handleMarketplaceProviders(w http.ResponseWriter, r *http.Reque
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		if strings.TrimSpace(req.BaseURL) != "" {
+			if err := validateMarketplaceUpstreamBaseURL(req.BaseURL); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
 		item, err := s.store.CreateMarketplaceProvider(r.Context(), req)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
@@ -5853,12 +5859,32 @@ func (s *Server) handleMarketplaceProviderByID(w http.ResponseWriter, r *http.Re
 	}
 	switch r.Method {
 	case http.MethodPut:
-		var p shared.MarketplaceProvider
-		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+		var raw map[string]json.RawMessage
+		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		body, _ := json.Marshal(raw)
+		var p shared.MarketplaceProvider
+		if err := json.Unmarshal(body, &p); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		existing, err := s.store.GetMarketplaceProvider(r.Context(), id)
+		if err != nil {
+			writeErr(w, http.StatusNotFound, "provider not found")
+			return
+		}
+		if _, ok := raw["api_key"]; !ok || strings.TrimSpace(p.APIKey) == "" {
+			p.APIKey = existing.APIKey
+		}
 		p.ID = id
+		if strings.TrimSpace(p.BaseURL) != "" {
+			if err := validateMarketplaceUpstreamBaseURL(p.BaseURL); err != nil {
+				writeErr(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		}
 		if err := s.store.UpdateMarketplaceProvider(r.Context(), p); err != nil {
 			writeMarketplaceStoreErr(w, err)
 			return

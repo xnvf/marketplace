@@ -6665,7 +6665,7 @@ func (s *Store) DeleteMarketplaceProvider(ctx context.Context, id string) error 
 func (s *Store) GetMarketplaceProvider(ctx context.Context, id string) (shared.MarketplaceProvider, error) {
 	var p shared.MarketplaceProvider
 	var ca time.Time
-	err := s.pg.QueryRowContext(ctx, `SELECT id,name,type,base_url,api_key,enabled,created_at FROM marketplace_providers WHERE id=$1 AND enabled=true`, id).
+	err := s.pg.QueryRowContext(ctx, `SELECT id,name,type,base_url,api_key,enabled,created_at FROM marketplace_providers WHERE id=$1`, id).
 		Scan(&p.ID, &p.Name, &p.Type, &p.BaseURL, &p.APIKey, &p.Enabled, &ca)
 	p.CreatedAt = ca
 	return p, err
