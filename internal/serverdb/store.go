@@ -4438,6 +4438,13 @@ func verifyPassword(password, hash string) bool {
 	return legacyMarketplaceSHA256PasswordHash(password) == hash
 }
 
+func validateMarketplacePassword(password string) error {
+	if len(strings.TrimSpace(password)) < 8 {
+		return fmt.Errorf("password must be at least 8 characters")
+	}
+	return nil
+}
+
 func (s *Store) execClickHouse(ctx context.Context, query string) error {
 	return s.execClickHouseWithBody(ctx, query, nil)
 }
@@ -4709,6 +4716,9 @@ func (s *Store) CreateMarketplaceUser(ctx context.Context, username, password, d
 	if u.Username == "" {
 		return shared.MarketplaceUser{}, fmt.Errorf("username required")
 	}
+	if err := validateMarketplacePassword(password); err != nil {
+		return shared.MarketplaceUser{}, err
+	}
 	h, err := hashPassword(password)
 	if err != nil {
 		return shared.MarketplaceUser{}, err
@@ -4775,6 +4785,9 @@ func createMarketplaceUserTx(ctx context.Context, tx *sql.Tx, username, password
 	u := shared.MarketplaceUser{ID: "mktu-" + randomToken()[:12], Username: strings.TrimSpace(username), DisplayName: strings.TrimSpace(displayName), Disabled: false, IsAdmin: false, GroupID: strings.TrimSpace(groupID), RateGroupID: strings.TrimSpace(rateGroupID), ModelGroupIDs: normalizeMarketplaceStringList(modelGroupIDs), CreatedAt: time.Now().UTC()}
 	if u.Username == "" {
 		return shared.MarketplaceUser{}, fmt.Errorf("username required")
+	}
+	if err := validateMarketplacePassword(password); err != nil {
+		return shared.MarketplaceUser{}, err
 	}
 	h, err := hashPassword(password)
 	if err != nil {
@@ -4846,6 +4859,9 @@ func (s *Store) EnsureMarketplaceAdmin(ctx context.Context, username, password s
 	existing, err := s.GetMarketplaceUserByUsername(ctx, username)
 	if err == nil {
 		if strings.TrimSpace(password) != "" && !verifyPassword(password, existing.PasswordHash) {
+			if err := validateMarketplacePassword(password); err != nil {
+				return err
+			}
 			h, hashErr := hashPassword(password)
 			if hashErr != nil {
 				return hashErr
@@ -4858,6 +4874,9 @@ func (s *Store) EnsureMarketplaceAdmin(ctx context.Context, username, password s
 			return err
 		}
 		return nil
+	}
+	if err := validateMarketplacePassword(password); err != nil {
+		return err
 	}
 	h, err := hashPassword(password)
 	if err != nil {
@@ -5183,6 +5202,9 @@ func (s *Store) ChangeMarketplacePassword(ctx context.Context, userID, oldPwd, n
 	}
 	if !verifyPassword(oldPwd, hash) {
 		return fmt.Errorf("old password incorrect")
+	}
+	if err := validateMarketplacePassword(newPwd); err != nil {
+		return err
 	}
 	newHash, err := hashPassword(newPwd)
 	if err != nil {

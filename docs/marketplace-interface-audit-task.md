@@ -42,12 +42,12 @@ Audit checklist for every route:
 | `/v1/rerank` | Marketplace API key | POST/OPTIONS | rerank modality, billing, policy read fail-closed | 部分审计 |
 | `/v1/reranks` | Marketplace API key | POST/OPTIONS | rerank alias compatibility, policy read fail-closed | 部分审计 |
 | `/v1/ws` | Marketplace API key / WS auth setting | GET | WebSocket auth, key expiry/IP allowlist, user state, upgrade limits | 已审计 |
-| `/api/marketplace/auth/login` | Public auth | POST | brute force, session persistence | 待审计 |
-| `/api/marketplace/auth/logout` | Session optional | POST | session cleanup | 待审计 |
-| `/api/marketplace/auth/session` | Cookie session | GET | disabled user invalidation | 待审计 |
-| `/api/marketplace/auth/register` | Public auth | POST | registration settings, invite race, session persistence | 待审计 |
+| `/api/marketplace/auth/login` | Public auth | POST | brute force guard, bcrypt/legacy password verify, session persistence | 已审计 |
+| `/api/marketplace/auth/logout` | Session optional | POST | session cleanup | 已审计 |
+| `/api/marketplace/auth/session` | Cookie session | GET | disabled user invalidation | 已审计 |
+| `/api/marketplace/auth/register` | Public auth | POST | registration settings fail-closed, invite transaction, password validation, session persistence | 已审计 |
 | `/api/marketplace/auth/profile` | Marketplace session | GET/PUT | user-only fields, settings validation, settings read errors | 已审计 |
-| `/api/marketplace/auth/password` | Marketplace session | PUT | password validation, session continuity | 待审计 |
+| `/api/marketplace/auth/password` | Marketplace session | PUT | old password check, password validation, bcrypt write | 已审计 |
 | `/api/marketplace/public-settings` | Public | GET | public payload only, no payment/routing setting leak | 已审计 |
 | `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation, commercial values, policy read fail-closed | 已审计 |
 | `/api/marketplace/models/` | Session, admin writes | DELETE | user cannot delete, cleanup refs | 待审计 |
