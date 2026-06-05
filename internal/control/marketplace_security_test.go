@@ -106,9 +106,14 @@ func TestMarketplaceURLSecretRedaction(t *testing.T) {
 			t.Fatalf("redacted URL leaked %q in %s", leaked, got)
 		}
 	}
-	for _, kept := range []string{"alt=sse", "key=%5BREDACTED%5D", "api_key=%5BREDACTED%5D", "access_token=%5BREDACTED%5D"} {
+	for _, kept := range []string{"alt=sse"} {
 		if !strings.Contains(got, kept) {
 			t.Fatalf("redacted URL missing %q in %s", kept, got)
+		}
+	}
+	for _, removed := range []string{"key=", "api_key=", "access_token=", "token="} {
+		if strings.Contains(got, removed) {
+			t.Fatalf("redacted URL kept sensitive query key %q in %s", removed, got)
 		}
 	}
 }

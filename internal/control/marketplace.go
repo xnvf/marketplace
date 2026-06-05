@@ -844,6 +844,8 @@ func normalizeMarketplaceModelPayload(m shared.MarketplaceModel, create bool) (s
 	m.CapabilityTags = marketplaceCapabilityTagsWithModalities(m.CapabilityTags, m.InputModalities, m.OutputModalities)
 	m.VisibilityScope = normalizeMarketplaceModelVisibility(m.VisibilityScope)
 	m.DefaultParams = normalizeMarketplaceModelDefaultParams(m.DefaultParams)
+	m.CacheWritePricePer1K = 0
+	m.CacheWriteCostPer1K = 0
 	if m.Name == "" {
 		return m, fmt.Errorf("name is required")
 	}
@@ -898,11 +900,6 @@ func applyMarketplaceModelPerMillionRaw(m *shared.MarketplaceModel, raw map[stri
 	} else if ok {
 		m.InputPricePer1K = marketplacePerMillionToPer1K(value)
 	}
-	if value, ok, err := marketplaceRawFloat(raw, "cache_write_price_per_million"); err != nil {
-		return err
-	} else if ok {
-		m.CacheWritePricePer1K = marketplacePerMillionToPer1K(value)
-	}
 	if value, ok, err := marketplaceRawFloat(raw, "cache_read_price_per_million"); err != nil {
 		return err
 	} else if ok {
@@ -917,11 +914,6 @@ func applyMarketplaceModelPerMillionRaw(m *shared.MarketplaceModel, raw map[stri
 		return err
 	} else if ok {
 		m.InputCostPer1K = marketplacePerMillionToPer1K(value)
-	}
-	if value, ok, err := marketplaceRawFloat(raw, "cache_write_cost_per_million"); err != nil {
-		return err
-	} else if ok {
-		m.CacheWriteCostPer1K = marketplacePerMillionToPer1K(value)
 	}
 	if value, ok, err := marketplaceRawFloat(raw, "cache_read_cost_per_million"); err != nil {
 		return err
@@ -1060,11 +1052,9 @@ func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared
 	}
 	out := make([]shared.MarketplaceModel, 0, len(names))
 	inputPrice := firstPositiveFloat(req.InputPricePer1K, marketplacePerMillionToPer1K(req.InputPricePerMillion))
-	cacheWritePrice := firstPositiveFloat(req.CacheWritePricePer1K, marketplacePerMillionToPer1K(req.CacheWritePricePerMillion))
 	cacheReadPrice := firstPositiveFloat(req.CacheReadPricePer1K, marketplacePerMillionToPer1K(req.CacheReadPricePerMillion))
 	outputPrice := firstPositiveFloat(req.OutputPricePer1K, marketplacePerMillionToPer1K(req.OutputPricePerMillion))
 	inputCost := firstPositiveFloat(req.InputCostPer1K, marketplacePerMillionToPer1K(req.InputCostPerMillion))
-	cacheWriteCost := firstPositiveFloat(req.CacheWriteCostPer1K, marketplacePerMillionToPer1K(req.CacheWriteCostPerMillion))
 	cacheReadCost := firstPositiveFloat(req.CacheReadCostPer1K, marketplacePerMillionToPer1K(req.CacheReadCostPerMillion))
 	outputCost := firstPositiveFloat(req.OutputCostPer1K, marketplacePerMillionToPer1K(req.OutputCostPerMillion))
 	for _, name := range names {
@@ -1081,33 +1071,31 @@ func buildMarketplaceModelsForImport(req marketplaceModelImportRequest) []shared
 		modelType := normalizeMarketplaceModalType(firstNonEmpty(option.Type, req.Type), inputModalities, outputModalities)
 		capabilityTags := marketplaceCapabilityTagsWithModalities(req.CapabilityTags, inputModalities, outputModalities)
 		out = append(out, shared.MarketplaceModel{
-			Name:                 name,
-			DisplayName:          firstNonEmpty(option.DisplayName, name),
-			ProviderID:           strings.TrimSpace(req.ProviderID),
-			RateGroupID:          strings.TrimSpace(req.RateGroupID),
-			UpstreamModelName:    upstream,
-			CapabilityTags:       capabilityTags,
-			InputModalities:      inputModalities,
-			OutputModalities:     outputModalities,
-			VisibilityScope:      normalizeMarketplaceModelVisibility(req.VisibilityScope),
-			DefaultParams:        normalizeMarketplaceModelDefaultParams(req.DefaultParams),
-			Type:                 modelType,
-			ContextLength:        req.ContextLength,
-			MaxOutputTokens:      req.MaxOutputTokens,
-			SupportsVision:       stringSliceContains(inputModalities, "image"),
-			SupportsStream:       stringSliceContains(outputModalities, "text"),
-			InputPricePer1K:      inputPrice,
-			CacheWritePricePer1K: cacheWritePrice,
-			CacheReadPricePer1K:  cacheReadPrice,
-			OutputPricePer1K:     outputPrice,
-			InputCostPer1K:       inputCost,
-			CacheWriteCostPer1K:  cacheWriteCost,
-			CacheReadCostPer1K:   cacheReadCost,
-			OutputCostPer1K:      outputCost,
-			BillingUnit:          normalizeMarketplaceBillingUnit(modelType, req.BillingUnit),
-			UnitPrice:            req.UnitPrice,
-			UnitCost:             req.UnitCost,
-			Enabled:              true,
+			Name:                name,
+			DisplayName:         firstNonEmpty(option.DisplayName, name),
+			ProviderID:          strings.TrimSpace(req.ProviderID),
+			RateGroupID:         strings.TrimSpace(req.RateGroupID),
+			UpstreamModelName:   upstream,
+			CapabilityTags:      capabilityTags,
+			InputModalities:     inputModalities,
+			OutputModalities:    outputModalities,
+			VisibilityScope:     normalizeMarketplaceModelVisibility(req.VisibilityScope),
+			DefaultParams:       normalizeMarketplaceModelDefaultParams(req.DefaultParams),
+			Type:                modelType,
+			ContextLength:       req.ContextLength,
+			MaxOutputTokens:     req.MaxOutputTokens,
+			SupportsVision:      stringSliceContains(inputModalities, "image"),
+			SupportsStream:      stringSliceContains(outputModalities, "text"),
+			InputPricePer1K:     inputPrice,
+			CacheReadPricePer1K: cacheReadPrice,
+			OutputPricePer1K:    outputPrice,
+			InputCostPer1K:      inputCost,
+			CacheReadCostPer1K:  cacheReadCost,
+			OutputCostPer1K:     outputCost,
+			BillingUnit:         normalizeMarketplaceBillingUnit(modelType, req.BillingUnit),
+			UnitPrice:           req.UnitPrice,
+			UnitCost:            req.UnitCost,
+			Enabled:             true,
 		})
 	}
 	return out
@@ -1202,26 +1190,20 @@ func firstPositiveFloat(values ...float64) float64 {
 
 func marketplaceModelBatchPatch(req marketplaceModelBatchRequest) shared.MarketplaceModelBatchUpdate {
 	patch := shared.MarketplaceModelBatchUpdate{
-		Enabled:              req.Enabled,
-		InputPricePer1K:      req.InputPricePer1K,
-		CacheWritePricePer1K: req.CacheWritePricePer1K,
-		CacheReadPricePer1K:  req.CacheReadPricePer1K,
-		OutputPricePer1K:     req.OutputPricePer1K,
-		InputCostPer1K:       req.InputCostPer1K,
-		CacheWriteCostPer1K:  req.CacheWriteCostPer1K,
-		CacheReadCostPer1K:   req.CacheReadCostPer1K,
-		OutputCostPer1K:      req.OutputCostPer1K,
-		UnitPrice:            req.UnitPrice,
-		UnitCost:             req.UnitCost,
-		RateGroupID:          strings.TrimSpace(req.RateGroupID),
+		Enabled:             req.Enabled,
+		InputPricePer1K:     req.InputPricePer1K,
+		CacheReadPricePer1K: req.CacheReadPricePer1K,
+		OutputPricePer1K:    req.OutputPricePer1K,
+		InputCostPer1K:      req.InputCostPer1K,
+		CacheReadCostPer1K:  req.CacheReadCostPer1K,
+		OutputCostPer1K:     req.OutputCostPer1K,
+		UnitPrice:           req.UnitPrice,
+		UnitCost:            req.UnitCost,
+		RateGroupID:         strings.TrimSpace(req.RateGroupID),
 	}
 	if req.InputPricePerMillion != nil {
 		value := marketplacePerMillionToPer1K(*req.InputPricePerMillion)
 		patch.InputPricePer1K = &value
-	}
-	if req.CacheWritePricePerMillion != nil {
-		value := marketplacePerMillionToPer1K(*req.CacheWritePricePerMillion)
-		patch.CacheWritePricePer1K = &value
 	}
 	if req.CacheReadPricePerMillion != nil {
 		value := marketplacePerMillionToPer1K(*req.CacheReadPricePerMillion)
@@ -1234,10 +1216,6 @@ func marketplaceModelBatchPatch(req marketplaceModelBatchRequest) shared.Marketp
 	if req.InputCostPerMillion != nil {
 		value := marketplacePerMillionToPer1K(*req.InputCostPerMillion)
 		patch.InputCostPer1K = &value
-	}
-	if req.CacheWriteCostPerMillion != nil {
-		value := marketplacePerMillionToPer1K(*req.CacheWriteCostPerMillion)
-		patch.CacheWriteCostPer1K = &value
 	}
 	if req.CacheReadCostPerMillion != nil {
 		value := marketplacePerMillionToPer1K(*req.CacheReadCostPerMillion)
@@ -1416,6 +1394,19 @@ func appendMarketplacePath(base, suffix string) string {
 		return base + "/" + strings.Join(parts[1:], "/")
 	}
 	return base + suffix
+}
+
+func redactMarketplaceURLSecrets(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return raw
+	}
+	values := u.Query()
+	for _, key := range []string{"key", "api_key", "access_token", "token"} {
+		values.Del(key)
+	}
+	u.RawQuery = values.Encode()
+	return u.String()
 }
 
 func parseMarketplaceFetchedModels(providerType string, body io.Reader) ([]string, error) {
@@ -2893,14 +2884,10 @@ func calculateMarketplaceUsageCharge(model shared.MarketplaceModel, promptTk, co
 		if charge.CacheWriteTokens < 0 {
 			charge.CacheWriteTokens = 0
 		}
-		charge.IsCached = charge.CachedTokens > 0 || charge.CacheWriteTokens > 0
+		charge.IsCached = charge.CachedTokens > 0
 		inputPrice := model.PricePer1K
 		if model.InputPricePer1K > 0 {
 			inputPrice = model.InputPricePer1K
-		}
-		cacheWritePrice := model.CacheWritePricePer1K
-		if cacheWritePrice <= 0 {
-			cacheWritePrice = inputPrice
 		}
 		cacheReadPrice := model.CacheReadPricePer1K
 		cacheRatio := model.CacheRatio
@@ -2910,11 +2897,11 @@ func calculateMarketplaceUsageCharge(model shared.MarketplaceModel, promptTk, co
 		if cacheReadPrice <= 0 {
 			cacheReadPrice = inputPrice * cacheRatio
 		}
-		normalPromptTokens := promptTk - charge.CachedTokens - charge.CacheWriteTokens
+		normalPromptTokens := promptTk - charge.CachedTokens
 		if normalPromptTokens < 0 {
 			normalPromptTokens = 0
 		}
-		charge.InputRevenue = float64(normalPromptTokens)/1000.0*inputPrice + float64(charge.CacheWriteTokens)/1000.0*cacheWritePrice + float64(charge.CachedTokens)/1000.0*cacheReadPrice
+		charge.InputRevenue = float64(normalPromptTokens)/1000.0*inputPrice + float64(charge.CachedTokens)/1000.0*cacheReadPrice
 		charge.OutputRevenue = float64(compTk) / 1000.0 * model.PricePer1K
 		if model.OutputPricePer1K > 0 {
 			charge.OutputRevenue = float64(compTk) / 1000.0 * model.OutputPricePer1K
@@ -2925,15 +2912,11 @@ func calculateMarketplaceUsageCharge(model shared.MarketplaceModel, promptTk, co
 		if model.OutputRatio > 0 {
 			charge.OutputRevenue *= model.OutputRatio
 		}
-		cacheWriteCost := model.CacheWriteCostPer1K
-		if cacheWriteCost <= 0 {
-			cacheWriteCost = model.InputCostPer1K
-		}
 		cacheReadCost := model.CacheReadCostPer1K
 		if cacheReadCost <= 0 {
 			cacheReadCost = model.InputCostPer1K * cacheRatio
 		}
-		charge.InputCost = float64(normalPromptTokens)/1000.0*model.InputCostPer1K + float64(charge.CacheWriteTokens)/1000.0*cacheWriteCost + float64(charge.CachedTokens)/1000.0*cacheReadCost
+		charge.InputCost = float64(normalPromptTokens)/1000.0*model.InputCostPer1K + float64(charge.CachedTokens)/1000.0*cacheReadCost
 		charge.OutputCost = float64(compTk) / 1000.0 * model.OutputCostPer1K
 		charge.TotalCost = charge.InputCost + charge.OutputCost
 		charge.TotalRevenue = charge.InputRevenue + charge.OutputRevenue

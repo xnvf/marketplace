@@ -1406,6 +1406,32 @@ func TestMarketplaceModelPricingIgnoresLegacyCacheWriteInputs(t *testing.T) {
 	}
 }
 
+func TestMarketplaceFrontendUsesSingleCacheHitPricingContract(t *testing.T) {
+	files := []string{
+		"../../web/marketplace/marketplace-app.js",
+		"../../web/marketplace/marketplace-channels.js",
+	}
+	for _, file := range files {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := string(body)
+		for _, forbidden := range []string{"缓存写入", "cache_write_price", "cache_write_cost", "CacheWrite"} {
+			if strings.Contains(src, forbidden) {
+				t.Fatalf("%s should not expose legacy cache-write pricing token %q", file, forbidden)
+			}
+		}
+	}
+	app, err := os.ReadFile("../../web/marketplace/marketplace-app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(app), "输入缓存命中") {
+		t.Fatalf("frontend should label the single cache price as input cache hit")
+	}
+}
+
 func TestMarketplaceModelModalitiesAreFirstClassFields(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/models", strings.NewReader(`{"name":"gpt-4o","input_modalities":["text","image","image"],"output_modalities":["text","audio"],"capability_tags":["chat"]}`))
 	model, err := decodeMarketplaceModelCreateRequest(req)

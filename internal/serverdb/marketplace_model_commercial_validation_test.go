@@ -70,3 +70,31 @@ func withMarketplaceModelFloat(m shared.MarketplaceModel, mutate func(*shared.Ma
 	mutate(&m)
 	return m
 }
+
+func TestMergeMarketplaceImportedModelIgnoresLegacyCacheWriteCommercialConfig(t *testing.T) {
+	existing := shared.MarketplaceModel{
+		ID:                   "mktm-existing",
+		Name:                 "gpt-legacy",
+		DisplayName:          "GPT Legacy",
+		VisibilityScope:      "private",
+		BillingUnit:          "request",
+		CacheWritePricePer1K: 0.01,
+		CacheWriteCostPer1K:  0.02,
+		Enabled:              true,
+	}
+	incoming := shared.MarketplaceModel{
+		Name:            "gpt-legacy",
+		DisplayName:     "GPT Legacy",
+		VisibilityScope: "public",
+		BillingUnit:     "token",
+		Enabled:         true,
+	}
+
+	merged := mergeMarketplaceImportedModel(existing, incoming)
+	if merged.VisibilityScope != "public" || merged.BillingUnit != "token" {
+		t.Fatalf("legacy cache-write-only config should not preserve commercial visibility/billing, got scope=%q unit=%q", merged.VisibilityScope, merged.BillingUnit)
+	}
+	if merged.CacheWritePricePer1K != 0 || merged.CacheWriteCostPer1K != 0 {
+		t.Fatalf("legacy cache-write pricing should be zeroed, got price=%f cost=%f", merged.CacheWritePricePer1K, merged.CacheWriteCostPer1K)
+	}
+}

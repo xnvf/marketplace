@@ -5876,6 +5876,8 @@ func prepareMarketplaceModelForStore(m shared.MarketplaceModel) shared.Marketpla
 	paramsJSON, _ := json.Marshal(m.DefaultParams)
 	m.DefaultParamsJSON = string(paramsJSON)
 	m.BillingUnit = normalizeMarketplaceStoreBillingUnit(m.Type, m.BillingUnit)
+	m.CacheWritePricePer1K = 0
+	m.CacheWriteCostPer1K = 0
 	return m
 }
 
@@ -6349,7 +6351,7 @@ func (s *Store) UpsertMarketplaceModels(ctx context.Context, models []shared.Mar
 
 func mergeMarketplaceImportedModel(existing, incoming shared.MarketplaceModel) shared.MarketplaceModel {
 	incoming.ID = existing.ID
-	hasCommercialConfig := existing.PricePer1K != 0 || existing.InputPricePer1K != 0 || existing.CacheWritePricePer1K != 0 || existing.CacheReadPricePer1K != 0 || existing.OutputPricePer1K != 0 || existing.InputCostPer1K != 0 || existing.CacheWriteCostPer1K != 0 || existing.CacheReadCostPer1K != 0 || existing.OutputCostPer1K != 0 || existing.UnitPrice != 0 || existing.UnitCost != 0
+	hasCommercialConfig := existing.PricePer1K != 0 || existing.InputPricePer1K != 0 || existing.CacheReadPricePer1K != 0 || existing.OutputPricePer1K != 0 || existing.InputCostPer1K != 0 || existing.CacheReadCostPer1K != 0 || existing.OutputCostPer1K != 0 || existing.UnitPrice != 0 || existing.UnitCost != 0
 	if strings.TrimSpace(existing.DisplayName) != "" {
 		incoming.DisplayName = existing.DisplayName
 	}
@@ -6383,9 +6385,6 @@ func mergeMarketplaceImportedModel(existing, incoming shared.MarketplaceModel) s
 	if existing.InputPricePer1K != 0 {
 		incoming.InputPricePer1K = existing.InputPricePer1K
 	}
-	if existing.CacheWritePricePer1K != 0 {
-		incoming.CacheWritePricePer1K = existing.CacheWritePricePer1K
-	}
 	if existing.CacheReadPricePer1K != 0 {
 		incoming.CacheReadPricePer1K = existing.CacheReadPricePer1K
 	}
@@ -6394,9 +6393,6 @@ func mergeMarketplaceImportedModel(existing, incoming shared.MarketplaceModel) s
 	}
 	if existing.InputCostPer1K != 0 {
 		incoming.InputCostPer1K = existing.InputCostPer1K
-	}
-	if existing.CacheWriteCostPer1K != 0 {
-		incoming.CacheWriteCostPer1K = existing.CacheWriteCostPer1K
 	}
 	if existing.CacheReadCostPer1K != 0 {
 		incoming.CacheReadCostPer1K = existing.CacheReadCostPer1K
@@ -9193,6 +9189,8 @@ func (s *Store) BulkUpdateMarketplaceModelsEnabled(ctx context.Context, ids []st
 }
 
 func (s *Store) BulkUpdateMarketplaceModels(ctx context.Context, ids []string, patch shared.MarketplaceModelBatchUpdate) error {
+	patch.CacheWritePricePer1K = nil
+	patch.CacheWriteCostPer1K = nil
 	if err := validateMarketplaceModelBatchCommercialValues(patch); err != nil {
 		return err
 	}

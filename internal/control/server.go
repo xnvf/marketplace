@@ -5010,7 +5010,7 @@ func (s *Server) handleMarketplaceModelBatch(w http.ResponseWriter, r *http.Requ
 		writeErr(w, http.StatusBadRequest, "ids required")
 		return
 	}
-	if req.Enabled == nil && req.InputPricePer1K == nil && req.CacheWritePricePer1K == nil && req.CacheReadPricePer1K == nil && req.OutputPricePer1K == nil && req.InputCostPer1K == nil && req.CacheWriteCostPer1K == nil && req.CacheReadCostPer1K == nil && req.OutputCostPer1K == nil && req.InputPricePerMillion == nil && req.CacheWritePricePerMillion == nil && req.CacheReadPricePerMillion == nil && req.OutputPricePerMillion == nil && req.InputCostPerMillion == nil && req.CacheWriteCostPerMillion == nil && req.CacheReadCostPerMillion == nil && req.OutputCostPerMillion == nil && req.UnitPrice == nil && req.UnitCost == nil && strings.TrimSpace(req.BillingUnit) == "" && strings.TrimSpace(req.RateGroupID) == "" && strings.TrimSpace(req.VisibilityScope) == "" {
+	if req.Enabled == nil && req.InputPricePer1K == nil && req.CacheReadPricePer1K == nil && req.OutputPricePer1K == nil && req.InputCostPer1K == nil && req.CacheReadCostPer1K == nil && req.OutputCostPer1K == nil && req.InputPricePerMillion == nil && req.CacheReadPricePerMillion == nil && req.OutputPricePerMillion == nil && req.InputCostPerMillion == nil && req.CacheReadCostPerMillion == nil && req.OutputCostPerMillion == nil && req.UnitPrice == nil && req.UnitCost == nil && strings.TrimSpace(req.BillingUnit) == "" && strings.TrimSpace(req.RateGroupID) == "" && strings.TrimSpace(req.VisibilityScope) == "" {
 		writeErr(w, http.StatusBadRequest, "batch change required")
 		return
 	}
@@ -6618,7 +6618,7 @@ func (s *Server) checkMarketplaceChannel(ctx context.Context, ch shared.Marketpl
 		return result
 	}
 	checkReq = checkReq.WithContext(ctx)
-	result["url"] = checkReq.URL.String()
+	result["url"] = redactMarketplaceURLSecrets(checkReq.URL.String())
 	resp, err := marketplaceSecureHTTPClient(10 * time.Second).Do(checkReq)
 	latency := time.Since(started).Milliseconds()
 	result["latency_ms"] = latency
@@ -6701,26 +6701,27 @@ func (s *Server) fetchMarketplaceChannelModels(ctx context.Context, ch shared.Ma
 		return nil, "", "", err
 	}
 	fetchReq = fetchReq.WithContext(ctx)
+	safeURL := redactMarketplaceURLSecrets(fetchReq.URL.String())
 	resp, err := marketplaceSecureHTTPClient(15 * time.Second).Do(fetchReq)
 	if err != nil {
 		if fallback := defaultMarketplaceModelsForProvider(ch.ProviderType); len(fallback) > 0 {
-			return fallback, "default", fetchReq.URL.String(), nil
+			return fallback, "default", safeURL, nil
 		}
-		return nil, "", fetchReq.URL.String(), err
+		return nil, "", safeURL, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if fallback := defaultMarketplaceModelsForProvider(ch.ProviderType); len(fallback) > 0 {
-			return fallback, "default", fetchReq.URL.String(), fmt.Errorf("provider returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+			return fallback, "default", safeURL, fmt.Errorf("provider returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 		}
-		return nil, "", fetchReq.URL.String(), fmt.Errorf("provider returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, "", safeURL, fmt.Errorf("provider returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}
 	models, err := parseMarketplaceFetchedModels(ch.ProviderType, resp.Body)
 	if err != nil {
-		return nil, "", fetchReq.URL.String(), err
+		return nil, "", safeURL, err
 	}
-	return models, strings.ToLower(strings.TrimSpace(ch.ProviderType)), fetchReq.URL.String(), nil
+	return models, strings.ToLower(strings.TrimSpace(ch.ProviderType)), safeURL, nil
 }
 
 func (s *Server) handleMarketplaceChannelFetchModels(w http.ResponseWriter, r *http.Request) {
@@ -6768,10 +6769,11 @@ func (s *Server) handleMarketplaceChannelFetchModels(w http.ResponseWriter, r *h
 		return
 	}
 	fetchReq = fetchReq.WithContext(r.Context())
+	safeURL := redactMarketplaceURLSecrets(fetchReq.URL.String())
 	resp, err := marketplaceSecureHTTPClient(15 * time.Second).Do(fetchReq)
 	if err != nil {
 		if fallback := defaultMarketplaceModelsForProvider(providerType); len(fallback) > 0 {
-			writeJSON(w, map[string]any{"models": fallback, "total": len(fallback), "url": fetchReq.URL.String(), "source": "default"})
+			writeJSON(w, map[string]any{"models": fallback, "total": len(fallback), "url": safeURL, "source": "default"})
 			return
 		}
 		writeErr(w, http.StatusBadGateway, "fetch failed: "+err.Error())
@@ -6782,7 +6784,7 @@ func (s *Server) handleMarketplaceChannelFetchModels(w http.ResponseWriter, r *h
 	if resp.StatusCode >= 400 {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		if fallback := defaultMarketplaceModelsForProvider(providerType); len(fallback) > 0 {
-			writeJSON(w, map[string]any{"models": fallback, "total": len(fallback), "url": fetchReq.URL.String(), "source": "default", "warning": fmt.Sprintf("provider returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))})
+			writeJSON(w, map[string]any{"models": fallback, "total": len(fallback), "url": safeURL, "source": "default", "warning": fmt.Sprintf("provider returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))})
 			return
 		}
 		writeErr(w, http.StatusBadGateway, fmt.Sprintf("provider returned %d: %s", resp.StatusCode, strings.TrimSpace(string(body))))
@@ -6794,7 +6796,7 @@ func (s *Server) handleMarketplaceChannelFetchModels(w http.ResponseWriter, r *h
 		writeErr(w, http.StatusBadGateway, "parse models response: "+err.Error())
 		return
 	}
-	writeJSON(w, map[string]any{"models": models, "total": len(models), "url": fetchReq.URL.String(), "source": strings.ToLower(strings.TrimSpace(providerType))})
+	writeJSON(w, map[string]any{"models": models, "total": len(models), "url": safeURL, "source": strings.ToLower(strings.TrimSpace(providerType))})
 }
 
 // User Groups (admin)
