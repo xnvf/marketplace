@@ -5367,7 +5367,11 @@ func (s *Server) handleMarketplaceSystemOptions(w http.ResponseWriter, r *http.R
 			return
 		}
 		if def.Key == "RegisterEnabled" || def.Key == "PasswordRegisterEnabled" || def.Key == "QuotaForNewUser" {
-			reg, _ := s.store.GetMarketplaceRegistrationSettings(r.Context())
+			reg, err := s.store.GetMarketplaceRegistrationSettings(r.Context())
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
 			switch def.Key {
 			case "RegisterEnabled", "PasswordRegisterEnabled":
 				reg.RegisterEnabled = strings.EqualFold(value, "true")

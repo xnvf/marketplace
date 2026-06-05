@@ -63,8 +63,8 @@ Audit checklist for every route:
 | `/api/marketplace/audit-events` | Admin | GET | admin-only, detail redaction | 待审计 |
 | `/api/marketplace/risk-settings` | Admin | GET/PUT | attack thresholds, invalid values | 待审计 |
 | `/api/marketplace/risk/ip-bans` | Admin | GET/DELETE | ban list cleanup, validation | 待审计 |
-| `/api/marketplace/system-options` | Admin | GET/PUT/PATCH | option key allowlist, types, no unsafe defaults | 待审计 |
-| `/api/marketplace/system-options/` | Admin | GET/PUT/PATCH | option key path handling | 待审计 |
+| `/api/marketplace/system-options` | Admin | GET/PUT/PATCH | option key allowlist, types, no unsafe defaults | 已审计 |
+| `/api/marketplace/system-options/` | Admin | GET/PUT/PATCH | option key path handling | 已审计 |
 | `/api/marketplace/system-settings` | Admin | GET/PUT | public/private setting separation | 待审计 |
 | `/api/marketplace/registration` | Admin | GET/PUT | invite-required logic, defaults | 待审计 |
 | `/api/marketplace/invites` | Admin | GET/POST | duplicate invite, max uses, expiry | 待审计 |
@@ -192,3 +192,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-1 | Debug surface `/debug/pprof/*` | 修复: removed raw pprof registration from marketplace runtime |
 | 2026-06-05 pass-2 | Money surface recharge callback/redeem/recharge plan values | 修复: reject negative recharge plan amounts and non-positive credit |
 | 2026-06-05 pass-3 | Integration CQYD publish | 修复: validate gateway URL before storing provider/channel upstream |
+| 2026-06-05 pass-4 | System options registration sync | 修复: handle registration settings read failures before writing mirrored settings |
