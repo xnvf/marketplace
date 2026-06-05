@@ -181,6 +181,24 @@ func TestMarketplaceInterfaceAuditTaskListsEveryRegisteredRoute(t *testing.T) {
 	}
 }
 
+func TestMarketplaceRuntimeDoesNotExposeRawPprofContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		`"net/http/pprof"`,
+		`mux.Handle("/debug/pprof/`,
+		`pprof.Profile`,
+		`pprof.Trace`,
+	} {
+		if strings.Contains(src, token) {
+			t.Fatalf("marketplace runtime must not expose raw pprof endpoint token %s", token)
+		}
+	}
+}
+
 func TestMarketplaceAuditEventsRequireAdminContract(t *testing.T) {
 	body, err := os.ReadFile("server.go")
 	if err != nil {
