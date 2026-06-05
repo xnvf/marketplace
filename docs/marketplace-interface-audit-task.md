@@ -41,7 +41,7 @@ Audit checklist for every route:
 | `/v1/audio/` | Marketplace API key | POST/OPTIONS | audio modality, upload/body limit | 待审计 |
 | `/v1/rerank` | Marketplace API key | POST/OPTIONS | rerank modality, billing | 待审计 |
 | `/v1/reranks` | Marketplace API key | POST/OPTIONS | rerank alias compatibility | 待审计 |
-| `/v1/ws` | Marketplace API key / WS auth setting | GET | WebSocket auth, upgrade limits | 待审计 |
+| `/v1/ws` | Marketplace API key / WS auth setting | GET | WebSocket auth, key expiry/IP allowlist, user state, upgrade limits | 已审计 |
 | `/api/marketplace/auth/login` | Public auth | POST | brute force, session persistence | 待审计 |
 | `/api/marketplace/auth/logout` | Session optional | POST | session cleanup | 待审计 |
 | `/api/marketplace/auth/session` | Cookie session | GET | disabled user invalidation | 待审计 |
@@ -202,3 +202,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-11 | Invite/redeem code creation | 修复: ignore client-supplied used_count so new invite/redeem codes always start unused |
 | 2026-06-05 pass-12 | User update/delete writes | 修复: require rows affected for admin user update/delete so missing users do not return false success |
 | 2026-06-05 pass-13 | Rate groups and quotas | 修复: reject negative rate ratios and quota token limits; centralize rate-group default normalization |
+| 2026-06-05 pass-14 | WebSocket auth | 修复: when websocket auth is enabled, validate key expiry/IP allowlist and owning user state before upgrade handling |

@@ -924,6 +924,20 @@ func (s *Server) handleMarketplaceWebSocket(w http.ResponseWriter, r *http.Reque
 			writeOpenAIError(w, http.StatusUnauthorized, "invalid key", "invalid_request_error")
 			return
 		}
+		clientIP, _ := requestClientHost(r)
+		if err := marketplaceKeyCanStartRequest(key, clientIP, 0, 0, time.Now().UTC()); err != nil {
+			writeOpenAIError(w, http.StatusForbidden, err.Error(), "invalid_request_error")
+			return
+		}
+		user, err := s.store.GetMarketplaceUser(r.Context(), key.UserID)
+		if err != nil {
+			writeOpenAIError(w, http.StatusUnauthorized, "invalid key user", "invalid_request_error")
+			return
+		}
+		if err := marketplaceUserCanStartRequest(user); err != nil {
+			writeOpenAIError(w, http.StatusForbidden, err.Error(), "invalid_request_error")
+			return
+		}
 	}
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		writeOpenAIError(w, http.StatusBadRequest, "websocket upgrade required", "invalid_request_error")
