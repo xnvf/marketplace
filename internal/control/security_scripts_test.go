@@ -37,6 +37,34 @@ func TestMarketplaceCapacityScriptTenKContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceDeployScriptContract(t *testing.T) {
+	bodyBytes, err := os.ReadFile("../../deploy/marketplace/deploy.sh")
+	if err != nil {
+		t.Fatalf("marketplace deploy script missing: %v", err)
+	}
+	body := string(bodyBytes)
+	for _, token := range []string{
+		"set -euo pipefail",
+		"docker compose --env-file",
+		"docker compose pull",
+		"docker compose up -d",
+		"GHCR_TOKEN",
+		"MARKETPLACE_AUTH_PASSWORD",
+		"replace-with-long-random-admin-password",
+		"/api/health",
+		"ghcr.io/xnvf/marketplace:1.0.1",
+		"ghcr.io/xnvf/marketplace-postgres:16-alpine",
+		"ghcr.io/xnvf/marketplace-clickhouse:24-alpine",
+	} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("deploy script missing contract token %s", token)
+		}
+	}
+	if strings.Contains(body, "ghp_") || strings.Contains(body, "github_pat_") {
+		t.Fatalf("deploy script must not contain real GitHub tokens")
+	}
+}
+
 func TestMarketplaceDeployConfigRequiresExplicitSecrets(t *testing.T) {
 	configBytes, err := os.ReadFile("../../configs/marketplace.json")
 	if err != nil {

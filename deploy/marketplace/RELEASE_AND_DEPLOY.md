@@ -174,35 +174,35 @@ docker image inspect ghcr.io/xnvf/marketplace:1.0.1 --format '{{.RepoDigests}} {
 docker run --rm ghcr.io/xnvf/marketplace:1.0.1 ./marketplace -version
 ```
 
-## 8. Compose 运行完整平台
+## 8. 一键部署完整平台
 
 完整平台包含 Marketplace、PostgreSQL、ClickHouse。PostgreSQL 和 ClickHouse 只在 Docker 内部网络通信，不对宿主机暴露端口；因此 compose 默认不需要你填写 Postgres/ClickHouse 密码。
 
-部署目录：
-
-```bash
-/opt/marketplace-deploy
-```
-
-创建部署目录：
-
-```bash
-mkdir -p /opt/marketplace-deploy
-cd /opt/marketplace-deploy
-```
-
-需要放入两个文件：
+部署文件已经统一放在项目的 `deploy/marketplace` 目录：
 
 ```text
-/opt/marketplace-deploy/docker-compose.yml
-/opt/marketplace-deploy/.env
+deploy/marketplace/docker-compose.yml
+deploy/marketplace/.env.example
+deploy/marketplace/deploy.sh
+deploy/marketplace/README.md
+deploy/marketplace/RELEASE_AND_DEPLOY.md
 ```
 
-如果是在当前机器，可以从项目里复制：
+另一台服务器只需要拉取仓库、修改 `.env`、执行脚本：
 
 ```bash
-cp /root/marketplace/deploy/marketplace/docker-compose.yml /opt/marketplace-deploy/docker-compose.yml
-cp /root/marketplace/deploy/marketplace/.env.example /opt/marketplace-deploy/.env
+cd /opt
+git clone https://github.com/xnvf/marketplace.git marketplace
+cd /opt/marketplace/deploy/marketplace
+cp .env.example .env
+nano .env
+GHCR_TOKEN="xx" ./deploy.sh
+```
+
+如果镜像是公开包，或者服务器已经登录过 GHCR，可以直接执行：
+
+```bash
+./deploy.sh
 ```
 
 镜像内已经包含默认 `configs/marketplace.json`；运行期设置会写入数据库，并可在前端系统设置里维护。
@@ -210,7 +210,7 @@ cp /root/marketplace/deploy/marketplace/.env.example /opt/marketplace-deploy/.en
 编辑 `.env`：
 
 ```bash
-nano /opt/marketplace-deploy/.env
+nano /opt/marketplace/deploy/marketplace/.env
 ```
 
 至少确认：
@@ -239,23 +239,26 @@ MARKETPLACE_DOCKER_LOG_MAX_FILE=5
 | `MARKETPLACE_DOCKER_LOG_MAX_SIZE` | Docker 容器 stdout/stderr 单日志文件大小。 |
 | `MARKETPLACE_DOCKER_LOG_MAX_FILE` | Docker 容器 stdout/stderr 日志文件保留数量。 |
 
-启动：
+`deploy.sh` 会执行下面这些动作：
+
+| 步骤 | 作用 |
+| --- | --- |
+| 检查 Docker Compose | 确认服务器有 Docker 和 `docker compose` 插件。 |
+| 创建 `.env` | 如果 `.env` 不存在，从 `.env.example` 复制并要求你先编辑。 |
+| 校验 `.env` | 强制要求替换 `MARKETPLACE_AUTH_PASSWORD`，并确认镜像来自 `ghcr.io/xnvf`。 |
+| 登录 GHCR | 如果提供 `GHCR_TOKEN`，脚本会执行 `docker login ghcr.io -u xnvf --password-stdin`。 |
+| 渲染配置 | 执行 `docker compose --env-file .env config`，提前发现 compose 配置错误。 |
+| 拉取镜像 | 执行 `docker compose pull`，拉取应用、PostgreSQL、ClickHouse 镜像。 |
+| 启动平台 | 执行 `docker compose up -d`，后台启动完整平台。 |
+| 健康检查 | 轮询 `/api/health`，确认服务可访问。 |
+
+脚本等价的手工命令是：
 
 ```bash
-cd /opt/marketplace-deploy
-echo "xx" | docker login ghcr.io -u xnvf --password-stdin
-docker compose --env-file .env pull
-docker compose --env-file .env up -d
-docker compose --env-file .env ps
+docker compose --env-file .env -f docker-compose.yml pull
+docker compose --env-file .env -f docker-compose.yml up -d
+docker compose --env-file .env -f docker-compose.yml ps
 ```
-
-命令作用：
-
-| 命令 | 作用 |
-| --- | --- |
-| `docker compose --env-file .env pull` | 拉取应用、PostgreSQL、ClickHouse 镜像。 |
-| `docker compose --env-file .env up -d` | 后台启动完整平台。 |
-| `docker compose --env-file .env ps` | 查看容器是否 running/healthy。 |
 
 启动后访问：
 
