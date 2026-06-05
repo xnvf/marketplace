@@ -2,6 +2,7 @@ package serverdb
 
 import (
 	"context"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -348,6 +349,24 @@ func TestMarketplaceRechargePlanValidationRejectsNegativeValues(t *testing.T) {
 	}
 	if err := validateMarketplaceRechargePlanValues(normalizeMarketplaceStoreRechargePlan(shared.MarketplaceRechargePlan{Name: "ok", Amount: 100, BonusAmount: 20, Price: 99})); err != nil {
 		t.Fatalf("valid recharge plan rejected: %v", err)
+	}
+}
+
+func TestMarketplaceRechargePlanValidationRejectsNonFiniteValues(t *testing.T) {
+	cases := []shared.MarketplaceRechargePlan{
+		{Name: "nan-amount", Amount: math.NaN(), BonusAmount: 0, CreditAmount: 1, Price: 1},
+		{Name: "inf-amount", Amount: math.Inf(1), BonusAmount: 0, CreditAmount: 1, Price: 1},
+		{Name: "nan-bonus", Amount: 1, BonusAmount: math.NaN(), CreditAmount: 1, Price: 1},
+		{Name: "inf-bonus", Amount: 1, BonusAmount: math.Inf(1), CreditAmount: 1, Price: 1},
+		{Name: "nan-credit", Amount: 1, BonusAmount: 0, CreditAmount: math.NaN(), Price: 1},
+		{Name: "inf-credit", Amount: 1, BonusAmount: 0, CreditAmount: math.Inf(1), Price: 1},
+		{Name: "nan-price", Amount: 1, BonusAmount: 0, CreditAmount: 1, Price: math.NaN()},
+		{Name: "inf-price", Amount: 1, BonusAmount: 0, CreditAmount: 1, Price: math.Inf(1)},
+	}
+	for _, tc := range cases {
+		if err := validateMarketplaceRechargePlanValues(normalizeMarketplaceStoreRechargePlan(tc)); err == nil {
+			t.Fatalf("non-finite recharge plan value accepted: %#v", tc)
+		}
 	}
 }
 
