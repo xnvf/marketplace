@@ -218,6 +218,41 @@ func TestMarketplaceWebSocketAuthValidatesKeyAndUserContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceEffectivePolicyErrorsFailClosedContract(t *testing.T) {
+	gatewayBody, err := os.ReadFile("gateway.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverBody, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gateway := string(gatewayBody)
+	server := string(serverBody)
+	if !strings.Contains(gateway, "func (s *Server) marketplaceEffectiveUserPolicy(ctx context.Context, user shared.MarketplaceUser) (shared.MarketplaceUserGroup, shared.MarketplaceRateGroup, error)") {
+		t.Fatalf("effective policy must return an error so callers can fail closed")
+	}
+	for _, forbidden := range []string{
+		"userGroup, _ = s.marketplaceEffectiveUserPolicy",
+		"userGroup, _ := s.marketplaceEffectiveUserPolicy",
+		"userGroup, userRateGroup := s.marketplaceEffectiveUserPolicy",
+		"group, _ := s.marketplaceEffectiveUserPolicy",
+	} {
+		if strings.Contains(gateway, forbidden) || strings.Contains(server, forbidden) {
+			t.Fatalf("effective policy errors must not be ignored: %s", forbidden)
+		}
+	}
+	for _, token := range []string{
+		"policyErr != nil",
+		"effective policy",
+		"return effective, rateGroup, nil",
+	} {
+		if !strings.Contains(gateway, token) && !strings.Contains(server, token) {
+			t.Fatalf("effective policy fail-closed contract missing %s", token)
+		}
+	}
+}
+
 func TestMarketplaceInterfaceAuditTaskListsEveryRegisteredRoute(t *testing.T) {
 	body, err := os.ReadFile("server.go")
 	if err != nil {
