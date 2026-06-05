@@ -294,6 +294,43 @@ func TestMarketplaceWriteRowsAffectedContracts(t *testing.T) {
 	}
 }
 
+func TestMarketplaceUserWriteRowsAffectedContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	fn := func(name string) string {
+		start := strings.Index(src, name)
+		if start < 0 {
+			t.Fatalf("function missing %s", name)
+		}
+		part := src[start:]
+		if next := strings.Index(part[1:], "\nfunc "); next >= 0 {
+			part = part[:next+1]
+		}
+		return part
+	}
+	required := map[string][]string{
+		"func (s *Store) DeleteMarketplaceUser(ctx context.Context": {
+			"res, err := tx.ExecContext(ctx, `DELETE FROM marketplace_users WHERE id=$1`, id)",
+			"ensureMarketplaceRowsAffected(res)",
+		},
+		"func (s *Store) UpdateMarketplaceUser(ctx context.Context": {
+			"res, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET display_name=$2",
+			"ensureMarketplaceRowsAffected(res)",
+		},
+	}
+	for name, tokens := range required {
+		part := fn(name)
+		for _, token := range tokens {
+			if !strings.Contains(part, token) {
+				t.Fatalf("user write rows-affected contract missing %s in %s", token, name)
+			}
+		}
+	}
+}
+
 func TestMarketplaceReferenceValidationContracts(t *testing.T) {
 	body, err := os.ReadFile("store.go")
 	if err != nil {
