@@ -36,3 +36,33 @@ func TestMarketplaceCapacityScriptTenKContract(t *testing.T) {
 		}
 	}
 }
+
+func TestMarketplaceDeployConfigRequiresExplicitSecrets(t *testing.T) {
+	configBytes, err := os.ReadFile("../../configs/marketplace.json")
+	if err != nil {
+		t.Fatalf("marketplace config missing: %v", err)
+	}
+	composeBytes, err := os.ReadFile("../../deploy/marketplace/docker-compose.yml")
+	if err != nil {
+		t.Fatalf("marketplace compose missing: %v", err)
+	}
+	combined := string(configBytes) + "\n" + string(composeBytes)
+	for _, forbidden := range []string{"change-me-now", "change-this-integration-token", "_pg_change_me", "_ch_change_me"} {
+		if strings.Contains(combined, forbidden) {
+			t.Fatalf("deploy/config must not contain default placeholder secret %s", forbidden)
+		}
+	}
+	compose := string(composeBytes)
+	for _, token := range []string{
+		"${MARKETPLACE_PG_PASSWORD:?",
+		"${MARKETPLACE_CH_PASSWORD:?",
+		"${MARKETPLACE_AUTH_PASSWORD:?",
+		"MARKETPLACE_POSTGRES_DSN",
+		"MARKETPLACE_CLICKHOUSE_PASSWORD",
+		"read_only: true",
+	} {
+		if !strings.Contains(compose, token) {
+			t.Fatalf("compose should require explicit secret/hardening token %s", token)
+		}
+	}
+}
