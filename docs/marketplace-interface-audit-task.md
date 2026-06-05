@@ -26,11 +26,11 @@ Audit checklist for every route:
 | `/` | Public page | GET/HEAD | root/static fallback correctness | 待审计 |
 | `/api/health` | Public health | GET | no sensitive internals | 待审计 |
 | `/marketplace/` | Public static | GET | cache policy, path traversal | 待审计 |
-| `/debug/pprof/` | Debug | GET | production exposure | 待审计 |
-| `/debug/pprof/cmdline` | Debug | GET | production exposure | 待审计 |
-| `/debug/pprof/profile` | Debug | GET | production exposure, CPU load | 待审计 |
-| `/debug/pprof/symbol` | Debug | GET/POST | production exposure | 待审计 |
-| `/debug/pprof/trace` | Debug | GET | production exposure, CPU/load | 待审计 |
+| `/debug/pprof/` | Debug | GET | production exposure | 已移除 |
+| `/debug/pprof/cmdline` | Debug | GET | production exposure | 已移除 |
+| `/debug/pprof/profile` | Debug | GET | production exposure, CPU load | 已移除 |
+| `/debug/pprof/symbol` | Debug | GET/POST | production exposure | 已移除 |
+| `/debug/pprof/trace` | Debug | GET | production exposure, CPU/load | 已移除 |
 | `/v1/models` | Marketplace API key | GET/OPTIONS | key auth, user/model group visibility, mapping aliases | 待审计 |
 | `/v1/models/` | Marketplace API key | GET/OPTIONS | model detail visibility, mapping aliases | 待审计 |
 | `/v1/chat/completions` | Marketplace API key | POST/OPTIONS | routing, quota, billing, streaming settlement | 待审计 |
@@ -189,4 +189,4 @@ Audit checklist for every route:
 | Pass | Scope | Result |
 |---|---|---|
 | 2026-06-05 pass-0 | Inventory created from `mux.HandleFunc` plus static/debug routes | 待审计 |
-
+| 2026-06-05 pass-1 | Debug surface `/debug/pprof/*` | 修复: removed raw pprof registration from marketplace runtime |

@@ -16,7 +16,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"net/http/pprof"
 	"net/url"
 	"os"
 	"reflect"
@@ -350,12 +349,6 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) RunMarketplace(ctx context.Context, webRoot string) error {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handleMarketplaceRoot)
-	// pprof debugging endpoints (protected by auth in production via reverse proxy)
-	mux.Handle("/debug/pprof/", http.HandlerFunc(pprof.Index))
-	mux.Handle("/debug/pprof/cmdline", http.HandlerFunc(pprof.Cmdline))
-	mux.Handle("/debug/pprof/profile", http.HandlerFunc(pprof.Profile))
-	mux.Handle("/debug/pprof/symbol", http.HandlerFunc(pprof.Symbol))
-	mux.Handle("/debug/pprof/trace", http.HandlerFunc(pprof.Trace))
 	mux.HandleFunc("/api/health", s.handleMarketplaceHealth)
 	s.registerMarketplaceOpenAIRoutes(mux)
 	s.registerMarketplaceStatic(mux, webRoot)
