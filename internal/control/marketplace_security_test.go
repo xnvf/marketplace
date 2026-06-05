@@ -99,6 +99,20 @@ func TestValidateMarketplaceUpstreamBaseURLAllowPrivateStillValidatesURLShape(t 
 	}
 }
 
+func TestMarketplaceURLSecretRedaction(t *testing.T) {
+	got := redactMarketplaceURLSecrets("https://generativelanguage.googleapis.com/v1beta/models?key=secret-key&alt=sse&api_key=other&access_token=token")
+	for _, leaked := range []string{"secret-key", "other", "token"} {
+		if strings.Contains(got, leaked) {
+			t.Fatalf("redacted URL leaked %q in %s", leaked, got)
+		}
+	}
+	for _, kept := range []string{"alt=sse", "key=%5BREDACTED%5D", "api_key=%5BREDACTED%5D", "access_token=%5BREDACTED%5D"} {
+		if !strings.Contains(got, kept) {
+			t.Fatalf("redacted URL missing %q in %s", kept, got)
+		}
+	}
+}
+
 func TestMarketplaceSecureTransportPoolSettingsSupportTenKConcurrency(t *testing.T) {
 	settings := marketplaceSecureTransportPoolSettings()
 	if settings.MaxIdleConns < 20000 || settings.MaxIdleConnsPerHost < 10000 {
