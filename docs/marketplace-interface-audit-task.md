@@ -48,7 +48,7 @@ Audit checklist for every route:
 | `/api/marketplace/auth/register` | Public auth | POST | registration settings, invite race, session persistence | 待审计 |
 | `/api/marketplace/auth/profile` | Marketplace session | GET/PUT | user-only fields, settings validation, settings read errors | 已审计 |
 | `/api/marketplace/auth/password` | Marketplace session | PUT | password validation, session continuity | 待审计 |
-| `/api/marketplace/public-settings` | Public | GET | no admin-only setting leak | 待审计 |
+| `/api/marketplace/public-settings` | Public | GET | public payload only, no payment/routing setting leak | 已审计 |
 | `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation, commercial values, policy read fail-closed | 已审计 |
 | `/api/marketplace/models/` | Session, admin writes | DELETE | user cannot delete, cleanup refs | 待审计 |
 | `/api/marketplace/models/export` | Admin | GET/POST | export no secrets/internal-only data | 待审计 |
@@ -65,7 +65,7 @@ Audit checklist for every route:
 | `/api/marketplace/risk/ip-bans` | Admin | GET/DELETE | ban list cleanup, validation | 待审计 |
 | `/api/marketplace/system-options` | Admin | GET/PUT/PATCH | option key allowlist, types, no unsafe defaults | 已审计 |
 | `/api/marketplace/system-options/` | Admin | GET/PUT/PATCH | option key path handling | 已审计 |
-| `/api/marketplace/system-settings` | Admin | GET/PUT | public/private setting separation | 待审计 |
+| `/api/marketplace/system-settings` | Admin | GET/PUT | public/private setting separation, runtime read fail-closed | 已审计 |
 | `/api/marketplace/registration` | Admin | GET/PUT | invite-required logic, defaults, settings read fail-closed, default balance validation | 已审计 |
 | `/api/marketplace/invites` | Admin | GET/POST | duplicate invite, max uses, expiry, create starts unused | 已审计 |
 | `/api/marketplace/invites/` | Admin | DELETE | id validation, rows affected | 已审计 |

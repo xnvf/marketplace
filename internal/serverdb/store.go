@@ -8031,75 +8031,186 @@ func (s *Store) PutMarketplaceRiskSettings(ctx context.Context, settings shared.
 }
 
 func (s *Store) GetMarketplaceSystemSettings(ctx context.Context) (shared.MarketplaceSystemSettings, error) {
-	registration, _ := s.GetMarketplaceRegistrationSettings(ctx)
+	registration, err := s.GetMarketplaceRegistrationSettings(ctx)
+	if err != nil {
+		return shared.MarketplaceSystemSettings{}, err
+	}
 	settings := shared.MarketplaceSystemSettings{
 		RegisterEnabled: registration.RegisterEnabled,
 		InviteRequired:  registration.InviteRequired,
 		DefaultBalance:  registration.DefaultBalance,
 		DefaultGroupID:  registration.DefaultGroupID,
 	}
-	settings.PlatformName, _ = s.GetRuntimeValue(ctx, "marketplace_platform_name")
-	settings.LogoURL, _ = s.GetRuntimeValue(ctx, "marketplace_logo_url")
-	settings.Announcement, _ = s.GetRuntimeValue(ctx, "marketplace_announcement")
-	settings.FooterText, _ = s.GetRuntimeValue(ctx, "marketplace_footer_text")
-	settings.SupportURL, _ = s.GetRuntimeValue(ctx, "marketplace_support_url")
-	settings.HomeTitle, _ = s.GetRuntimeValue(ctx, "marketplace_home_title")
-	settings.HomeSubtitle, _ = s.GetRuntimeValue(ctx, "marketplace_home_subtitle")
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_announcements"); strings.TrimSpace(raw) != "" {
-		_ = json.Unmarshal([]byte(raw), &settings.Announcements)
+
+	readRuntime := func(key string) (string, error) {
+		raw, err := s.GetRuntimeValue(ctx, key)
+		if err != nil {
+			err = fmt.Errorf("marketplace system setting %s: %w", key, err)
+			return "", err
+		}
+		return raw, nil
 	}
-	rawAnnouncementsEnabled, _ := s.GetRuntimeValue(ctx, "marketplace_announcements_enabled")
+	parseContentItems := func(key string) ([]shared.MarketplaceContentItem, error) {
+		raw, err := readRuntime(key)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(raw) == "" {
+			return nil, nil
+		}
+		var items []shared.MarketplaceContentItem
+		if err := json.Unmarshal([]byte(raw), &items); err != nil {
+			err = fmt.Errorf("marketplace system setting %s: %w", key, err)
+			return nil, err
+		}
+		return items, nil
+	}
+	parsePriceTemplates := func(key string) ([]shared.MarketplacePriceTemplate, error) {
+		raw, err := readRuntime(key)
+		if err != nil {
+			return nil, err
+		}
+		if strings.TrimSpace(raw) == "" {
+			return nil, nil
+		}
+		var templates []shared.MarketplacePriceTemplate
+		if err := json.Unmarshal([]byte(raw), &templates); err != nil {
+			err = fmt.Errorf("marketplace system setting %s: %w", key, err)
+			return nil, err
+		}
+		return templates, nil
+	}
+	parseIntSetting := func(key string) (int, error) {
+		raw, err := readRuntime(key)
+		if err != nil {
+			return 0, err
+		}
+		if strings.TrimSpace(raw) == "" {
+			return 0, nil
+		}
+		value, err := strconv.Atoi(raw)
+		if err != nil {
+			err = fmt.Errorf("marketplace system setting %s: %w", key, err)
+			return 0, err
+		}
+		return value, nil
+	}
+
+	if settings.PlatformName, err = readRuntime("marketplace_platform_name"); err != nil {
+		return settings, err
+	}
+	if settings.LogoURL, err = readRuntime("marketplace_logo_url"); err != nil {
+		return settings, err
+	}
+	if settings.Announcement, err = readRuntime("marketplace_announcement"); err != nil {
+		return settings, err
+	}
+	if settings.FooterText, err = readRuntime("marketplace_footer_text"); err != nil {
+		return settings, err
+	}
+	if settings.SupportURL, err = readRuntime("marketplace_support_url"); err != nil {
+		return settings, err
+	}
+	if settings.HomeTitle, err = readRuntime("marketplace_home_title"); err != nil {
+		return settings, err
+	}
+	if settings.HomeSubtitle, err = readRuntime("marketplace_home_subtitle"); err != nil {
+		return settings, err
+	}
+	if settings.Announcements, err = parseContentItems("marketplace_announcements"); err != nil {
+		return settings, err
+	}
+	rawAnnouncementsEnabled, err := readRuntime("marketplace_announcements_enabled")
+	if err != nil {
+		return settings, err
+	}
 	settings.AnnouncementsEnabled = rawAnnouncementsEnabled != "false"
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_api_info"); strings.TrimSpace(raw) != "" {
-		_ = json.Unmarshal([]byte(raw), &settings.APIInfo)
+	if settings.APIInfo, err = parseContentItems("marketplace_api_info"); err != nil {
+		return settings, err
 	}
-	rawAPIInfoEnabled, _ := s.GetRuntimeValue(ctx, "marketplace_api_info_enabled")
+	rawAPIInfoEnabled, err := readRuntime("marketplace_api_info_enabled")
+	if err != nil {
+		return settings, err
+	}
 	settings.APIInfoEnabled = rawAPIInfoEnabled != "false"
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_faq"); strings.TrimSpace(raw) != "" {
-		_ = json.Unmarshal([]byte(raw), &settings.FAQ)
+	if settings.FAQ, err = parseContentItems("marketplace_faq"); err != nil {
+		return settings, err
 	}
-	rawFAQEnabled, _ := s.GetRuntimeValue(ctx, "marketplace_faq_enabled")
+	rawFAQEnabled, err := readRuntime("marketplace_faq_enabled")
+	if err != nil {
+		return settings, err
+	}
 	settings.FAQEnabled = rawFAQEnabled != "false"
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_email_login_enabled"); raw == "true" {
+	raw, err := readRuntime("marketplace_email_login_enabled")
+	if err != nil {
+		return settings, err
+	}
+	if raw == "true" {
 		settings.EmailLoginEnabled = true
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_oidc_enabled"); raw == "true" {
+	raw, err = readRuntime("marketplace_oidc_enabled")
+	if err != nil {
+		return settings, err
+	}
+	if raw == "true" {
 		settings.OIDCEnabled = true
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_payment_enabled"); raw == "true" {
+	raw, err = readRuntime("marketplace_payment_enabled")
+	if err != nil {
+		return settings, err
+	}
+	if raw == "true" {
 		settings.PaymentEnabled = true
 	}
-	settings.PaymentProvider, _ = s.GetRuntimeValue(ctx, "marketplace_payment_provider")
-	settings.PaymentNotifyURL, _ = s.GetRuntimeValue(ctx, "marketplace_payment_notify_url")
-	settings.DefaultModelScope, _ = s.GetRuntimeValue(ctx, "marketplace_default_model_scope")
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_route_fallback"); raw == "true" {
+	if settings.PaymentProvider, err = readRuntime("marketplace_payment_provider"); err != nil {
+		return settings, err
+	}
+	if settings.PaymentNotifyURL, err = readRuntime("marketplace_payment_notify_url"); err != nil {
+		return settings, err
+	}
+	if settings.DefaultModelScope, err = readRuntime("marketplace_default_model_scope"); err != nil {
+		return settings, err
+	}
+	raw, err = readRuntime("marketplace_route_fallback")
+	if err != nil {
+		return settings, err
+	}
+	if raw == "true" {
 		settings.RouteFallback = true
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_cross_group_retry"); raw == "true" {
+	raw, err = readRuntime("marketplace_cross_group_retry")
+	if err != nil {
+		return settings, err
+	}
+	if raw == "true" {
 		settings.CrossGroupRetry = true
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_default_rpm"); raw != "" {
-		settings.DefaultRPM, _ = strconv.Atoi(raw)
+	if settings.DefaultRPM, err = parseIntSetting("marketplace_default_rpm"); err != nil {
+		return settings, err
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_default_tpm"); raw != "" {
-		settings.DefaultTPM, _ = strconv.Atoi(raw)
+	if settings.DefaultTPM, err = parseIntSetting("marketplace_default_tpm"); err != nil {
+		return settings, err
 	}
-	settings.ConsoleDocsURL, _ = s.GetRuntimeValue(ctx, "marketplace_console_docs_url")
-	settings.ChangelogURL, _ = s.GetRuntimeValue(ctx, "marketplace_changelog_url")
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_global_timeout_seconds"); raw != "" {
-		settings.GlobalTimeoutSecs, _ = strconv.Atoi(raw)
+	if settings.ConsoleDocsURL, err = readRuntime("marketplace_console_docs_url"); err != nil {
+		return settings, err
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_global_retry_count"); raw != "" {
-		settings.GlobalRetryCount, _ = strconv.Atoi(raw)
+	if settings.ChangelogURL, err = readRuntime("marketplace_changelog_url"); err != nil {
+		return settings, err
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_channel_cooldown_seconds"); raw != "" {
-		settings.ChannelCooldownSecs, _ = strconv.Atoi(raw)
+	if settings.GlobalTimeoutSecs, err = parseIntSetting("marketplace_global_timeout_seconds"); err != nil {
+		return settings, err
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_log_retention_days"); raw != "" {
-		settings.LogRetentionDays, _ = strconv.Atoi(raw)
+	if settings.GlobalRetryCount, err = parseIntSetting("marketplace_global_retry_count"); err != nil {
+		return settings, err
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_price_templates"); strings.TrimSpace(raw) != "" {
-		_ = json.Unmarshal([]byte(raw), &settings.PriceTemplates)
+	if settings.ChannelCooldownSecs, err = parseIntSetting("marketplace_channel_cooldown_seconds"); err != nil {
+		return settings, err
+	}
+	if settings.LogRetentionDays, err = parseIntSetting("marketplace_log_retention_days"); err != nil {
+		return settings, err
+	}
+	if settings.PriceTemplates, err = parsePriceTemplates("marketplace_price_templates"); err != nil {
+		return settings, err
 	}
 	return settings, nil
 }
