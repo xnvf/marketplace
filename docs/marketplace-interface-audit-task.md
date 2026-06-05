@@ -1,0 +1,192 @@
+# Marketplace Interface Audit Task
+
+Purpose: keep one auditable inventory for every HTTP surface registered by `internal/control/server.go`, then drive repeated full-interface logic checks from this file.
+
+Audit checklist for every route:
+- 认证/权限: public, user session, admin session, Casbin, integration token, API key, or callback signature must match the route purpose.
+- 输入校验: required fields, type ranges, enum values, IDs, query pagination, request body size, upstream URL safety, and duplicate-name/race protection.
+- 事务/幂等: write paths must be transactional when multiple tables change; payment/callback/redeem/delete/import/batch routes must be idempotent or reject unsafe repeats.
+- 敏感字段: API keys, marketplace keys, passwords, tokens, upstream headers, internal IDs, and billing internals must not leak to unauthorized users or logs.
+- 错误码: validation 400, auth 401, permission 403, missing 404, duplicate/conflict 409, rate limit 429, upstream 502/504, server 500.
+- 缓存/刷新: public/static routes must use intended cache headers; frontend callers must refresh only the changed module.
+- 审计状态: `待审计`, `已审计`, or `需修复:<issue>`.
+
+## Immediate High-Risk Audit Queue
+
+1. Marketplace external gateway: `/v1/*`, `/v1/ws`, API key auth, model mapping, quota, billing, settlement, request logs, upstream header/body passthrough.
+2. Money and credit: recharge plans/orders/callback, redeem codes, balance transactions, bills, usage settlement.
+3. Admin write surfaces: users, groups, keys, models, channels, providers, system settings, risk settings, imports, batches.
+4. Integration surfaces: CQYD publish/published/unpublish and pool enroll/task-result.
+5. Debug/static surfaces: pprof, downloads, static caching, auth wrapping.
+
+## Marketplace Runtime Routes
+
+| Route | Auth Surface | Expected Methods | Main Logic Risk | 审计状态 |
+|---|---|---:|---|---|
+| `/` | Public page | GET/HEAD | root/static fallback correctness | 待审计 |
+| `/api/health` | Public health | GET | no sensitive internals | 待审计 |
+| `/marketplace/` | Public static | GET | cache policy, path traversal | 待审计 |
+| `/debug/pprof/` | Debug | GET | production exposure | 待审计 |
+| `/debug/pprof/cmdline` | Debug | GET | production exposure | 待审计 |
+| `/debug/pprof/profile` | Debug | GET | production exposure, CPU load | 待审计 |
+| `/debug/pprof/symbol` | Debug | GET/POST | production exposure | 待审计 |
+| `/debug/pprof/trace` | Debug | GET | production exposure, CPU/load | 待审计 |
+| `/v1/models` | Marketplace API key | GET/OPTIONS | key auth, user/model group visibility, mapping aliases | 待审计 |
+| `/v1/models/` | Marketplace API key | GET/OPTIONS | model detail visibility, mapping aliases | 待审计 |
+| `/v1/chat/completions` | Marketplace API key | POST/OPTIONS | routing, quota, billing, streaming settlement | 待审计 |
+| `/v1/completions` | Marketplace API key | POST/OPTIONS | routing, quota, billing, legacy payloads | 待审计 |
+| `/v1/embeddings` | Marketplace API key | POST/OPTIONS | modality, token estimate, billing | 待审计 |
+| `/v1/responses` | Marketplace API key | POST/OPTIONS | OpenAI compatibility, reasoning params, billing | 待审计 |
+| `/v1/images/` | Marketplace API key | POST/OPTIONS | image modality, non-token billing | 待审计 |
+| `/v1/audio/` | Marketplace API key | POST/OPTIONS | audio modality, upload/body limit | 待审计 |
+| `/v1/rerank` | Marketplace API key | POST/OPTIONS | rerank modality, billing | 待审计 |
+| `/v1/reranks` | Marketplace API key | POST/OPTIONS | rerank alias compatibility | 待审计 |
+| `/v1/ws` | Marketplace API key / WS auth setting | GET | WebSocket auth, upgrade limits | 待审计 |
+| `/api/marketplace/auth/login` | Public auth | POST | brute force, session persistence | 待审计 |
+| `/api/marketplace/auth/logout` | Session optional | POST | session cleanup | 待审计 |
+| `/api/marketplace/auth/session` | Cookie session | GET | disabled user invalidation | 待审计 |
+| `/api/marketplace/auth/register` | Public auth | POST | registration settings, invite race, session persistence | 待审计 |
+| `/api/marketplace/auth/profile` | Marketplace session | GET/PUT | user-only fields, settings validation | 待审计 |
+| `/api/marketplace/auth/password` | Marketplace session | PUT | password validation, session continuity | 待审计 |
+| `/api/marketplace/public-settings` | Public | GET | no admin-only setting leak | 待审计 |
+| `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation | 待审计 |
+| `/api/marketplace/models/` | Session, admin writes | DELETE | user cannot delete, cleanup refs | 待审计 |
+| `/api/marketplace/models/export` | Admin | GET/POST | export no secrets/internal-only data | 待审计 |
+| `/api/marketplace/models/import` | Admin | POST | duplicate/race, malformed import | 待审计 |
+| `/api/marketplace/models/mapping-test` | Admin | POST | mapping resolution correctness | 待审计 |
+| `/api/marketplace/models/batch` | Admin | POST | all-or-none, rows affected | 待审计 |
+| `/api/marketplace/models/update` | Admin | POST | update identity, duplicate prevention | 待审计 |
+| `/api/marketplace/keys` | Marketplace session | GET/POST | owner scoping, one-time secret, atomic create | 待审计 |
+| `/api/marketplace/keys/` | Marketplace session/admin | GET/PUT/DELETE | owner scoping, reveal, rate-window cleanup | 待审计 |
+| `/api/marketplace/usage` | Marketplace session | GET | user/admin filtering, no cross-user leak | 待审计 |
+| `/api/marketplace/request-logs` | Marketplace session | GET | user/admin filtering, request detail redaction | 待审计 |
+| `/api/marketplace/audit-events` | Admin | GET | admin-only, detail redaction | 待审计 |
+| `/api/marketplace/risk-settings` | Admin | GET/PUT | attack thresholds, invalid values | 待审计 |
+| `/api/marketplace/risk/ip-bans` | Admin | GET/DELETE | ban list cleanup, validation | 待审计 |
+| `/api/marketplace/system-options` | Admin | GET/PUT/PATCH | option key allowlist, types, no unsafe defaults | 待审计 |
+| `/api/marketplace/system-options/` | Admin | GET/PUT/PATCH | option key path handling | 待审计 |
+| `/api/marketplace/system-settings` | Admin | GET/PUT | public/private setting separation | 待审计 |
+| `/api/marketplace/registration` | Admin | GET/PUT | invite-required logic, defaults | 待审计 |
+| `/api/marketplace/invites` | Admin | GET/POST | duplicate invite, max uses, expiry | 待审计 |
+| `/api/marketplace/invites/` | Admin | DELETE | id validation, rows affected | 待审计 |
+| `/api/marketplace/users` | Admin | GET/POST | duplicate username, group refs, initial balance transaction | 待审计 |
+| `/api/marketplace/users/` | Admin | PUT/DELETE plus subroutes | update refs, last admin guard, cleanup | 待审计 |
+| `/api/marketplace/providers` | Admin | GET/POST | API key redaction, duplicate names | 待审计 |
+| `/api/marketplace/providers/` | Admin | PUT/DELETE | secret preservation, model/channel cleanup | 待审计 |
+| `/api/marketplace/stats` | Marketplace session | GET | user/admin data split, chart data correctness | 待审计 |
+| `/api/marketplace/stats/revenue` | Admin | GET | admin-only revenue, date filters | 待审计 |
+| `/api/marketplace/playground/run` | Marketplace session | POST | user model permission, billing bypass, request body redaction | 待审计 |
+| `/api/marketplace/channels` | Admin | GET/POST | secret redaction, create models, duplicate/race | 待审计 |
+| `/api/marketplace/channels/` | Admin | PUT/DELETE/POST copy | secret preservation, model cleanup, copy no secrets | 待审计 |
+| `/api/marketplace/channels/export` | Admin | GET/POST | export no secrets/internal IDs | 待审计 |
+| `/api/marketplace/channels/import` | Admin | POST | malformed import, duplicate, secret handling | 待审计 |
+| `/api/marketplace/channels/batch` | Admin | POST | all IDs affected, enabled-only patch | 待审计 |
+| `/api/marketplace/channels/batch-check` | Admin | POST | upstream load, timeout, health state | 待审计 |
+| `/api/marketplace/channels/sync-models` | Admin | POST | fetched models, mapping a->a, cleanup | 待审计 |
+| `/api/marketplace/channels/check` | Admin | POST | secret use, no leak, timeout | 待审计 |
+| `/api/marketplace/channels/fetch-models` | Admin | POST | private upstream guard, no persistence unless requested | 待审计 |
+| `/api/marketplace/user-groups` | Session, admin for POST | GET/POST | normal-user visibility, group validation | 待审计 |
+| `/api/marketplace/user-groups/` | Admin | PUT/DELETE | default guard, assigned-user cleanup | 待审计 |
+| `/api/marketplace/rate-groups` | Session, admin for POST | GET/POST | normal-user visibility, positive ratios | 待审计 |
+| `/api/marketplace/rate-groups/` | Admin | PUT/DELETE | default guard, assigned-user fallback | 待审计 |
+| `/api/marketplace/quotas` | Admin | GET/POST | user/model refs, non-negative limits | 待审计 |
+| `/api/marketplace/quotas/` | Admin | DELETE | rows affected, id validation | 待审计 |
+| `/api/marketplace/bills` | Marketplace session | GET | user/admin scope, date validation | 待审计 |
+| `/api/marketplace/recharge/plans` | Session, admin for POST | GET/POST | public visibility, plan validation, duplicate | 待审计 |
+| `/api/marketplace/recharge/orders` | Marketplace session | GET/POST | owner scope, pending idempotency | 待审计 |
+| `/api/marketplace/recharge/orders/` | Marketplace session/admin | POST confirm | owner/admin scope, idempotent payment | 待审计 |
+| `/api/marketplace/recharge/callback` | External callback | POST | signature/auth, idempotent payment, replay | 待审计 |
+| `/api/marketplace/redeem-codes` | Session, admin for POST | GET/POST | normal user redeem only, admin create validation | 待审计 |
+| `/api/integrations/cqyd/publish` | Integration | POST | service key auth, secret handling | 待审计 |
+| `/api/integrations/cqyd/published` | Integration | GET | auth, no private leak | 待审计 |
+| `/api/integrations/cqyd/unpublish` | Integration | POST | auth, cleanup | 待审计 |
+
+## Legacy Control Plane Routes
+
+| Route | Auth Surface | Expected Methods | Main Logic Risk | 审计状态 |
+|---|---|---:|---|---|
+| `/login` | Public page | GET | auth page cache | 待审计 |
+| `/admin/` | Admin page | GET | auth wrapping, static path | 待审计 |
+| `/dashboard/` | Admin page | GET | auth wrapping, static path | 待审计 |
+| `/workspace/` | Admin page | GET | auth wrapping, static path | 待审计 |
+| `/downloads/` | Admin page | GET | download exposure/path traversal | 待审计 |
+| `/api/auth/login` | Public auth | POST | brute force, session cookie | 待审计 |
+| `/api/auth/logout` | Admin session | POST | session cleanup | 待审计 |
+| `/api/auth/session` | Admin session | GET | session validation | 待审计 |
+| `/api/auth/roles` | Admin session | GET | role leak | 待审计 |
+| `/api/auth/oidc/callback` | Public callback | GET | state validation | 待审计 |
+| `/api/admin/summary` | Admin session | GET | no secret leak | 待审计 |
+| `/api/admin/settings` | Admin session | GET/PUT | setting validation | 待审计 |
+| `/api/admin/env-file` | Admin session | GET/PUT | secret exposure/write safety | 待审计 |
+| `/api/admin/pools` | Admin session | GET/POST | pool validation | 待审计 |
+| `/api/admin/pools/` | Admin session | GET/PUT/DELETE | pool cleanup | 待审计 |
+| `/api/admin/enroll/pools` | Admin session | POST | token generation | 待审计 |
+| `/api/admin/install-packages` | Admin session | POST | command/input safety | 待审计 |
+| `/api/enroll/pool` | Pool enrollment | POST | enrollment token auth | 待审计 |
+| `/api/pools/task-result` | Pool agent | POST | agent auth, replay | 待审计 |
+| `/api/admin/tenants` | Admin session | GET/POST | duplicate refs | 待审计 |
+| `/api/admin/tenants/` | Admin session | GET/PUT/DELETE | cleanup refs | 待审计 |
+| `/api/admin/projects` | Admin session | GET/POST | tenant refs | 待审计 |
+| `/api/admin/projects/` | Admin session | GET/PUT/DELETE | cleanup refs | 待审计 |
+| `/api/admin/users` | Casbin user write | GET/POST | admin-only, duplicate user | 待审计 |
+| `/api/admin/users/` | Casbin user write | PUT/DELETE | last admin guard | 待审计 |
+| `/api/admin/roles` | Casbin role write | GET/POST | permission validation | 待审计 |
+| `/api/admin/roles/` | Casbin role write | PUT/DELETE | assigned-user cleanup | 待审计 |
+| `/api/admin/audit-events` | Casbin audit read | GET | audit detail redaction | 待审计 |
+| `/api/admin/operation-logs` | Casbin audit read | GET | log redaction | 待审计 |
+| `/api/admin/diagnostics` | Admin session | GET | system info leak | 待审计 |
+| `/api/admin/connections` | Admin session | GET | connection info leak | 待审计 |
+| `/api/admin/policies` | Admin session | GET/PUT | policy escalation | 待审计 |
+| `/api/admin/restart` | Admin session | POST | restart protection | 待审计 |
+| `/api/admin/api-keys` | Admin session | GET/POST/DELETE | one-time secret, owner scope | 待审计 |
+| `/api/admin/quotas` | Admin session | GET/POST | quota validation | 待审计 |
+| `/api/admin/quotas/` | Admin session | DELETE | rows affected | 待审计 |
+| `/api/admin/workloads` | Admin session | GET | workload info leak | 待审计 |
+| `/api/admin/organizations` | Admin session | GET/POST | duplicate org | 待审计 |
+| `/api/admin/organizations/` | Admin session | GET/PUT/DELETE | refs cleanup | 待审计 |
+| `/api/admin/pool-grants` | Admin session | GET/POST | pool access grants | 待审计 |
+| `/api/admin/compute-classes` | Admin session | GET/POST | compute validation | 待审计 |
+| `/api/admin/compute-classes/` | Admin session | PUT/DELETE | refs cleanup | 待审计 |
+| `/api/admin/project-spaces` | Admin session | GET/POST | project refs | 待审计 |
+| `/api/admin/project-spaces/` | Admin session | GET/PUT/DELETE | refs cleanup | 待审计 |
+| `/api/admin/ai/model-releases` | Admin session | GET/POST | file/import validation | 待审计 |
+| `/api/admin/ai/model-releases/` | Admin session | GET/PUT/DELETE | cleanup artifacts | 待审计 |
+| `/api/admin/ai/templates` | Admin session | GET/POST | template validation | 待审计 |
+| `/api/admin/ai/templates/` | Admin session | GET/PUT/DELETE | assigned service refs | 待审计 |
+| `/api/admin/ai/gateway-services` | Admin session | GET | upstream info leak | 待审计 |
+| `/api/admin/ai/services` | Admin session | GET/POST | service deploy validation | 待审计 |
+| `/api/admin/ai/services/` | Admin session | GET/PUT/DELETE | lifecycle cleanup | 待审计 |
+| `/api/admin/ai/usage` | Admin session | GET | usage scope | 待审计 |
+| `/api/admin/ai/organization-quotas` | Admin session | GET/PUT | org quota validation | 待审计 |
+| `/api/admin/ai/deploy-specs` | Admin session | GET/POST | deploy spec safety | 待审计 |
+| `/api/admin/ai/deployments` | Admin session | GET/POST | deployment lifecycle | 待审计 |
+| `/api/admin/marketplace/status` | Admin session | GET | publish status | 待审计 |
+| `/api/admin/marketplace/publish` | Admin session | POST | publish auth, secret handling | 待审计 |
+| `/api/admin/marketplace/published` | Admin session | GET | published data redaction | 待审计 |
+| `/api/admin/marketplace/unpublish` | Admin session | POST | unpublish cleanup | 待审计 |
+| `/api/workspace/context` | Admin session | GET | workspace info leak | 待审计 |
+| `/api/workspace/resource-password` | Admin session | GET/POST | secret exposure | 待审计 |
+| `/api/workspace/storage-quota` | Admin session | GET/POST | quota validation | 待审计 |
+| `/api/workspace/model-releases/upload-session` | Admin session | POST | upload auth/size | 待审计 |
+| `/api/workspace/model-releases/import-url` | Admin session | POST | SSRF/private URL guard | 待审计 |
+| `/api/workspace/model-releases/` | Admin session | GET/POST/DELETE | release detail cleanup | 待审计 |
+| `/api/workspace/images` | Admin session | GET/POST | image validation | 待审计 |
+| `/api/workspace/images/` | Admin session | GET/DELETE | image cleanup | 待审计 |
+| `/api/workspace/startup-scripts` | Admin session | GET/POST | script content safety | 待审计 |
+| `/api/workspace/startup-scripts/` | Admin session | GET/PUT/DELETE | script cleanup | 待审计 |
+| `/api/workspace/model-square` | Admin session | GET | model catalog visibility | 待审计 |
+| `/api/workspace/model-square/` | Admin session | GET/POST | publish/import safety | 待审计 |
+| `/api/workspace/registry-info` | Admin session | GET | credential redaction | 待审计 |
+| `/api/workspace/storage-usage` | Admin session | GET | usage correctness | 待审计 |
+| `/api/workspace/deployment-preflight` | Admin session | POST | validation only, no side effect | 待审计 |
+| `/api/workspace/services` | Admin session | GET/POST | service lifecycle | 待审计 |
+| `/api/workspace/services/` | Admin session | GET/PUT/DELETE | lifecycle cleanup | 待审计 |
+| `/api/dashboard/pools` | Admin session | GET | dashboard data scope | 待审计 |
+| `/api/dashboard/pools/` | Admin session | GET | pool detail scope | 待审计 |
+
+## Full-Audit Pass Log
+
+| Pass | Scope | Result |
+|---|---|---|
+| 2026-06-05 pass-0 | Inventory created from `mux.HandleFunc` plus static/debug routes | 待审计 |
+
