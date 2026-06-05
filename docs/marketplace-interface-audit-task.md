@@ -92,7 +92,7 @@ Audit checklist for every route:
 | `/api/marketplace/quotas` | Admin | GET/POST | user/model refs, non-negative limits | 已审计 |
 | `/api/marketplace/quotas/` | Admin | DELETE | rows affected, id validation | 待审计 |
 | `/api/marketplace/bills` | Marketplace session | GET | user/admin scope, method guard, date validation | 部分审计 |
-| `/api/marketplace/recharge/plans` | Session, admin for POST | GET/POST | public visibility, plan validation, duplicate | 待审计 |
+| `/api/marketplace/recharge/plans` | Session, admin for POST | GET/POST | public visibility, duplicate, negative/NaN/Inf money values | 部分审计 |
 | `/api/marketplace/recharge/orders` | Marketplace session | GET/POST | owner scope, pending idempotency | 待审计 |
 | `/api/marketplace/recharge/orders/` | Marketplace session/admin | POST confirm | owner/admin scope, idempotent payment | 待审计 |
 | `/api/marketplace/recharge/callback` | External callback | POST | signature/auth, idempotent payment, replay | 已审计 |

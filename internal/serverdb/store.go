@@ -5213,14 +5213,22 @@ func normalizeMarketplaceStoreRechargePlan(plan shared.MarketplaceRechargePlan) 
 }
 
 func validateMarketplaceRechargePlanValues(plan shared.MarketplaceRechargePlan) error {
-	if plan.Amount < 0 {
-		return fmt.Errorf("充值套餐到账金额不能为负")
+	values := []struct {
+		name  string
+		value float64
+	}{
+		{name: "到账金额", value: plan.Amount},
+		{name: "赠送金额", value: plan.BonusAmount},
+		{name: "到账额度", value: plan.CreditAmount},
+		{name: "售价", value: plan.Price},
 	}
-	if plan.BonusAmount < 0 {
-		return fmt.Errorf("充值套餐赠送金额不能为负")
-	}
-	if plan.Price < 0 {
-		return fmt.Errorf("充值套餐售价不能为负")
+	for _, item := range values {
+		if math.IsNaN(item.value) || math.IsInf(item.value, 0) {
+			return fmt.Errorf("充值套餐%s必须是有效数字", item.name)
+		}
+		if item.value < 0 {
+			return fmt.Errorf("充值套餐%s不能为负", item.name)
+		}
 	}
 	if plan.CreditAmount <= 0 {
 		return fmt.Errorf("充值套餐到账额度必须大于 0")
