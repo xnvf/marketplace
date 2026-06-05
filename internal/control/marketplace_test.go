@@ -1299,6 +1299,24 @@ func TestMarketplaceRechargeConfirmRejectsExtraPathSegments(t *testing.T) {
 	}
 }
 
+func TestMarketplaceUserByIDRejectsUnknownChildPaths(t *testing.T) {
+	s := &Server{}
+	cases := []string{
+		"/api/marketplace/users/mktu-1/unknown",
+		"/api/marketplace/users/mktu-1/balance/extra",
+	}
+	for _, path := range cases {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+
+		s.handleMarketplaceUserByID(rec, req)
+
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s status = %d, want not found; body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
 func TestDecodeMarketplaceModelCreateRequestDefaultsUsableModel(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/models", strings.NewReader(`{"name":" qwen2.5 ","aliases":[" qwen ","qwen"]}`))
 	model, err := decodeMarketplaceModelCreateRequest(req)
