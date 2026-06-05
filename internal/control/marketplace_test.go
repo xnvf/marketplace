@@ -2938,6 +2938,21 @@ func TestBuildMarketplaceModelsFromChannelSyncInfersModalities(t *testing.T) {
 	}
 }
 
+func TestMarketplaceSelectChannelsForBatchRequiresAllRequestedIDs(t *testing.T) {
+	channels := []shared.MarketplaceChannel{{ID: "ch-a", Name: "A"}, {ID: "ch-b", Name: "B"}}
+	all, err := marketplaceSelectChannelsForBatch(channels, nil)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("empty selection should mean all channels, got len=%d err=%v", len(all), err)
+	}
+	selected, err := marketplaceSelectChannelsForBatch(channels, []string{"ch-b", "ch-a"})
+	if err != nil || len(selected) != 2 || selected[0].ID != "ch-b" || selected[1].ID != "ch-a" {
+		t.Fatalf("explicit selection should preserve requested IDs, got %#v err=%v", selected, err)
+	}
+	if _, err := marketplaceSelectChannelsForBatch(channels, []string{"ch-a", "missing"}); err == nil {
+		t.Fatalf("missing channel id should fail instead of being silently ignored")
+	}
+}
+
 func TestMarketplaceFrontendUsageRecordsModuleContract(t *testing.T) {
 	body := marketplaceFrontendBundleForTest(t)
 	for _, token := range []string{"usage-records", "使用日志", "loadUsageRecords", "client_ip", "Key 使用日志"} {

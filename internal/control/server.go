@@ -6519,15 +6519,13 @@ func (s *Server) handleMarketplaceChannelBatchCheck(w http.ResponseWriter, r *ht
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	want := map[string]bool{}
-	for _, id := range req.IDs {
-		want[strings.TrimSpace(id)] = true
+	selected, err := marketplaceSelectChannelsForBatch(channels, req.IDs)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
 	}
 	results := []map[string]any{}
-	for _, ch := range channels {
-		if len(want) > 0 && !want[ch.ID] {
-			continue
-		}
+	for _, ch := range selected {
 		full, err := s.store.GetMarketplaceChannel(r.Context(), ch.ID)
 		if err != nil {
 			results = append(results, map[string]any{"id": ch.ID, "name": ch.Name, "reachable": false, "status": "error", "error": err.Error()})
@@ -6556,15 +6554,13 @@ func (s *Server) handleMarketplaceChannelSyncModels(w http.ResponseWriter, r *ht
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	want := map[string]bool{}
-	for _, id := range req.IDs {
-		want[strings.TrimSpace(id)] = true
+	selected, err := marketplaceSelectChannelsForBatch(channels, req.IDs)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
 	}
 	results := []map[string]any{}
-	for _, ch := range channels {
-		if len(want) > 0 && !want[ch.ID] {
-			continue
-		}
+	for _, ch := range selected {
 		full, err := s.store.GetMarketplaceChannel(r.Context(), ch.ID)
 		if err != nil {
 			results = append(results, map[string]any{"id": ch.ID, "ok": false, "error": err.Error()})

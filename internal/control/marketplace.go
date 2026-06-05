@@ -1293,6 +1293,26 @@ func buildMarketplaceModelsFromChannelSync(ch shared.MarketplaceChannel, names [
 	return out
 }
 
+func marketplaceSelectChannelsForBatch(channels []shared.MarketplaceChannel, ids []string) ([]shared.MarketplaceChannel, error) {
+	ids = normalizeStringList(ids)
+	if len(ids) == 0 {
+		return channels, nil
+	}
+	byID := map[string]shared.MarketplaceChannel{}
+	for _, ch := range channels {
+		byID[strings.TrimSpace(ch.ID)] = ch
+	}
+	out := make([]shared.MarketplaceChannel, 0, len(ids))
+	for _, id := range ids {
+		ch, ok := byID[id]
+		if !ok {
+			return nil, fmt.Errorf("channel not found: %s", id)
+		}
+		out = append(out, ch)
+	}
+	return out, nil
+}
+
 func normalizeMarketplaceIDSet(ids []string) map[string]bool {
 	out := map[string]bool{}
 	for _, id := range ids {

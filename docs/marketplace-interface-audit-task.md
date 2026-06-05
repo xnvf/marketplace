@@ -52,10 +52,10 @@ Audit checklist for every route:
 | `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation, commercial values, policy read fail-closed | 已审计 |
 | `/api/marketplace/models/` | Admin | DELETE | user cannot delete, cleanup refs, rows affected | 已审计 |
 | `/api/marketplace/models/export` | Admin | GET/POST | export no secrets/internal-only data | 待审计 |
-| `/api/marketplace/models/import` | Admin | POST | duplicate/race, malformed import, commercial values | 部分审计 |
+| `/api/marketplace/models/import` | Admin | POST | duplicate/race, malformed import, commercial values | 已审计 |
 | `/api/marketplace/models/mapping-test` | Admin | POST | mapping resolution correctness | 待审计 |
-| `/api/marketplace/models/batch` | Admin | POST | all-or-none, rows affected, commercial values | 部分审计 |
-| `/api/marketplace/models/update` | Admin | POST | update identity, duplicate prevention, commercial values | 部分审计 |
+| `/api/marketplace/models/batch` | Admin | POST | all-or-none, rows affected, commercial values | 已审计 |
+| `/api/marketplace/models/update` | Admin | POST | update identity, duplicate prevention, commercial values | 已审计 |
 | `/api/marketplace/keys` | Marketplace session | GET/POST | owner scoping, one-time secret, atomic create, allowlist JSON shape | 已审计 |
 | `/api/marketplace/keys/` | Marketplace session/admin | GET/PUT/DELETE | owner scoping, reveal, rate-window cleanup, allowlist JSON shape | 已审计 |
 | `/api/marketplace/usage` | Marketplace session | GET | user/admin filtering, no cross-user leak | 已审计 |
@@ -81,10 +81,10 @@ Audit checklist for every route:
 | `/api/marketplace/channels/export` | Admin | GET/POST | export no secrets/internal IDs | 待审计 |
 | `/api/marketplace/channels/import` | Admin | POST | malformed import, duplicate, secret handling | 待审计 |
 | `/api/marketplace/channels/batch` | Admin | POST | all IDs affected, enabled-only patch | 待审计 |
-| `/api/marketplace/channels/batch-check` | Admin | POST | upstream load, timeout, health state | 待审计 |
-| `/api/marketplace/channels/sync-models` | Admin | POST | fetched models, mapping a->a, cleanup | 待审计 |
+| `/api/marketplace/channels/batch-check` | Admin | POST | upstream load, timeout, health state, all requested IDs must exist | 已审计 |
+| `/api/marketplace/channels/sync-models` | Admin | POST | fetched models, mapping a->a, cleanup, all requested IDs must exist | 已审计 |
 | `/api/marketplace/channels/check` | Admin | POST | secret use, no leak, timeout | 已审计 |
-| `/api/marketplace/channels/fetch-models` | Admin | POST | private upstream guard, no persistence unless requested | 待审计 |
+| `/api/marketplace/channels/fetch-models` | Admin | POST | private upstream guard, no persistence unless requested, no URL secret leak | 已审计 |
 | `/api/marketplace/user-groups` | Session, admin for POST | GET/POST | normal-user visibility, group validation | 待审计 |
 | `/api/marketplace/user-groups/` | Admin | PUT/DELETE | default guard, assigned-user cleanup | 待审计 |
 | `/api/marketplace/rate-groups` | Session, admin for POST | GET/POST | normal-user visibility, non-negative ratios, default normalization | 已审计 |
@@ -208,3 +208,5 @@ Audit checklist for every route:
 | 2026-06-05 pass-17 | Channel lookup SQL parameter | 修复: build model JSON containment parameter via `json.Marshal` instead of hand-concatenating model names |
 | 2026-06-05 pass-18 | Deploy configuration hardening | 修复: remove checked-in placeholder secrets, require explicit deploy secrets, and set marketplace container `read_only: true` with `/tmp` tmpfs |
 | 2026-06-05 pass-19 | Security scanner remediation | 修复: clear gosec medium+ findings through real fixes and reviewed `#nosec` annotations; full security audit passes with 0 warnings |
+| 2026-06-05 pass-20 | Model pricing/cache contract and channel fetch/check URLs | 修复: collapse pricing to input/input-cache-hit/output only, ignore legacy cache-write price fields, and remove sensitive query params from returned upstream URLs |
+| 2026-06-05 pass-21 | Channel batch check/sync ID handling | 修复: explicit channel ID batches now require every requested ID to exist instead of silently skipping missing IDs |
