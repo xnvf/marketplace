@@ -68,3 +68,37 @@ func TestMarketplaceRegistrationIsTransactionalContract(t *testing.T) {
 		t.Fatalf("register handler must delegate to transactional store registration")
 	}
 }
+
+func TestMarketplaceRegistrationSettingsReadErrorsFailClosedContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Store) GetMarketplaceRegistrationSettings(")
+	if start < 0 {
+		t.Fatalf("GetMarketplaceRegistrationSettings missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	for _, token := range []string{
+		`raw, _ := s.GetRuntimeValue`,
+		`settings.DefaultGroupID, _ = s.GetRuntimeValue`,
+		`settings.DefaultBalance, _ = strconv.ParseFloat`,
+	} {
+		if strings.Contains(fn, token) {
+			t.Fatalf("registration settings must not ignore read/parse errors: %s", token)
+		}
+	}
+	for _, token := range []string{
+		`return settings, err`,
+		`return settings, fmt.Errorf("marketplace registration setting`,
+		`strconv.ParseFloat(raw, 64)`,
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("registration settings fail-closed contract missing %s", token)
+		}
+	}
+}
