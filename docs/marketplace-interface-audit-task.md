@@ -61,7 +61,7 @@ Audit checklist for every route:
 | `/api/marketplace/usage` | Marketplace session | GET | user/admin filtering, no cross-user leak | 已审计 |
 | `/api/marketplace/request-logs` | Marketplace session | GET | user/admin filtering, request detail redaction | 已审计 |
 | `/api/marketplace/audit-events` | Admin | GET | admin-only, detail redaction | 待审计 |
-| `/api/marketplace/risk-settings` | Admin | GET/PUT | attack thresholds, invalid values | 待审计 |
+| `/api/marketplace/risk-settings` | Admin | GET/PUT | attack thresholds, invalid values, runtime read fail-closed | 已审计 |
 | `/api/marketplace/risk/ip-bans` | Admin | GET/DELETE | ban list cleanup, validation | 待审计 |
 | `/api/marketplace/system-options` | Admin | GET/PUT/PATCH | option key allowlist, types, no unsafe defaults | 已审计 |
 | `/api/marketplace/system-options/` | Admin | GET/PUT/PATCH | option key path handling | 已审计 |
@@ -204,3 +204,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-13 | Rate groups and quotas | 修复: reject negative rate ratios and quota token limits; centralize rate-group default normalization |
 | 2026-06-05 pass-14 | WebSocket auth | 修复: when websocket auth is enabled, validate key expiry/IP allowlist and owning user state before upgrade handling |
 | 2026-06-05 pass-15 | Effective user policy reads | 修复: return and handle policy read errors so model catalog, gateway proxy, and stats fail closed instead of using an empty policy |
+| 2026-06-05 pass-16 | Risk settings | 修复: propagate runtime read/parse errors and reject negative attack thresholds instead of silently disabling risk controls |

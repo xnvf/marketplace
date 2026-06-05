@@ -4580,6 +4580,22 @@ func validateMarketplaceQuotaValues(q shared.MarketplaceQuota) error {
 	return nil
 }
 
+func validateMarketplaceRiskSettings(settings shared.MarketplaceRiskSettings) error {
+	if settings.FailureWindowMinutes < 0 {
+		return fmt.Errorf("失败统计窗口不能为负")
+	}
+	if settings.MaxFailuresPerWindow < 0 {
+		return fmt.Errorf("失败次数阈值不能为负")
+	}
+	if settings.UserRequestWindowMinutes < 0 {
+		return fmt.Errorf("用户请求统计窗口不能为负")
+	}
+	if settings.MaxUserRequestsPerWindow < 0 {
+		return fmt.Errorf("用户请求次数阈值不能为负")
+	}
+	return nil
+}
+
 func mustJSON(v any) string {
 	data, _ := json.Marshal(v)
 	if len(data) == 0 {
@@ -7832,31 +7848,81 @@ func (s *Store) PutMarketplaceRegistrationSettings(ctx context.Context, settings
 
 func (s *Store) GetMarketplaceRiskSettings(ctx context.Context) (shared.MarketplaceRiskSettings, error) {
 	var settings shared.MarketplaceRiskSettings
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_risk_enabled"); raw == "true" {
+	raw, err := s.GetRuntimeValue(ctx, "marketplace_risk_enabled")
+	if err != nil {
+		return settings, err
+	}
+	if raw == "true" {
 		settings.Enabled = true
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_risk_ip_blacklist"); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &settings.IPBlacklist)
+	raw, err = s.GetRuntimeValue(ctx, "marketplace_risk_ip_blacklist")
+	if err != nil {
+		return settings, err
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_risk_sensitive_words"); raw != "" {
-		_ = json.Unmarshal([]byte(raw), &settings.SensitiveWords)
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &settings.IPBlacklist); err != nil {
+			return settings, err
+		}
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_risk_failure_window_minutes"); raw != "" {
-		settings.FailureWindowMinutes, _ = strconv.Atoi(raw)
+	raw, err = s.GetRuntimeValue(ctx, "marketplace_risk_sensitive_words")
+	if err != nil {
+		return settings, err
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_risk_max_failures_per_window"); raw != "" {
-		settings.MaxFailuresPerWindow, _ = strconv.Atoi(raw)
+	if raw != "" {
+		if err := json.Unmarshal([]byte(raw), &settings.SensitiveWords); err != nil {
+			return settings, err
+		}
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_risk_user_request_window_minutes"); raw != "" {
-		settings.UserRequestWindowMinutes, _ = strconv.Atoi(raw)
+	raw, err = s.GetRuntimeValue(ctx, "marketplace_risk_failure_window_minutes")
+	if err != nil {
+		return settings, err
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_risk_max_user_requests_per_window"); raw != "" {
-		settings.MaxUserRequestsPerWindow, _ = strconv.Atoi(raw)
+	if raw != "" {
+		settings.FailureWindowMinutes, err = strconv.Atoi(raw)
+		if err != nil {
+			return settings, err
+		}
+	}
+	raw, err = s.GetRuntimeValue(ctx, "marketplace_risk_max_failures_per_window")
+	if err != nil {
+		return settings, err
+	}
+	if raw != "" {
+		settings.MaxFailuresPerWindow, err = strconv.Atoi(raw)
+		if err != nil {
+			return settings, err
+		}
+	}
+	raw, err = s.GetRuntimeValue(ctx, "marketplace_risk_user_request_window_minutes")
+	if err != nil {
+		return settings, err
+	}
+	if raw != "" {
+		settings.UserRequestWindowMinutes, err = strconv.Atoi(raw)
+		if err != nil {
+			return settings, err
+		}
+	}
+	raw, err = s.GetRuntimeValue(ctx, "marketplace_risk_max_user_requests_per_window")
+	if err != nil {
+		return settings, err
+	}
+	if raw != "" {
+		settings.MaxUserRequestsPerWindow, err = strconv.Atoi(raw)
+		if err != nil {
+			return settings, err
+		}
+	}
+	if err := validateMarketplaceRiskSettings(settings); err != nil {
+		return settings, err
 	}
 	return settings, nil
 }
 
 func (s *Store) PutMarketplaceRiskSettings(ctx context.Context, settings shared.MarketplaceRiskSettings) error {
+	if err := validateMarketplaceRiskSettings(settings); err != nil {
+		return err
+	}
 	ips, _ := json.Marshal(normalizeMarketplaceStringList(settings.IPBlacklist))
 	words, _ := json.Marshal(normalizeMarketplaceStringList(settings.SensitiveWords))
 	values := map[string]string{
