@@ -7239,6 +7239,10 @@ func (s *Server) handleMarketplaceCQYDPublish(w http.ResponseWriter, r *http.Req
 		writeErr(w, http.StatusBadRequest, "service_instance_id, model_alias, cqyd_gateway_url and cqyd_service_key are required")
 		return
 	}
+	if err := validateMarketplaceUpstreamBaseURL(req.CQYDGatewayURL); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	provider, err := s.ensureCQYDMarketplaceProvider(r.Context(), req.CQYDGatewayURL)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())

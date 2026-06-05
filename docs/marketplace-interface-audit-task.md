@@ -97,7 +97,7 @@ Audit checklist for every route:
 | `/api/marketplace/recharge/orders/` | Marketplace session/admin | POST confirm | owner/admin scope, idempotent payment | 待审计 |
 | `/api/marketplace/recharge/callback` | External callback | POST | signature/auth, idempotent payment, replay | 已审计 |
 | `/api/marketplace/redeem-codes` | Session, admin for POST | GET/POST | normal user redeem only, admin create validation | 已审计 |
-| `/api/integrations/cqyd/publish` | Integration | POST | service key auth, secret handling | 待审计 |
+| `/api/integrations/cqyd/publish` | Integration | POST | service key auth, secret handling | 已审计 |
 | `/api/integrations/cqyd/published` | Integration | GET | auth, no private leak | 待审计 |
 | `/api/integrations/cqyd/unpublish` | Integration | POST | auth, cleanup | 待审计 |
 
@@ -191,3 +191,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-0 | Inventory created from `mux.HandleFunc` plus static/debug routes | 待审计 |
 | 2026-06-05 pass-1 | Debug surface `/debug/pprof/*` | 修复: removed raw pprof registration from marketplace runtime |
 | 2026-06-05 pass-2 | Money surface recharge callback/redeem/recharge plan values | 修复: reject negative recharge plan amounts and non-positive credit |
+| 2026-06-05 pass-3 | Integration CQYD publish | 修复: validate gateway URL before storing provider/channel upstream |
