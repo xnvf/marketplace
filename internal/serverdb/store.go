@@ -6260,35 +6260,88 @@ func (s *Store) GetMarketplaceKey(ctx context.Context, id, userID string) (share
 }
 
 func (s *Store) CreateMarketplaceKey(ctx context.Context, userID, name string) (shared.MarketplaceKey, error) {
-	userID = strings.TrimSpace(userID)
-	name = strings.TrimSpace(name)
-	if userID == "" {
-		return shared.MarketplaceKey{}, fmt.Errorf("user id required")
-	}
-	if name == "" {
-		return shared.MarketplaceKey{}, fmt.Errorf("密钥名称不能为空")
-	}
-	k := shared.MarketplaceKey{ID: "mktk-" + randomToken()[:12], UserID: userID, Name: name, KeyValue: "cqyd-mkt-" + randomToken(), ModelAllowlistJSON: "[]", IPAllowlistJSON: "[]", TokenQuota: 0, TokenUsed: 0, MoneyQuota: 0, MoneyUsed: 0, RateLimitPerMin: 0, TPM: 0, Enabled: true, CreatedAt: time.Now().UTC()}
+	req := shared.MarketplaceKey{Name: name}
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {
-		return k, err
+		return shared.MarketplaceKey{}, err
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `LOCK TABLE marketplace_keys IN SHARE ROW EXCLUSIVE MODE`); err != nil {
-		return k, err
+		return shared.MarketplaceKey{}, err
 	}
-	if err := ensureMarketplaceActiveUserTx(ctx, tx, userID); err != nil {
-		return k, err
-	}
-	if err := ensureMarketplaceKeyNameAvailable(ctx, tx, userID, name, ""); err != nil {
-		return k, err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO marketplace_keys (id,user_id,name,key_value,model_allowlist_json,ip_allowlist_json,token_quota,token_used,money_quota,money_used,rate_limit_per_min,tokens_per_min,enabled,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-		k.ID, k.UserID, k.Name, k.KeyValue, k.ModelAllowlistJSON, k.IPAllowlistJSON, k.TokenQuota, k.TokenUsed, k.MoneyQuota, k.MoneyUsed, k.RateLimitPerMin, k.TPM, k.Enabled, k.CreatedAt)
+	k, err := createMarketplaceKeyTx(ctx, tx, userID, req)
 	if err != nil {
 		return k, err
 	}
 	return k, tx.Commit()
+}
+
+func (s *Store) CreateMarketplaceKeyWithOptions(ctx context.Context, userID string, req shared.MarketplaceKey) (shared.MarketplaceKey, error) {
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return shared.MarketplaceKey{}, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE marketplace_keys IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return shared.MarketplaceKey{}, err
+	}
+	k, err := createMarketplaceKeyTx(ctx, tx, userID, req)
+	if err != nil {
+		return k, err
+	}
+	return k, tx.Commit()
+}
+
+func createMarketplaceKeyTx(ctx context.Context, tx *sql.Tx, userID string, req shared.MarketplaceKey) (shared.MarketplaceKey, error) {
+	userID = strings.TrimSpace(userID)
+	req.Name = strings.TrimSpace(req.Name)
+	if userID == "" {
+		return shared.MarketplaceKey{}, fmt.Errorf("user id required")
+	}
+	if req.Name == "" {
+		return shared.MarketplaceKey{}, fmt.Errorf("密钥名称不能为空")
+	}
+	if err := ensureMarketplaceActiveUserTx(ctx, tx, userID); err != nil {
+		return shared.MarketplaceKey{}, err
+	}
+	if err := ensureMarketplaceKeyNameAvailable(ctx, tx, userID, req.Name, ""); err != nil {
+		return shared.MarketplaceKey{}, err
+	}
+	modelAllowlist := normalizeMarketplaceStringList(req.ModelAllowlist)
+	modelAllowlistJSON, _ := json.Marshal(modelAllowlist)
+	if req.ModelAllowlistJSON != "" && len(modelAllowlist) == 0 {
+		modelAllowlistJSON = []byte(req.ModelAllowlistJSON)
+	}
+	ipAllowlist := normalizeMarketplaceStringList(req.IPAllowlist)
+	ipAllowlistJSON, _ := json.Marshal(ipAllowlist)
+	if req.IPAllowlistJSON != "" && len(ipAllowlist) == 0 {
+		ipAllowlistJSON = []byte(req.IPAllowlistJSON)
+	}
+	k := shared.MarketplaceKey{
+		ID:                 "mktk-" + randomToken()[:12],
+		UserID:             userID,
+		Name:               req.Name,
+		KeyValue:           "cqyd-mkt-" + randomToken(),
+		ModelAllowlistJSON: string(modelAllowlistJSON),
+		ModelAllowlist:     modelAllowlist,
+		IPAllowlistJSON:    string(ipAllowlistJSON),
+		IPAllowlist:        ipAllowlist,
+		TokenQuota:         req.TokenQuota,
+		TokenUsed:          0,
+		MoneyQuota:         req.MoneyQuota,
+		MoneyUsed:          0,
+		RateLimitPerMin:    req.RateLimitPerMin,
+		TPM:                req.TPM,
+		ExpiresAt:          req.ExpiresAt,
+		Enabled:            true,
+		CreatedAt:          time.Now().UTC(),
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO marketplace_keys (id,user_id,name,key_value,model_allowlist_json,ip_allowlist_json,token_quota,token_used,money_quota,money_used,rate_limit_per_min,tokens_per_min,enabled,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		k.ID, k.UserID, k.Name, k.KeyValue, k.ModelAllowlistJSON, k.IPAllowlistJSON, k.TokenQuota, k.TokenUsed, k.MoneyQuota, k.MoneyUsed, k.RateLimitPerMin, k.TPM, k.Enabled, nullableTime(k.ExpiresAt), k.CreatedAt)
+	if err != nil {
+		return k, err
+	}
+	return k, nil
 }
 
 func (s *Store) DeleteMarketplaceKey(ctx context.Context, id, userID string) error {

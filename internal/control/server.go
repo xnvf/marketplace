@@ -5082,22 +5082,11 @@ func (s *Server) handleMarketplaceKeys(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		k, err := s.store.CreateMarketplaceKey(r.Context(), ss.UserID, req.Name)
+		k, err := s.store.CreateMarketplaceKeyWithOptions(r.Context(), ss.UserID, req)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		k.UserID = ss.UserID
-		k.Name = req.Name
-		k.ModelAllowlist = req.ModelAllowlist
-		k.IPAllowlist = req.IPAllowlist
-		k.TokenQuota = req.TokenQuota
-		k.MoneyQuota = req.MoneyQuota
-		k.RateLimitPerMin = req.RateLimitPerMin
-		k.TPM = req.TPM
-		k.ExpiresAt = req.ExpiresAt
-		k.Enabled = true
-		_ = s.store.UpdateMarketplaceKey(r.Context(), k)
 		writeJSON(w, k)
 	default:
 		writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
