@@ -1286,6 +1286,19 @@ func TestMarketplaceRechargeCallbackRequiresIntegrationToken(t *testing.T) {
 	}
 }
 
+func TestMarketplaceRechargeConfirmRejectsExtraPathSegments(t *testing.T) {
+	s := &Server{}
+	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/recharge/orders/mktro-1/confirm/extra", strings.NewReader(`{}`))
+	req = req.WithContext(context.WithValue(req.Context(), mktSessionKey, marketplaceSession{UserID: "user-1"}))
+	rec := httptest.NewRecorder()
+
+	s.handleMarketplaceRechargeOrderByID(rec, req)
+
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want not found; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestDecodeMarketplaceModelCreateRequestDefaultsUsableModel(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/models", strings.NewReader(`{"name":" qwen2.5 ","aliases":[" qwen ","qwen"]}`))
 	model, err := decodeMarketplaceModelCreateRequest(req)
