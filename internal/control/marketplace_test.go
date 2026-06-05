@@ -140,6 +140,47 @@ func TestMarketplaceRegisterHandlesSettingsReadErrorsContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceInterfaceAuditTaskListsEveryRegisteredRoute(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := os.ReadFile("../../docs/marketplace-interface-audit-task.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	seen := map[string]bool{}
+	for _, line := range strings.Split(src, "\n") {
+		marker := `mux.HandleFunc("`
+		idx := strings.Index(line, marker)
+		if idx < 0 {
+			continue
+		}
+		rest := line[idx+len(marker):]
+		end := strings.Index(rest, `"`)
+		if end < 0 {
+			continue
+		}
+		route := rest[:end]
+		if seen[route] {
+			continue
+		}
+		seen[route] = true
+		if !strings.Contains(string(doc), "`"+route+"`") {
+			t.Fatalf("interface audit task is missing route %s", route)
+		}
+	}
+	if len(seen) < 100 {
+		t.Fatalf("registered route inventory unexpectedly small: %d", len(seen))
+	}
+	for _, token := range []string{"认证/权限", "输入校验", "事务/幂等", "敏感字段", "错误码", "缓存/刷新", "审计状态"} {
+		if !strings.Contains(string(doc), token) {
+			t.Fatalf("interface audit task missing checklist token %s", token)
+		}
+	}
+}
+
 func TestMarketplaceAuditEventsRequireAdminContract(t *testing.T) {
 	body, err := os.ReadFile("server.go")
 	if err != nil {
