@@ -6989,12 +6989,6 @@ func (s *Store) GetMarketplaceScopedStats(ctx context.Context, userID string, is
 	_ = s.pg.QueryRowContext(ctx, financeQuery, args...).Scan(&usageReq24h, &tokensFromUsage24h, &cost24h, &revenue24h, &profit24h)
 	stats["finance_24h"] = map[string]any{"requests": usageReq24h, "tokens": tokensFromUsage24h, "cost": cost24h, "revenue": revenue24h, "profit": profit24h}
 
-	channelHealth, err := s.queryMarketplaceRows(ctx, `SELECT COALESCE(NULLIF(health_status,''),'unknown') AS name, COUNT(*) AS count FROM marketplace_channels GROUP BY COALESCE(NULLIF(health_status,''),'unknown') ORDER BY count DESC`)
-	if err != nil {
-		return nil, err
-	}
-	stats["channel_health"] = channelHealth
-
 	errorDistribution, err := s.queryMarketplaceRows(ctx, `SELECT COALESCE(NULLIF(error_type,''),'unknown') AS name, COUNT(*) AS count FROM marketplace_request_logs l WHERE `+logWhere+` AND COALESCE(phase,'final')='final' AND created_at > NOW() - INTERVAL '24 hours' AND status_code >= 400 GROUP BY COALESCE(NULLIF(error_type,''),'unknown') ORDER BY count DESC LIMIT 12`, args...)
 	if err != nil {
 		return nil, err
@@ -7013,13 +7007,19 @@ func (s *Store) GetMarketplaceScopedStats(ctx context.Context, userID string, is
 			return nil, err
 		}
 		stats["top_users_24h"] = topUsers
-	}
 
-	topChannels, err := s.queryMarketplaceRows(ctx, `SELECT COALESCE(NULLIF(c.name,''), u.channel_id) AS name, COUNT(*) AS requests, COALESCE(SUM(u.total_tokens),0) AS tokens, COALESCE(SUM(u.total_cost),0) AS cost, COALESCE(SUM(u.total_revenue),0) AS revenue, COALESCE(SUM(u.profit),0) AS profit FROM marketplace_usage u LEFT JOIN marketplace_channels c ON u.channel_id=c.id WHERE u.created_at > NOW() - INTERVAL '24 hours' GROUP BY COALESCE(NULLIF(c.name,''), u.channel_id) ORDER BY revenue DESC, requests DESC LIMIT 10`)
-	if err != nil {
-		return nil, err
+		channelHealth, err := s.queryMarketplaceRows(ctx, `SELECT COALESCE(NULLIF(health_status,''),'unknown') AS name, COUNT(*) AS count FROM marketplace_channels GROUP BY COALESCE(NULLIF(health_status,''),'unknown') ORDER BY count DESC`)
+		if err != nil {
+			return nil, err
+		}
+		stats["channel_health"] = channelHealth
+
+		topChannels, err := s.queryMarketplaceRows(ctx, `SELECT COALESCE(NULLIF(c.name,''), u.channel_id) AS name, COUNT(*) AS requests, COALESCE(SUM(u.total_tokens),0) AS tokens, COALESCE(SUM(u.total_cost),0) AS cost, COALESCE(SUM(u.total_revenue),0) AS revenue, COALESCE(SUM(u.profit),0) AS profit FROM marketplace_usage u LEFT JOIN marketplace_channels c ON u.channel_id=c.id WHERE u.created_at > NOW() - INTERVAL '24 hours' GROUP BY COALESCE(NULLIF(c.name,''), u.channel_id) ORDER BY revenue DESC, requests DESC LIMIT 10`)
+		if err != nil {
+			return nil, err
+		}
+		stats["top_channels_24h"] = topChannels
 	}
-	stats["top_channels_24h"] = topChannels
 
 	recentFailures, err := s.queryMarketplaceRows(ctx, `SELECT request_id, COALESCE(NULLIF(upstream_request_id,''),'') AS upstream_request_id, COALESCE(NULLIF(error_type,''),'unknown') AS error_type, model, channel_id, COALESCE(NULLIF(channel_name,''),channel_id) AS channel_name, provider_id, COALESCE(NULLIF(provider_name,''),provider_id) AS provider_name, user_group_id, user_group_name, client_ip, stream, retry_count, COALESCE(phase,'final') AS phase, COALESCE(attempt_index,0) AS attempt_index, COALESCE(route_reason,'') AS route_reason, COALESCE(upstream_status_code,0) AS upstream_status_code, COALESCE(api_key_index,-1) AS api_key_index, precharge_status, settlement_status, status_code, elapsed_ms, error_message, created_at FROM marketplace_request_logs l WHERE `+logWhere+` AND COALESCE(phase,'final')='final' AND status_code >= 400 ORDER BY created_at DESC LIMIT 10`, args...)
 	if err != nil {

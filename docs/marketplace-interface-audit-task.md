@@ -73,7 +73,7 @@ Audit checklist for every route:
 | `/api/marketplace/users/` | Admin | PUT/DELETE plus subroutes | strict child paths, update refs, last admin guard, cleanup, rows affected | 已审计 |
 | `/api/marketplace/providers` | Admin | GET/POST | API key redaction, duplicate names | 已审计 |
 | `/api/marketplace/providers/` | Admin | PUT/DELETE | secret preservation, model/channel cleanup | 已审计 |
-| `/api/marketplace/stats` | Marketplace session | GET | user/admin data split, chart data correctness | 待审计 |
+| `/api/marketplace/stats` | Marketplace session | GET | user/admin data split, chart data correctness | 已审计 |
 | `/api/marketplace/stats/revenue` | Admin | GET | admin-only revenue, date filters | 待审计 |
 | `/api/marketplace/playground/run` | Marketplace session | POST | user model permission, billing bypass, request body redaction | 待审计 |
 | `/api/marketplace/channels` | Admin | GET/POST | secret redaction, create models, duplicate/race | 待审计 |
@@ -211,3 +211,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-20 | Model pricing/cache contract and channel fetch/check URLs | 修复: collapse pricing to input/input-cache-hit/output only, ignore legacy cache-write price fields, and remove sensitive query params from returned upstream URLs |
 | 2026-06-05 pass-21 | Channel batch check/sync ID handling | 修复: explicit channel ID batches now require every requested ID to exist instead of silently skipping missing IDs |
 | 2026-06-05 pass-22 | Post-fix security regression | 验证: `go test ./...`, `scripts/marketplace_security_audit.sh`, and `scripts/marketplace_security_smoke.sh` pass after pricing and channel batch fixes |
+| 2026-06-05 pass-23 | Marketplace scoped stats | 修复: channel health distribution and top-channel rankings are admin-only, preventing normal users from seeing global channel operation data |
