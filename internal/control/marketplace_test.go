@@ -951,6 +951,28 @@ func TestMarketplaceRegistrationPolicy(t *testing.T) {
 	}
 }
 
+func TestMarketplaceLoginPasswordVerificationUsesBcryptContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func verifyPassword(")
+	if start < 0 {
+		t.Fatalf("verifyPassword missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	if !strings.Contains(fn, "bcrypt.CompareHashAndPassword") {
+		t.Fatalf("control verifyPassword must support bcrypt hashes")
+	}
+	if !strings.Contains(fn, "legacyMarketplaceSHA256PasswordHash") {
+		t.Fatalf("control verifyPassword must keep legacy sha256 compatibility during migration")
+	}
+}
+
 func TestMarketplaceRiskPolicyBlocksBlacklistAndSensitiveWords(t *testing.T) {
 	settings := shared.MarketplaceRiskSettings{
 		Enabled:        true,

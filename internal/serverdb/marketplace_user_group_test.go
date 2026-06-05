@@ -17,6 +17,26 @@ func TestMarketplaceUserGroupContract(t *testing.T) {
 	}
 }
 
+func TestMarketplacePasswordHashingUsesBcryptAndLegacyVerify(t *testing.T) {
+	hash, err := hashPassword("secret")
+	if err != nil {
+		t.Fatalf("hashPassword: %v", err)
+	}
+	if !strings.HasPrefix(hash, "$2") {
+		t.Fatalf("new password hash should be bcrypt, got %q", hash)
+	}
+	if !verifyPassword("secret", hash) {
+		t.Fatalf("bcrypt hash did not verify")
+	}
+	if verifyPassword("wrong", hash) {
+		t.Fatalf("wrong password verified against bcrypt hash")
+	}
+	legacySHA256 := "2bb80d537b1da3e38bd30361aa855686bde0eacd7162fef6a25fe97bf527a25b"
+	if !verifyPassword("secret", legacySHA256) {
+		t.Fatalf("legacy sha256 password hash should remain verifiable for migration")
+	}
+}
+
 func TestMarketplaceUserGroupStoreMethodContract(t *testing.T) {
 	var list func(*Store, context.Context) ([]shared.MarketplaceUserGroup, error) = (*Store).ListMarketplaceUserGroups
 	var create func(*Store, context.Context, shared.MarketplaceUserGroup) (shared.MarketplaceUserGroup, error) = (*Store).CreateMarketplaceUserGroup
