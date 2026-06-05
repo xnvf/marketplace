@@ -192,6 +192,32 @@ func TestMarketplaceBillsRequiresGETContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceWebSocketAuthValidatesKeyAndUserContract(t *testing.T) {
+	body, err := os.ReadFile("gateway.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Server) handleMarketplaceWebSocket(")
+	if start < 0 {
+		t.Fatalf("handleMarketplaceWebSocket missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	for _, token := range []string{
+		"clientIP, _ := requestClientHost(r)",
+		"marketplaceKeyCanStartRequest(key, clientIP, 0, 0, time.Now().UTC())",
+		"user, err := s.store.GetMarketplaceUser(r.Context(), key.UserID)",
+		"marketplaceUserCanStartRequest(user)",
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("websocket auth contract missing %s", token)
+		}
+	}
+}
+
 func TestMarketplaceInterfaceAuditTaskListsEveryRegisteredRoute(t *testing.T) {
 	body, err := os.ReadFile("server.go")
 	if err != nil {
