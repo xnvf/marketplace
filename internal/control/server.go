@@ -5686,7 +5686,7 @@ func (s *Server) handleMarketplaceRechargeOrderByID(w http.ResponseWriter, r *ht
 	ses := r.Context().Value(mktSessionKey).(marketplaceSession)
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/marketplace/recharge/orders/"), "/")
 	parts := strings.Split(path, "/")
-	if len(parts) < 2 || parts[0] == "" || parts[1] != "confirm" {
+	if len(parts) != 2 || parts[0] == "" || parts[1] != "confirm" {
 		writeErr(w, http.StatusNotFound, "not found")
 		return
 	}
