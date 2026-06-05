@@ -4027,11 +4027,15 @@ func writeMarketplaceStoreErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, msg)
 		return
 	}
-	if strings.Contains(msg, "不能为空") {
+	if strings.Contains(msg, "不能为空") || strings.Contains(msg, "必须") || strings.Contains(strings.ToLower(msg), "required") {
 		writeErr(w, http.StatusBadRequest, msg)
 		return
 	}
-	if strings.Contains(msg, "名称已存在") || strings.Contains(strings.ToLower(msg), "duplicate") {
+	if strings.Contains(strings.ToLower(msg), "cannot") {
+		writeErr(w, http.StatusBadRequest, msg)
+		return
+	}
+	if strings.Contains(msg, "已存在") || strings.Contains(strings.ToLower(msg), "duplicate") || strings.Contains(strings.ToLower(msg), "already used") {
 		writeErr(w, http.StatusConflict, msg)
 		return
 	}
@@ -5464,7 +5468,7 @@ func (s *Server) handleMarketplaceInvites(w http.ResponseWriter, r *http.Request
 		}
 		created, err := s.store.CreateMarketplaceInviteCode(r.Context(), invite)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, created)
@@ -5482,7 +5486,7 @@ func (s *Server) handleMarketplaceInviteByID(w http.ResponseWriter, r *http.Requ
 	switch r.Method {
 	case http.MethodDelete:
 		if err := s.store.DeleteMarketplaceInviteCode(r.Context(), id); err != nil {
-			writeErr(w, http.StatusNotFound, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true})
@@ -5563,7 +5567,7 @@ func (s *Server) handleMarketplaceUserByID(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, map[string]any{"ok": true})
 	case http.MethodDelete:
 		if err := s.store.DeleteMarketplaceUser(r.Context(), id); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		s.logMarketplaceAudit(r.Context(), r, "marketplace.user.delete", "marketplace_user", id, nil)
@@ -5724,7 +5728,7 @@ func (s *Server) handleMarketplaceRedeemCodes(w http.ResponseWriter, r *http.Req
 		if ses.IsAdmin && req.CreditAmount > 0 {
 			created, err := s.store.CreateMarketplaceRedeemCode(r.Context(), normalizeMarketplaceRedeemCode(req))
 			if err != nil {
-				writeErr(w, http.StatusBadRequest, err.Error())
+				writeMarketplaceStoreErr(w, err)
 				return
 			}
 			s.logMarketplaceAudit(r.Context(), r, "marketplace.redeem_code.create", "marketplace_redeem_code", created.ID, map[string]any{"credit_amount": created.CreditAmount, "max_uses": created.MaxUses})
@@ -5738,7 +5742,7 @@ func (s *Server) handleMarketplaceRedeemCodes(w http.ResponseWriter, r *http.Req
 		}
 		tx, err := s.store.RedeemMarketplaceCode(r.Context(), ses.UserID, code)
 		if err != nil {
-			writeErr(w, http.StatusBadRequest, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, tx)

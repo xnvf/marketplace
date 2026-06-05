@@ -5232,6 +5232,21 @@ func (s *Store) ConfirmMarketplaceRechargeOrder(ctx context.Context, orderID, op
 	var order shared.MarketplaceRechargeOrder
 	err = tx.QueryRowContext(ctx, `UPDATE marketplace_recharge_orders SET status='paid', callback_json=$2, paid_at=NOW() WHERE id=$1 AND status='pending' RETURNING id,user_id,plan_id,plan_name,amount,bonus_amount,credit_amount,payable_amount,currency,status,payment_method,callback_json,created_at,paid_at`, strings.TrimSpace(orderID), string(callbackJSON)).Scan(&order.ID, &order.UserID, &order.PlanID, &order.PlanName, &order.Amount, &order.BonusAmount, &order.CreditAmount, &order.PayableAmount, &order.Currency, &order.Status, &order.PaymentMethod, &order.CallbackJSON, &order.CreatedAt, &order.PaidAt)
 	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			var paid sql.NullTime
+			err = tx.QueryRowContext(ctx, `SELECT id,user_id,plan_id,plan_name,amount,bonus_amount,credit_amount,payable_amount,currency,status,payment_method,callback_json,created_at,paid_at FROM marketplace_recharge_orders WHERE id=$1`, strings.TrimSpace(orderID)).
+				Scan(&order.ID, &order.UserID, &order.PlanID, &order.PlanName, &order.Amount, &order.BonusAmount, &order.CreditAmount, &order.PayableAmount, &order.Currency, &order.Status, &order.PaymentMethod, &order.CallbackJSON, &order.CreatedAt, &paid)
+			if err != nil {
+				return shared.MarketplaceRechargeOrder{}, err
+			}
+			if paid.Valid {
+				order.PaidAt = paid.Time
+			}
+			if order.Status == "paid" {
+				return order, tx.Commit()
+			}
+			return shared.MarketplaceRechargeOrder{}, fmt.Errorf("recharge order is not pending")
+		}
 		return shared.MarketplaceRechargeOrder{}, err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET balance=balance+$2,total_recharged=total_recharged+$2 WHERE id=$1 AND disabled=false`, order.UserID, order.CreditAmount)
@@ -5280,6 +5295,9 @@ func (s *Store) CreateMarketplaceRedeemCode(ctx context.Context, code shared.Mar
 	code = normalizeMarketplaceStoreRedeemCode(code)
 	if code.ID == "" {
 		code.ID = "mktrc-" + randomToken()[:12]
+	}
+	if code.CreditAmount <= 0 {
+		return code, fmt.Errorf("兑换码额度必须大于 0")
 	}
 	code.CreatedAt = time.Now().UTC()
 	var expires any
@@ -5346,8 +5364,16 @@ func (s *Store) RedeemMarketplaceCode(ctx context.Context, userID, rawCode strin
 		return shared.MarketplaceBalanceTransaction{}, err
 	}
 	var item shared.MarketplaceRedeemCode
-	err = tx.QueryRowContext(ctx, `UPDATE marketplace_redeem_codes SET used_count=used_count+1 WHERE id IN (SELECT id FROM marketplace_redeem_codes WHERE code=$1 AND enabled=true AND status='enabled' AND used_count<max_uses AND (expires_at IS NULL OR expires_at>NOW()) FOR UPDATE) RETURNING id,code,credit_amount,max_uses,used_count,status,enabled,created_at`, code).Scan(&item.ID, &item.Code, &item.CreditAmount, &item.MaxUses, &item.UsedCount, &item.Status, &item.Enabled, &item.CreatedAt)
+	err = tx.QueryRowContext(ctx, `UPDATE marketplace_redeem_codes SET used_count=used_count+1 WHERE id IN (SELECT id FROM marketplace_redeem_codes WHERE upper(btrim(code))=upper(btrim($1)) AND enabled=true AND status='enabled' AND used_count<max_uses AND (expires_at IS NULL OR expires_at>NOW()) FOR UPDATE) RETURNING id,code,credit_amount,max_uses,used_count,status,enabled,created_at`, code).Scan(&item.ID, &item.Code, &item.CreditAmount, &item.MaxUses, &item.UsedCount, &item.Status, &item.Enabled, &item.CreatedAt)
 	if err != nil {
+		return shared.MarketplaceBalanceTransaction{}, err
+	}
+	var existingRedeemID string
+	err = tx.QueryRowContext(ctx, `SELECT id FROM marketplace_balance_transactions WHERE user_id=$1 AND reference_id=$2 AND kind='redeem' LIMIT 1`, userID, item.ID).Scan(&existingRedeemID)
+	if err == nil {
+		return shared.MarketplaceBalanceTransaction{}, fmt.Errorf("redeem code already used by user")
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return shared.MarketplaceBalanceTransaction{}, err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET balance=balance+$2,total_recharged=total_recharged+$2 WHERE id=$1 AND disabled=false`, userID, item.CreditAmount)
@@ -6266,12 +6292,21 @@ func (s *Store) CreateMarketplaceKey(ctx context.Context, userID, name string) (
 }
 
 func (s *Store) DeleteMarketplaceKey(ctx context.Context, id, userID string) error {
+	id = strings.TrimSpace(id)
+	userID = strings.TrimSpace(userID)
+	if id == "" {
+		return fmt.Errorf("key id required")
+	}
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	var res sql.Result
-	var err error
-	if strings.TrimSpace(userID) == "" {
-		res, err = s.pg.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE id=$1`, id)
+	if userID == "" {
+		res, err = tx.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE id=$1`, id)
 	} else {
-		res, err = s.pg.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE id=$1 AND user_id=$2`, id, userID)
+		res, err = tx.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE id=$1 AND user_id=$2`, id, userID)
 	}
 	if err != nil {
 		return err
@@ -6279,7 +6314,10 @@ func (s *Store) DeleteMarketplaceKey(ctx context.Context, id, userID string) err
 	if n, _ := res.RowsAffected(); n == 0 {
 		return sql.ErrNoRows
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_rate_windows WHERE scope=$1`, MarketplaceRateWindowScope("key", id)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) GetMarketplaceKeyByValue(ctx context.Context, keyValue string) (shared.MarketplaceKey, error) {

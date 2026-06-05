@@ -151,6 +151,8 @@ func TestMarketplaceKeyWriteContracts(t *testing.T) {
 		"密钥名称已存在",
 		"RowsAffected()",
 		"return sql.ErrNoRows",
+		"DELETE FROM marketplace_rate_windows WHERE scope=$1",
+		"MarketplaceRateWindowScope(\"key\", id)",
 	} {
 		if !strings.Contains(src, token) {
 			t.Fatalf("marketplace key write contract missing %s", token)
@@ -317,6 +319,70 @@ func TestMarketplaceCodeCreateRejectsDuplicatesContract(t *testing.T) {
 	} {
 		if !strings.Contains(src, token) {
 			t.Fatalf("marketplace code duplicate-create contract missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceRedeemCodeCannotBeReusedBySameUserContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Store) RedeemMarketplaceCode(")
+	if start < 0 {
+		t.Fatalf("RedeemMarketplaceCode missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	for _, token := range []string{
+		"marketplace_balance_transactions WHERE user_id=$1 AND reference_id=$2 AND kind='redeem'",
+		"redeem code already used by user",
+		"upper(btrim(code))=upper(btrim($1))",
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("redeem single-user-use contract missing %s", token)
+		}
+	}
+	createStart := strings.Index(src, "func (s *Store) CreateMarketplaceRedeemCode(")
+	if createStart < 0 {
+		t.Fatalf("CreateMarketplaceRedeemCode missing")
+	}
+	createFn := src[createStart:]
+	if next := strings.Index(createFn[1:], "\nfunc "); next >= 0 {
+		createFn = createFn[:next+1]
+	}
+	if !strings.Contains(createFn, "if code.CreditAmount <= 0") || !strings.Contains(createFn, "兑换码额度必须大于 0") {
+		t.Fatalf("redeem code creation should reject non-positive credit")
+	}
+}
+
+func TestMarketplaceRechargeConfirmationIsIdempotentContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Store) ConfirmMarketplaceRechargeOrder(")
+	if start < 0 {
+		t.Fatalf("ConfirmMarketplaceRechargeOrder missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	for _, token := range []string{
+		"status='pending'",
+		"if errors.Is(err, sql.ErrNoRows)",
+		"SELECT id,user_id,plan_id,plan_name,amount,bonus_amount,credit_amount,payable_amount,currency,status,payment_method,callback_json,created_at,paid_at FROM marketplace_recharge_orders WHERE id=$1",
+		"if order.Status == \"paid\"",
+		"return order, tx.Commit()",
+		"recharge order is not pending",
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("recharge confirmation idempotency contract missing %s", token)
 		}
 	}
 }

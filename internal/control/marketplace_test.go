@@ -57,6 +57,39 @@ func TestNormalizeMarketplaceChannelCreateDefaultsEnabledAndSerializesModels(t *
 	}
 }
 
+func TestMarketplaceUserDeleteUsesStoreErrorMappingContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Server) handleMarketplaceUserByID(")
+	if start < 0 {
+		t.Fatalf("handleMarketplaceUserByID missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	for _, token := range []string{
+		"DeleteMarketplaceUser",
+		"writeMarketplaceStoreErr(w, err)",
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("user delete error mapping contract missing %s", token)
+		}
+	}
+	if strings.Contains(fn, "writeErr(w, http.StatusInternalServerError, err.Error())") {
+		t.Fatalf("user delete should not map store errors to 500")
+	}
+	if !strings.Contains(src, "strings.Contains(strings.ToLower(msg), \"cannot\")") {
+		t.Fatalf("store error mapper should classify cannot-* validation errors")
+	}
+	if !strings.Contains(src, "strings.Contains(msg, \"已存在\")") || !strings.Contains(src, "strings.Contains(msg, \"必须\")") {
+		t.Fatalf("store error mapper should classify generic business validation errors")
+	}
+}
+
 func TestMarketplaceChannelJSONAcceptsSubmittedAPIKey(t *testing.T) {
 	var ch shared.MarketplaceChannel
 	if err := json.Unmarshal([]byte(`{"name":"fast","provider_type":"openai","base_url":"https://api.example.com/v1","api_key":"sk-channel","models":["gpt-4o"]}`), &ch); err != nil {
