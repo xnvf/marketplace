@@ -1209,6 +1209,23 @@ func TestMarketplaceVisibleGroupsForNormalUserAreAssignedOnly(t *testing.T) {
 	}
 }
 
+func TestMarketplaceMergeIgnoresDisabledBaseGroup(t *testing.T) {
+	merged := mergeMarketplaceUserGroups(
+		shared.MarketplaceUserGroup{ID: "disabled", Name: "disabled", Enabled: false, ModelAllowlist: []string{"gpt-4o"}, ChannelAllowlist: []string{"ch-1"}},
+		[]shared.MarketplaceUserGroup{{ID: "enabled", Name: "enabled", Enabled: true, ModelAllowlist: []string{"qwen"}, ChannelAllowlist: []string{"ch-2"}}},
+	)
+	if merged.ID != "enabled" || !merged.Enabled {
+		t.Fatalf("enabled group should become effective after disabled base is ignored: %#v", merged)
+	}
+	if !reflect.DeepEqual(merged.ModelAllowlist, []string{"qwen"}) || !reflect.DeepEqual(merged.ChannelAllowlist, []string{"ch-2"}) {
+		t.Fatalf("disabled base allowlists leaked into effective policy: %#v", merged)
+	}
+	empty := mergeMarketplaceUserGroups(shared.MarketplaceUserGroup{ID: "disabled", Enabled: false, ModelAllowlist: []string{"gpt-4o"}}, nil)
+	if empty.ID != "" || len(empty.ModelAllowlist) != 0 || empty.Enabled {
+		t.Fatalf("disabled-only group should not produce an effective policy: %#v", empty)
+	}
+}
+
 func TestMarketplaceVisibleGroupsFallbackToDefault(t *testing.T) {
 	groups := []shared.MarketplaceUserGroup{
 		{ID: "default", Name: "default", Enabled: true},
