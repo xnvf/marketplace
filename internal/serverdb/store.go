@@ -4536,6 +4536,50 @@ func validateMarketplaceUserGroupLimits(g shared.MarketplaceUserGroup) error {
 	return nil
 }
 
+func validateMarketplaceRateGroupValues(rg shared.MarketplaceRateGroup) error {
+	values := []struct {
+		name  string
+		value float64
+	}{
+		{name: "输入倍率", value: rg.InputRatio},
+		{name: "输出倍率", value: rg.OutputRatio},
+		{name: "缓存倍率", value: rg.CacheRatio},
+	}
+	for _, item := range values {
+		if math.IsNaN(item.value) || math.IsInf(item.value, 0) {
+			return fmt.Errorf("%s必须是有效数字", item.name)
+		}
+		if item.value < 0 {
+			return fmt.Errorf("%s不能为负", item.name)
+		}
+	}
+	return nil
+}
+
+func normalizeMarketplaceStoreRateGroup(rg shared.MarketplaceRateGroup) shared.MarketplaceRateGroup {
+	rg.Name = strings.TrimSpace(rg.Name)
+	if rg.InputRatio == 0 {
+		rg.InputRatio = 1
+	}
+	if rg.OutputRatio == 0 {
+		rg.OutputRatio = 1
+	}
+	if rg.CacheRatio == 0 {
+		rg.CacheRatio = 0.5
+	}
+	if !rg.Enabled {
+		rg.Enabled = true
+	}
+	return rg
+}
+
+func validateMarketplaceQuotaValues(q shared.MarketplaceQuota) error {
+	if q.TokenLimit < 0 {
+		return fmt.Errorf("配额 token 限制不能为负")
+	}
+	return nil
+}
+
 func mustJSON(v any) string {
 	data, _ := json.Marshal(v)
 	if len(data) == 0 {
@@ -8394,19 +8438,10 @@ func (s *Store) CreateMarketplaceRateGroup(ctx context.Context, rg shared.Market
 	if rg.ID == "" {
 		rg.ID = "mktr-" + randomToken()[:12]
 	}
-	rg.Name = strings.TrimSpace(rg.Name)
-	if rg.InputRatio <= 0 {
-		rg.InputRatio = 1
+	if err := validateMarketplaceRateGroupValues(rg); err != nil {
+		return rg, err
 	}
-	if rg.OutputRatio <= 0 {
-		rg.OutputRatio = 1
-	}
-	if rg.CacheRatio <= 0 {
-		rg.CacheRatio = 1
-	}
-	if !rg.Enabled {
-		rg.Enabled = true
-	}
+	rg = normalizeMarketplaceStoreRateGroup(rg)
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {
 		return rg, err
@@ -8427,16 +8462,10 @@ func (s *Store) CreateMarketplaceRateGroup(ctx context.Context, rg shared.Market
 }
 
 func (s *Store) UpdateMarketplaceRateGroup(ctx context.Context, rg shared.MarketplaceRateGroup) error {
-	rg.Name = strings.TrimSpace(rg.Name)
-	if rg.InputRatio <= 0 {
-		rg.InputRatio = 1
+	if err := validateMarketplaceRateGroupValues(rg); err != nil {
+		return err
 	}
-	if rg.OutputRatio <= 0 {
-		rg.OutputRatio = 1
-	}
-	if rg.CacheRatio <= 0 {
-		rg.CacheRatio = 1
-	}
+	rg = normalizeMarketplaceStoreRateGroup(rg)
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -8523,6 +8552,9 @@ func (s *Store) UpsertMarketplaceQuota(ctx context.Context, q shared.Marketplace
 	q.ID = "mktq-" + randomToken()[:12]
 	q.UserID = strings.TrimSpace(q.UserID)
 	q.ModelID = strings.TrimSpace(q.ModelID)
+	if err := validateMarketplaceQuotaValues(q); err != nil {
+		return q, err
+	}
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {
 		return q, err

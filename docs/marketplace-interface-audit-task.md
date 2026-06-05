@@ -87,9 +87,9 @@ Audit checklist for every route:
 | `/api/marketplace/channels/fetch-models` | Admin | POST | private upstream guard, no persistence unless requested | 待审计 |
 | `/api/marketplace/user-groups` | Session, admin for POST | GET/POST | normal-user visibility, group validation | 待审计 |
 | `/api/marketplace/user-groups/` | Admin | PUT/DELETE | default guard, assigned-user cleanup | 待审计 |
-| `/api/marketplace/rate-groups` | Session, admin for POST | GET/POST | normal-user visibility, positive ratios | 待审计 |
-| `/api/marketplace/rate-groups/` | Admin | PUT/DELETE | default guard, assigned-user fallback | 待审计 |
-| `/api/marketplace/quotas` | Admin | GET/POST | user/model refs, non-negative limits | 待审计 |
+| `/api/marketplace/rate-groups` | Session, admin for POST | GET/POST | normal-user visibility, non-negative ratios, default normalization | 已审计 |
+| `/api/marketplace/rate-groups/` | Admin | PUT/DELETE | default guard, assigned-user fallback, non-negative ratios | 已审计 |
+| `/api/marketplace/quotas` | Admin | GET/POST | user/model refs, non-negative limits | 已审计 |
 | `/api/marketplace/quotas/` | Admin | DELETE | rows affected, id validation | 待审计 |
 | `/api/marketplace/bills` | Marketplace session | GET | user/admin scope, method guard, date validation | 部分审计 |
 | `/api/marketplace/recharge/plans` | Session, admin for POST | GET/POST | public visibility, plan validation, duplicate | 待审计 |
@@ -201,3 +201,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-10 | Usage/request logs and bills scope | 修复: enforce GET-only on bills; verified normal user log/usage queries force session user scope |
 | 2026-06-05 pass-11 | Invite/redeem code creation | 修复: ignore client-supplied used_count so new invite/redeem codes always start unused |
 | 2026-06-05 pass-12 | User update/delete writes | 修复: require rows affected for admin user update/delete so missing users do not return false success |
+| 2026-06-05 pass-13 | Rate groups and quotas | 修复: reject negative rate ratios and quota token limits; centralize rate-group default normalization |

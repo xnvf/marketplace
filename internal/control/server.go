@@ -6862,15 +6862,6 @@ func (s *Server) handleMarketplaceRateGroups(w http.ResponseWriter, r *http.Requ
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if rg.InputRatio == 0 {
-			rg.InputRatio = 1.0
-		}
-		if rg.OutputRatio == 0 {
-			rg.OutputRatio = 1.0
-		}
-		if rg.CacheRatio == 0 {
-			rg.CacheRatio = 0.5
-		}
 		created, err := s.store.CreateMarketplaceRateGroup(r.Context(), rg)
 		if err != nil {
 			writeMarketplaceStoreErr(w, err)
