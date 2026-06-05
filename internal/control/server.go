@@ -5575,12 +5575,19 @@ func (s *Server) handleMarketplaceUserByID(w http.ResponseWriter, r *http.Reques
 	parts := strings.Split(path, "/")
 	id := parts[0]
 	if len(parts) > 1 {
+		if len(parts) != 2 {
+			writeErr(w, http.StatusNotFound, "not found")
+			return
+		}
 		switch parts[1] {
 		case "balance":
 			s.handleMarketplaceUserBalance(w, r, id)
 			return
 		case "balance-transactions":
 			s.handleMarketplaceUserBalanceTransactions(w, r, id)
+			return
+		default:
+			writeErr(w, http.StatusNotFound, "not found")
 			return
 		}
 	}

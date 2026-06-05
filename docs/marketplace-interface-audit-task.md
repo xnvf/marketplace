@@ -70,7 +70,7 @@ Audit checklist for every route:
 | `/api/marketplace/invites` | Admin | GET/POST | duplicate invite, max uses, expiry, create starts unused | 已审计 |
 | `/api/marketplace/invites/` | Admin | DELETE | id validation, rows affected | 待审计 |
 | `/api/marketplace/users` | Admin | GET/POST | duplicate username, group refs, initial balance transaction | 部分审计 |
-| `/api/marketplace/users/` | Admin | PUT/DELETE plus subroutes | update refs, last admin guard, cleanup, rows affected | 已审计 |
+| `/api/marketplace/users/` | Admin | PUT/DELETE plus subroutes | strict child paths, update refs, last admin guard, cleanup, rows affected | 已审计 |
 | `/api/marketplace/providers` | Admin | GET/POST | API key redaction, duplicate names | 已审计 |
 | `/api/marketplace/providers/` | Admin | PUT/DELETE | secret preservation, model/channel cleanup | 已审计 |
 | `/api/marketplace/stats` | Marketplace session | GET | user/admin data split, chart data correctness | 待审计 |
