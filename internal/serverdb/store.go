@@ -4485,6 +4485,28 @@ func normalizeMarketplaceStringList(values []string) []string {
 	return out
 }
 
+func marketplaceStringListJSONFromPayload(values []string, raw, field string) ([]string, string, error) {
+	normalized := normalizeMarketplaceStringList(values)
+	raw = strings.TrimSpace(raw)
+	if len(normalized) == 0 && raw != "" {
+		if !strings.HasPrefix(raw, "[") {
+			if strings.TrimSpace(field) == "" {
+				field = "字段"
+			}
+			return nil, "", fmt.Errorf("%s必须是字符串数组", field)
+		}
+		if err := json.Unmarshal([]byte(raw), &normalized); err != nil {
+			if strings.TrimSpace(field) == "" {
+				field = "字段"
+			}
+			return nil, "", fmt.Errorf("%s必须是字符串数组: %w", field, err)
+		}
+		normalized = normalizeMarketplaceStringList(normalized)
+	}
+	data, _ := json.Marshal(normalized)
+	return normalized, string(data), nil
+}
+
 func validateMarketplaceKeyLimits(k shared.MarketplaceKey) error {
 	if k.TokenQuota < 0 {
 		return fmt.Errorf("密钥 token 额度不能为负")
@@ -6429,24 +6451,22 @@ func createMarketplaceKeyTx(ctx context.Context, tx *sql.Tx, userID string, req 
 	if err := ensureMarketplaceKeyNameAvailable(ctx, tx, userID, req.Name, ""); err != nil {
 		return shared.MarketplaceKey{}, err
 	}
-	modelAllowlist := normalizeMarketplaceStringList(req.ModelAllowlist)
-	modelAllowlistJSON, _ := json.Marshal(modelAllowlist)
-	if req.ModelAllowlistJSON != "" && len(modelAllowlist) == 0 {
-		modelAllowlistJSON = []byte(req.ModelAllowlistJSON)
+	modelAllowlist, modelAllowlistJSON, err := marketplaceStringListJSONFromPayload(req.ModelAllowlist, req.ModelAllowlistJSON, "模型权限")
+	if err != nil {
+		return shared.MarketplaceKey{}, err
 	}
-	ipAllowlist := normalizeMarketplaceStringList(req.IPAllowlist)
-	ipAllowlistJSON, _ := json.Marshal(ipAllowlist)
-	if req.IPAllowlistJSON != "" && len(ipAllowlist) == 0 {
-		ipAllowlistJSON = []byte(req.IPAllowlistJSON)
+	ipAllowlist, ipAllowlistJSON, err := marketplaceStringListJSONFromPayload(req.IPAllowlist, req.IPAllowlistJSON, "IP 白名单")
+	if err != nil {
+		return shared.MarketplaceKey{}, err
 	}
 	k := shared.MarketplaceKey{
 		ID:                 "mktk-" + randomToken()[:12],
 		UserID:             userID,
 		Name:               req.Name,
 		KeyValue:           "cqyd-mkt-" + randomToken(),
-		ModelAllowlistJSON: string(modelAllowlistJSON),
+		ModelAllowlistJSON: modelAllowlistJSON,
 		ModelAllowlist:     modelAllowlist,
-		IPAllowlistJSON:    string(ipAllowlistJSON),
+		IPAllowlistJSON:    ipAllowlistJSON,
 		IPAllowlist:        ipAllowlist,
 		TokenQuota:         req.TokenQuota,
 		TokenUsed:          0,
@@ -6458,7 +6478,7 @@ func createMarketplaceKeyTx(ctx context.Context, tx *sql.Tx, userID string, req 
 		Enabled:            true,
 		CreatedAt:          time.Now().UTC(),
 	}
-	_, err := tx.ExecContext(ctx, `INSERT INTO marketplace_keys (id,user_id,name,key_value,model_allowlist_json,ip_allowlist_json,token_quota,token_used,money_quota,money_used,rate_limit_per_min,tokens_per_min,enabled,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO marketplace_keys (id,user_id,name,key_value,model_allowlist_json,ip_allowlist_json,token_quota,token_used,money_quota,money_used,rate_limit_per_min,tokens_per_min,enabled,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		k.ID, k.UserID, k.Name, k.KeyValue, k.ModelAllowlistJSON, k.IPAllowlistJSON, k.TokenQuota, k.TokenUsed, k.MoneyQuota, k.MoneyUsed, k.RateLimitPerMin, k.TPM, k.Enabled, nullableTime(k.ExpiresAt), k.CreatedAt)
 	if err != nil {
 		return k, err
@@ -8899,15 +8919,16 @@ func (s *Store) UpdateMarketplaceKey(ctx context.Context, k shared.MarketplaceKe
 		return err
 	}
 	k.ModelAllowlist = normalizeMarketplaceStringList(k.ModelAllowlist)
-	modelAllowlistJSON, _ := json.Marshal(k.ModelAllowlist)
-	if k.ModelAllowlistJSON != "" && len(k.ModelAllowlist) == 0 {
-		modelAllowlistJSON = []byte(k.ModelAllowlistJSON)
+	modelAllowlist, modelAllowlistJSON, err := marketplaceStringListJSONFromPayload(k.ModelAllowlist, k.ModelAllowlistJSON, "模型权限")
+	if err != nil {
+		return err
 	}
-	k.IPAllowlist = normalizeMarketplaceStringList(k.IPAllowlist)
-	ipAllowlistJSON, _ := json.Marshal(k.IPAllowlist)
-	if k.IPAllowlistJSON != "" && len(k.IPAllowlist) == 0 {
-		ipAllowlistJSON = []byte(k.IPAllowlistJSON)
+	k.ModelAllowlist = modelAllowlist
+	ipAllowlist, ipAllowlistJSON, err := marketplaceStringListJSONFromPayload(k.IPAllowlist, k.IPAllowlistJSON, "IP 白名单")
+	if err != nil {
+		return err
 	}
+	k.IPAllowlist = ipAllowlist
 	var expiresAt any
 	if !k.ExpiresAt.IsZero() {
 		expiresAt = k.ExpiresAt
@@ -8924,7 +8945,7 @@ func (s *Store) UpdateMarketplaceKey(ctx context.Context, k shared.MarketplaceKe
 		return err
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE marketplace_keys SET name=$3,model_allowlist_json=$4,ip_allowlist_json=$5,token_quota=$6,rate_limit_per_min=$7,tokens_per_min=$8,expires_at=$9,enabled=$10,money_quota=$11 WHERE id=$1 AND user_id=$2`,
-		k.ID, k.UserID, k.Name, string(modelAllowlistJSON), string(ipAllowlistJSON), k.TokenQuota, k.RateLimitPerMin, k.TPM, expiresAt, k.Enabled, k.MoneyQuota)
+		k.ID, k.UserID, k.Name, modelAllowlistJSON, ipAllowlistJSON, k.TokenQuota, k.RateLimitPerMin, k.TPM, expiresAt, k.Enabled, k.MoneyQuota)
 	if err != nil {
 		return err
 	}

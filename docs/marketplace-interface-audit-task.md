@@ -56,8 +56,8 @@ Audit checklist for every route:
 | `/api/marketplace/models/mapping-test` | Admin | POST | mapping resolution correctness | 待审计 |
 | `/api/marketplace/models/batch` | Admin | POST | all-or-none, rows affected, commercial values | 部分审计 |
 | `/api/marketplace/models/update` | Admin | POST | update identity, duplicate prevention, commercial values | 部分审计 |
-| `/api/marketplace/keys` | Marketplace session | GET/POST | owner scoping, one-time secret, atomic create | 待审计 |
-| `/api/marketplace/keys/` | Marketplace session/admin | GET/PUT/DELETE | owner scoping, reveal, rate-window cleanup | 待审计 |
+| `/api/marketplace/keys` | Marketplace session | GET/POST | owner scoping, one-time secret, atomic create, allowlist JSON shape | 已审计 |
+| `/api/marketplace/keys/` | Marketplace session/admin | GET/PUT/DELETE | owner scoping, reveal, rate-window cleanup, allowlist JSON shape | 已审计 |
 | `/api/marketplace/usage` | Marketplace session | GET | user/admin filtering, no cross-user leak | 待审计 |
 | `/api/marketplace/request-logs` | Marketplace session | GET | user/admin filtering, request detail redaction | 待审计 |
 | `/api/marketplace/audit-events` | Admin | GET | admin-only, detail redaction | 待审计 |
@@ -197,3 +197,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-6 | Provider create/update | 修复: validate provider base URL and preserve stored API key when edit omits/empties secret |
 | 2026-06-05 pass-7 | Model asset writes and import/batch update | 修复: reject negative or non-finite pricing/cost values across model create/import/update/batch and CQYD publish upsert path |
 | 2026-06-05 pass-8 | Auth profile settings | 修复: return 500 on profile settings read failure instead of silently returning empty settings |
+| 2026-06-05 pass-9 | Marketplace key create/update | 修复: validate model/IP allowlist raw JSON as string arrays and normalize before storing |
