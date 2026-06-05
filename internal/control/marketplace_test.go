@@ -1356,6 +1356,56 @@ func TestDecodeMarketplaceModelCreateRequestDefaultsUsableModel(t *testing.T) {
 	}
 }
 
+func TestMarketplaceModelPricingIgnoresLegacyCacheWriteInputs(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/models", strings.NewReader(`{
+		"name":"deepseek-test",
+		"input_price_per_million": 10,
+		"cache_write_price_per_million": 9,
+		"cache_read_price_per_million": 1,
+		"input_cost_per_million": 5,
+		"cache_write_cost_per_million": 4,
+		"cache_read_cost_per_million": 0.5
+	}`))
+	model, err := decodeMarketplaceModelCreateRequest(req)
+	if err != nil {
+		t.Fatalf("decodeMarketplaceModelCreateRequest: %v", err)
+	}
+	if model.CacheWritePricePer1K != 0 || model.CacheWriteCostPer1K != 0 {
+		t.Fatalf("legacy cache-write pricing should be ignored: %#v", model)
+	}
+	if model.CacheReadPricePer1K != 0.001 || model.CacheReadCostPer1K != 0.0005 {
+		t.Fatalf("cache-hit pricing missing: %#v", model)
+	}
+
+	imported := buildMarketplaceModelsForImport(marketplaceModelImportRequest{
+		Models:                    []string{"deepseek-import"},
+		CacheWritePricePerMillion: 9,
+		CacheReadPricePerMillion:  1,
+		CacheWriteCostPerMillion:  4,
+		CacheReadCostPerMillion:   0.5,
+	})
+	if len(imported) != 1 {
+		t.Fatalf("imported = %#v", imported)
+	}
+	if imported[0].CacheWritePricePer1K != 0 || imported[0].CacheWriteCostPer1K != 0 || imported[0].CacheReadPricePer1K != 0.001 || imported[0].CacheReadCostPer1K != 0.0005 {
+		t.Fatalf("import pricing should keep only cache-hit fields: %#v", imported[0])
+	}
+
+	writePrice := 0.009
+	writeCost := 0.004
+	readPrice := 0.001
+	readCost := 0.0005
+	patch := marketplaceModelBatchPatch(marketplaceModelBatchRequest{
+		CacheWritePricePer1K: &writePrice,
+		CacheWriteCostPer1K:  &writeCost,
+		CacheReadPricePer1K:  &readPrice,
+		CacheReadCostPer1K:   &readCost,
+	})
+	if patch.CacheWritePricePer1K != nil || patch.CacheWriteCostPer1K != nil || patch.CacheReadPricePer1K == nil || patch.CacheReadCostPer1K == nil {
+		t.Fatalf("batch pricing should keep only cache-hit fields: %#v", patch)
+	}
+}
+
 func TestMarketplaceModelModalitiesAreFirstClassFields(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/marketplace/models", strings.NewReader(`{"name":"gpt-4o","input_modalities":["text","image","image"],"output_modalities":["text","audio"],"capability_tags":["chat"]}`))
 	model, err := decodeMarketplaceModelCreateRequest(req)
@@ -1791,23 +1841,30 @@ func TestMarketplaceChargeCalculatorDiscountsCachedPromptTokens(t *testing.T) {
 	}
 }
 
-func TestMarketplaceChargeCalculatorUsesFourPartCachePricing(t *testing.T) {
-	resp := []byte(`{"usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500,"prompt_tokens_details":{"cached_tokens":400}}}`)
+func TestMarketplaceChargeCalculatorUsesSingleInputCacheHitPricing(t *testing.T) {
+	resp := []byte(`{"usage":{"prompt_tokens":1000,"completion_tokens":500,"total_tokens":1500,"prompt_tokens_details":{"cached_tokens":300,"cache_creation_tokens":200}}}`)
 	usage := openAIUsageFromResponse(resp)
 	charge := calculateMarketplaceUsageCharge(shared.MarketplaceModel{
-		Type: "llm", InputPricePer1K: 0.01, CacheReadPricePer1K: 0.001, OutputPricePer1K: 0.03,
-		InputCostPer1K: 0.002, CacheReadCostPer1K: 0.0002, OutputCostPer1K: 0.004,
+		Type:                 "llm",
+		InputPricePer1K:      0.01,
+		CacheWritePricePer1K: 0.00001,
+		CacheReadPricePer1K:  0.001,
+		OutputPricePer1K:     0.03,
+		InputCostPer1K:       0.002,
+		CacheWriteCostPer1K:  0.000001,
+		CacheReadCostPer1K:   0.0002,
+		OutputCostPer1K:      0.004,
 	}, int(usage.PromptTokens), int(usage.CompletionTokens), nil, resp)
 
-	if !charge.IsCached || charge.CachedTokens != 400 {
+	if !charge.IsCached || charge.CachedTokens != 300 || charge.CacheWriteTokens != 200 {
 		t.Fatalf("cache fields = %#v", charge)
 	}
-	// Revenue: 600 normal input at 0.01/1k, 400 cache-read at 0.001/1k, 500 output at 0.03/1k.
-	if !almostEqual(charge.InputRevenue, 0.0064) || !almostEqual(charge.OutputRevenue, 0.015) || !almostEqual(charge.TotalRevenue, 0.0214) {
-		t.Fatalf("four-part revenue = input %.6f output %.6f total %.6f", charge.InputRevenue, charge.OutputRevenue, charge.TotalRevenue)
+	// Revenue: 700 normal input tokens at 0.01/1k, 300 cache-hit input tokens at 0.001/1k, 500 output at 0.03/1k.
+	if !almostEqual(charge.InputRevenue, 0.0073) || !almostEqual(charge.OutputRevenue, 0.015) || !almostEqual(charge.TotalRevenue, 0.0223) {
+		t.Fatalf("single cache-hit revenue = input %.6f output %.6f total %.6f", charge.InputRevenue, charge.OutputRevenue, charge.TotalRevenue)
 	}
-	if !almostEqual(charge.InputCost, 0.00128) || !almostEqual(charge.OutputCost, 0.002) || !almostEqual(charge.TotalCost, 0.00328) {
-		t.Fatalf("four-part cost = input %.6f output %.6f total %.6f", charge.InputCost, charge.OutputCost, charge.TotalCost)
+	if !almostEqual(charge.InputCost, 0.00146) || !almostEqual(charge.OutputCost, 0.002) || !almostEqual(charge.TotalCost, 0.00346) {
+		t.Fatalf("single cache-hit cost = input %.6f output %.6f total %.6f", charge.InputCost, charge.OutputCost, charge.TotalCost)
 	}
 }
 
