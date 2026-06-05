@@ -370,6 +370,32 @@ func TestMarketplaceRechargePlanValidationRejectsNonFiniteValues(t *testing.T) {
 	}
 }
 
+func TestNormalizeMarketplaceRechargePaymentMethod(t *testing.T) {
+	cases := []struct {
+		raw  string
+		want string
+	}{
+		{raw: "", want: "manual"},
+		{raw: " Manual ", want: "manual"},
+		{raw: "wechat_pay", want: "wechat_pay"},
+		{raw: "alipay-qr", want: "alipay-qr"},
+	}
+	for _, tc := range cases {
+		got, err := normalizeMarketplaceRechargePaymentMethod(tc.raw)
+		if err != nil {
+			t.Fatalf("normalize %q: %v", tc.raw, err)
+		}
+		if got != tc.want {
+			t.Fatalf("normalize %q = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+	for _, raw := range []string{"bad method", "bad/method", strings.Repeat("a", 33)} {
+		if _, err := normalizeMarketplaceRechargePaymentMethod(raw); err == nil {
+			t.Fatalf("invalid payment method accepted: %q", raw)
+		}
+	}
+}
+
 func TestMarketplaceWriteRowsAffectedContracts(t *testing.T) {
 	body, err := os.ReadFile("store.go")
 	if err != nil {
