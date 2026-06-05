@@ -1042,8 +1042,12 @@ func TestMarketplaceSystemSettingsNormalizeGatewayPolicy(t *testing.T) {
 		t.Fatalf("channel cooldown did not use setting: %#v", settings)
 	}
 	defaults := normalizeMarketplaceSystemSettings(shared.MarketplaceSystemSettings{})
-	if defaults.PlatformName == "" || defaults.GlobalTimeoutSecs <= 0 || defaults.GlobalRetryCount <= 0 || defaults.ChannelCooldownSecs <= 0 || defaults.LogRetentionDays <= 0 {
+	if defaults.PlatformName == "" || defaults.GlobalTimeoutSecs <= 0 || defaults.GlobalRetryCount <= 0 || defaults.ChannelCooldownSecs <= 0 || defaults.LogRetentionDays != 0 {
 		t.Fatalf("defaults incomplete: %#v", defaults)
+	}
+	permanent := normalizeMarketplaceSystemSettings(shared.MarketplaceSystemSettings{LogRetentionDays: 0})
+	if permanent.LogRetentionDays != 0 {
+		t.Fatalf("zero retention must mean permanent runtime metric retention, got %#v", permanent)
 	}
 }
 
@@ -1144,6 +1148,7 @@ func TestMarketplaceSystemOptionsMapNewAPIKeys(t *testing.T) {
 		"routing.response_header_passthrough_enabled":   "false",
 		"routing.response_header_passthrough_allowlist": `["x-request-id","x-ratelimit-limit-requests","x-ratelimit-remaining-requests","x-ratelimit-reset-requests"]`,
 		"websocket.auth_enabled":                        "true",
+		"LogRetentionDays":                              "0",
 	} {
 		if got, ok := byKey[key]; !ok || got != want {
 			t.Fatalf("performance/storage option %s = %q exists=%v, want %q; all=%#v", key, got, ok, want, byKey)
