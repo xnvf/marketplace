@@ -207,6 +207,34 @@ func TestMarketplaceLimitValidationRejectsNegativeValues(t *testing.T) {
 	}
 }
 
+func TestMarketplaceRateGroupValidationRejectsInvalidValues(t *testing.T) {
+	for _, tc := range []shared.MarketplaceRateGroup{
+		{Name: "bad-input", InputRatio: -0.1},
+		{Name: "bad-output", OutputRatio: -0.1},
+		{Name: "bad-cache", CacheRatio: -0.1},
+	} {
+		if err := validateMarketplaceRateGroupValues(tc); err == nil {
+			t.Fatalf("invalid rate group accepted: %#v", tc)
+		}
+	}
+	normalized := normalizeMarketplaceStoreRateGroup(shared.MarketplaceRateGroup{Name: "ok"})
+	if normalized.InputRatio != 1 || normalized.OutputRatio != 1 || normalized.CacheRatio != 0.5 || !normalized.Enabled {
+		t.Fatalf("rate group defaults are inconsistent: %#v", normalized)
+	}
+	if err := validateMarketplaceRateGroupValues(normalized); err != nil {
+		t.Fatalf("valid rate group rejected: %v", err)
+	}
+}
+
+func TestMarketplaceQuotaValidationRejectsNegativeLimit(t *testing.T) {
+	if err := validateMarketplaceQuotaValues(shared.MarketplaceQuota{TokenLimit: -1}); err == nil {
+		t.Fatalf("negative quota token limit should be rejected")
+	}
+	if err := validateMarketplaceQuotaValues(shared.MarketplaceQuota{TokenLimit: 0}); err != nil {
+		t.Fatalf("zero quota should remain unlimited: %v", err)
+	}
+}
+
 func TestMarketplaceStringListJSONFromPayloadRejectsNonArrayJSON(t *testing.T) {
 	if _, _, err := marketplaceStringListJSONFromPayload(nil, `{"model":"gpt"}`, "模型权限"); err == nil {
 		t.Fatalf("object JSON should not be accepted as a string-list field")
