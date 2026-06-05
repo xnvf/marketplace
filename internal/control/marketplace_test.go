@@ -85,7 +85,7 @@ func TestMarketplaceUserDeleteUsesStoreErrorMappingContract(t *testing.T) {
 	if !strings.Contains(src, "strings.Contains(strings.ToLower(msg), \"cannot\")") {
 		t.Fatalf("store error mapper should classify cannot-* validation errors")
 	}
-	if !strings.Contains(src, "strings.Contains(msg, \"已存在\")") || !strings.Contains(src, "strings.Contains(msg, \"必须\")") {
+	if !strings.Contains(src, "strings.Contains(msg, \"已存在\")") || !strings.Contains(src, "strings.Contains(msg, \"必须\")") || !strings.Contains(src, "strings.Contains(msg, \"不能\")") {
 		t.Fatalf("store error mapper should classify generic business validation errors")
 	}
 }
