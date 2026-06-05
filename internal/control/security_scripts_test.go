@@ -66,3 +66,36 @@ func TestMarketplaceDeployConfigRequiresExplicitSecrets(t *testing.T) {
 		}
 	}
 }
+
+func TestMarketplaceProductionImageExcludesDevAssets(t *testing.T) {
+	dockerfileBytes, err := os.ReadFile("../../Dockerfile")
+	if err != nil {
+		t.Fatalf("Dockerfile missing: %v", err)
+	}
+	ignoreBytes, err := os.ReadFile("../../.dockerignore")
+	if err != nil {
+		t.Fatalf(".dockerignore missing: %v", err)
+	}
+	composeBytes, err := os.ReadFile("../../deploy/marketplace/docker-compose.yml")
+	if err != nil {
+		t.Fatalf("marketplace compose missing: %v", err)
+	}
+	dockerfile := string(dockerfileBytes)
+	if strings.Contains(dockerfile, " curl") || strings.Contains(dockerfile, "curl -") {
+		t.Fatalf("production image should not install or require curl; use busybox wget for healthcheck")
+	}
+	for _, token := range []string{"ARG TARGETOS", "ARG TARGETARCH", "COPY web/marketplace/ ./web/marketplace/", "COPY configs/marketplace.json ./configs/marketplace.json"} {
+		if !strings.Contains(dockerfile, token) {
+			t.Fatalf("Dockerfile missing lean image token %s", token)
+		}
+	}
+	ignore := string(ignoreBytes)
+	for _, token := range []string{".git", "docs/", "load/", "scripts/", "**/*_test.go", "scripts/mock_openai_upstream.py", ".env"} {
+		if !strings.Contains(ignore, token) {
+			t.Fatalf(".dockerignore should exclude development/test asset %s", token)
+		}
+	}
+	if strings.Contains(string(composeBytes), "curl") {
+		t.Fatalf("compose healthcheck should not require curl inside production image")
+	}
+}

@@ -1,0 +1,27 @@
+.git
+.gitignore
+.dockerignore
+
+# Local secrets and runtime artifacts
+.env
+.env.*
+*.log
+*.tmp
+*.db
+*.sqlite
+tmp/
+dist/
+coverage/
+
+# Development and test-only assets
+docs/
+load/
+scripts/
+deploy/
+**/*_test.go
+scripts/mock_openai_upstream.py
+
+# Editor and OS noise
+.DS_Store
+.idea/
+.vscode/
