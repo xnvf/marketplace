@@ -4484,6 +4484,35 @@ func normalizeMarketplaceStringList(values []string) []string {
 	return out
 }
 
+func validateMarketplaceKeyLimits(k shared.MarketplaceKey) error {
+	if k.TokenQuota < 0 {
+		return fmt.Errorf("密钥 token 额度不能为负")
+	}
+	if k.MoneyQuota < 0 {
+		return fmt.Errorf("密钥金额额度不能为负")
+	}
+	if k.RateLimitPerMin < 0 {
+		return fmt.Errorf("密钥 RPM 不能为负")
+	}
+	if k.TPM < 0 {
+		return fmt.Errorf("密钥 TPM 不能为负")
+	}
+	return nil
+}
+
+func validateMarketplaceUserGroupLimits(g shared.MarketplaceUserGroup) error {
+	if g.RateLimitPerMin < 0 {
+		return fmt.Errorf("模型分组 RPM 不能为负")
+	}
+	if g.TPM < 0 {
+		return fmt.Errorf("模型分组 TPM 不能为负")
+	}
+	if g.DefaultBalance < 0 {
+		return fmt.Errorf("模型分组默认余额不能为负")
+	}
+	return nil
+}
+
 func mustJSON(v any) string {
 	data, _ := json.Marshal(v)
 	if len(data) == 0 {
@@ -6301,6 +6330,9 @@ func createMarketplaceKeyTx(ctx context.Context, tx *sql.Tx, userID string, req 
 	if req.Name == "" {
 		return shared.MarketplaceKey{}, fmt.Errorf("密钥名称不能为空")
 	}
+	if err := validateMarketplaceKeyLimits(req); err != nil {
+		return shared.MarketplaceKey{}, err
+	}
 	if err := ensureMarketplaceActiveUserTx(ctx, tx, userID); err != nil {
 		return shared.MarketplaceKey{}, err
 	}
@@ -8071,6 +8103,9 @@ func (s *Store) CreateMarketplaceUserGroup(ctx context.Context, g shared.Marketp
 		g.ID = "mktg-" + randomToken()[:12]
 	}
 	g.Name = strings.TrimSpace(g.Name)
+	if err := validateMarketplaceUserGroupLimits(g); err != nil {
+		return g, err
+	}
 	if g.PriceRatio <= 0 {
 		g.PriceRatio = 1.0
 	}
@@ -8103,6 +8138,9 @@ func (s *Store) CreateMarketplaceUserGroup(ctx context.Context, g shared.Marketp
 
 func (s *Store) UpdateMarketplaceUserGroup(ctx context.Context, g shared.MarketplaceUserGroup) error {
 	g.Name = strings.TrimSpace(g.Name)
+	if err := validateMarketplaceUserGroupLimits(g); err != nil {
+		return err
+	}
 	if g.PriceRatio <= 0 {
 		g.PriceRatio = 1.0
 	}
@@ -8760,6 +8798,9 @@ func (s *Store) UpdateMarketplaceKey(ctx context.Context, k shared.MarketplaceKe
 	}
 	if k.Name == "" {
 		return fmt.Errorf("密钥名称不能为空")
+	}
+	if err := validateMarketplaceKeyLimits(k); err != nil {
+		return err
 	}
 	k.ModelAllowlist = normalizeMarketplaceStringList(k.ModelAllowlist)
 	modelAllowlistJSON, _ := json.Marshal(k.ModelAllowlist)

@@ -4027,7 +4027,7 @@ func writeMarketplaceStoreErr(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusNotFound, msg)
 		return
 	}
-	if strings.Contains(msg, "不能为空") || strings.Contains(msg, "必须") || strings.Contains(strings.ToLower(msg), "required") {
+	if strings.Contains(msg, "不能为空") || strings.Contains(msg, "必须") || strings.Contains(msg, "不能") || strings.Contains(strings.ToLower(msg), "required") {
 		writeErr(w, http.StatusBadRequest, msg)
 		return
 	}
