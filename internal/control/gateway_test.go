@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -321,6 +322,72 @@ func TestServerOpenAIHandlersRejectMarketplaceKeys(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "missing bearer token") || !strings.Contains(rec.Body.String(), "Marketplace") {
 		t.Fatalf("unexpected response: %s", rec.Body.String())
+	}
+}
+
+func TestMarketplaceModelsEndpointsValidateUserStateContract(t *testing.T) {
+	body, err := os.ReadFile("gateway.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	if strings.Count(src, "marketplaceUserCanStartRequest(user)") < 3 {
+		t.Fatalf("marketplace key endpoints must validate owning user state")
+	}
+}
+
+func TestMarketplaceWebSessionRevalidatesUserStateContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"func (s *Server) validateMarketplaceSession",
+		"marketplaceUserCanStartRequest(user)",
+		"ses.IsAdmin = user.IsAdmin",
+		"s.mktClearSession(w, r)",
+		`"authenticated": false`,
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("marketplace web session validation missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceGatewaySettlementWriteFailuresAreLoggedContract(t *testing.T) {
+	body, err := os.ReadFile("gateway.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"logSettlementErrors := []string{}",
+		"recordSettlementErr := func(stage string, err error)",
+		"settlement write failed",
+		"recordSettlementErr(\"usage\", err)",
+		"recordSettlementErr(\"settle_refund\", err)",
+		"recordSettlementErr(\"settle_deduct\", err)",
+		"recordSettlementErr(\"key_money\", err)",
+		"recordSettlementErr(\"key_usage\", err)",
+		"recordSettlementErr(\"bill\", err)",
+		"recordSettlementErr(\"quota_release\", err)",
+		"if err := s.store.CreateMarketplaceUsage",
+		"if err := s.store.MarkMarketplaceKeyUsed",
+		"if err := s.store.UpsertMarketplaceBill",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("marketplace settlement failure logging contract missing %s", token)
+		}
+	}
+	for _, forbidden := range []string{
+		"_, _ = s.store.AdjustMarketplaceUserBalance(r.Context()",
+		"_, _ = s.store.DeductMarketplaceUserBalance(r.Context()",
+		"_ = s.store.IncrementMarketplaceKeyMoneyUsed(r.Context()",
+	} {
+		if strings.Contains(src, forbidden) {
+			t.Fatalf("marketplace settlement write error is still ignored: %s", forbidden)
+		}
 	}
 }
 

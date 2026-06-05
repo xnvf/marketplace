@@ -93,3 +93,302 @@ func TestMarketplaceCreateNameDuplicateAuditContract(t *testing.T) {
 		}
 	}
 }
+
+func TestMarketplaceDeleteCleanupContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"marketplaceOrphanedModelsAfterChannelDelete",
+		"cleanupMarketplaceModelReferencesTx",
+		"cleanupMarketplaceModelAllowlistsTx",
+		"marketplaceRepairableOrphanModels",
+		"DELETE FROM marketplace_quotas WHERE model_id=ANY($1)",
+		"UPDATE marketplace_users SET model_group_ids_json=$2 WHERE id=$1",
+		"UPDATE marketplace_users SET rate_group_id='default' WHERE rate_group_id=$1",
+		"UPDATE marketplace_models SET rate_group_id='default'",
+		"UPDATE marketplace_models SET provider_id=''",
+		"syncMarketplaceAbilitiesTx(ctx, tx)",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("delete cleanup contract missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceUserDeleteAndAdminGuardContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"marketplaceCannotRemoveLastAdminTx",
+		"DELETE FROM marketplace_rate_windows WHERE scope IN (SELECT 'key:' || id FROM marketplace_keys WHERE user_id=$1)",
+		"DELETE FROM marketplace_sessions WHERE user_id=$1",
+		"DELETE FROM marketplace_quotas WHERE user_id=$1",
+		"DELETE FROM marketplace_keys WHERE user_id=$1",
+		"last enabled admin cannot be removed",
+		"LOCK TABLE marketplace_users IN SHARE ROW EXCLUSIVE MODE",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("user delete/admin guard contract missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceKeyWriteContracts(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"ensureMarketplaceKeyNameAvailable",
+		"LOCK TABLE marketplace_keys IN SHARE ROW EXCLUSIVE MODE",
+		"密钥名称已存在",
+		"RowsAffected()",
+		"return sql.ErrNoRows",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("marketplace key write contract missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceRechargeAndRedeemWriteContracts(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"ensureMarketplaceActiveUserTx",
+		"CreateMarketplaceRechargeOrder",
+		"SELECT id FROM marketplace_users WHERE id=$1 AND disabled=false",
+		"LOCK TABLE marketplace_recharge_orders IN SHARE ROW EXCLUSIVE MODE",
+		"marketplace_recharge_orders WHERE user_id=$1 AND plan_id=$2 AND status='pending'",
+		"RedeemMarketplaceCode",
+		"FOR UPDATE",
+		"user not found or disabled",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("marketplace recharge/redeem write contract missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceWriteRowsAffectedContracts(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"ensureMarketplaceRowsAffected",
+		"RowsAffected()",
+		"return sql.ErrNoRows",
+		"UpdateMarketplaceUserGroup",
+		"DeleteMarketplaceUserGroup",
+		"UpdateMarketplaceRateGroup",
+		"DeleteMarketplaceRateGroup",
+		"DeleteMarketplaceQuota",
+		"UpdateMarketplaceModel",
+		"DeleteMarketplaceProvider",
+		"UpdateMarketplaceProvider",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("marketplace rows affected contract missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceReferenceValidationContracts(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"ensureMarketplaceActiveUserTx(ctx, tx, userID)",
+		"ensureMarketplaceActiveUserTx(ctx, tx, q.UserID)",
+		"ensureMarketplaceModelExistsTx",
+		"validateMarketplaceUserGroupRefsTx",
+		"SELECT id FROM marketplace_models WHERE id=$1 AND enabled=true",
+		"SELECT default_balance FROM marketplace_user_groups WHERE id=$1 AND enabled=true",
+		"SELECT id FROM marketplace_rate_groups WHERE id=$1 AND enabled=true",
+		"quota model not found or disabled",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("marketplace reference validation contract missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceSelfServiceWritesRequireActiveUserContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"UPDATE marketplace_users SET display_name=$2 WHERE id=$1 AND disabled=false",
+		"ensureMarketplaceActiveUserTx(ctx, tx, userID)",
+		"INSERT INTO marketplace_user_settings",
+		"SELECT password_hash FROM marketplace_users WHERE id=$1 AND disabled=false",
+		"UPDATE marketplace_users SET password_hash=$1 WHERE id=$2 AND disabled=false",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("self-service active-user write contract missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceBulkModelUpdateMustAffectEveryRequestedIDContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"func (s *Store) BulkUpdateMarketplaceModels(",
+		"res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_models SET `",
+		"rows, _ := res.RowsAffected()",
+		"if int(rows) != len(ids)",
+		"return sql.ErrNoRows",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("bulk model update rows-affected contract missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceAdminCreateUserInitialBalanceIsTransactionalContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"func (s *Store) CreateMarketplaceUserWithOptions(ctx context.Context, username, password, displayName, groupID, rateGroupID string, modelGroupIDs []string, initialBalance float64)",
+		"balanceKind := \"group_default\"",
+		"if initialBalance > 0",
+		"balanceKind = \"admin_initial\"",
+		"balanceDescription = \"管理员初始额度\"",
+		"createMarketplaceUserTx(ctx, tx, username, password, displayName, groupID, rateGroupID, modelGroupIDs, initialBalance, balanceKind, balanceDescription)",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("admin create-user initial balance transaction contract missing %s", token)
+		}
+	}
+	control, err := os.ReadFile("../control/server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := string(control)
+	for _, token := range []string{
+		"InitialBalance",
+		"`json:\"initial_balance\"`",
+		"CreateMarketplaceUserWithOptions(r.Context(), p.Username, p.Password, p.DisplayName, p.GroupID, p.RateGroupID, normalizeStringList(p.ModelGroupIDs), p.InitialBalance)",
+	} {
+		if !strings.Contains(handler, token) {
+			t.Fatalf("admin create-user handler initial balance contract missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceCodeCreateRejectsDuplicatesContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"ensureMarketplaceInviteCodeAvailable",
+		"ensureMarketplaceRedeemCodeAvailable",
+		"SELECT id FROM marketplace_invite_codes WHERE upper(btrim(code))=upper(btrim($1))",
+		"SELECT id FROM marketplace_redeem_codes WHERE upper(btrim(code))=upper(btrim($1))",
+		"邀请码已存在",
+		"兑换码已存在",
+		"LOCK TABLE marketplace_invite_codes IN SHARE ROW EXCLUSIVE MODE",
+		"LOCK TABLE marketplace_redeem_codes IN SHARE ROW EXCLUSIVE MODE",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("marketplace code duplicate-create contract missing %s", token)
+		}
+	}
+}
+
+func TestMarketplaceChannelAndAccountingRowsAffectedContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	fn := func(name string) string {
+		start := strings.Index(src, name)
+		if start < 0 {
+			t.Fatalf("function missing %s", name)
+		}
+		part := src[start:]
+		if next := strings.Index(part[1:], "\nfunc "); next >= 0 {
+			part = part[:next+1]
+		}
+		return part
+	}
+	required := map[string][]string{
+		"func (s *Store) UpdateMarketplaceChannel(ctx context.Context":             {"ensureMarketplaceRowsAffected(res)"},
+		"func (s *Store) BulkUpdateMarketplaceChannelsEnabled(ctx context.Context": {"rows, _ := res.RowsAffected()", "if int(rows) != len(ids)"},
+		"func (s *Store) UpdateMarketplaceChannelRuntimeState(ctx context.Context": {"ensureMarketplaceRowsAffected(res)"},
+		"func (s *Store) UpdateMarketplaceChannelBalance(ctx context.Context":      {"ensureMarketplaceRowsAffected(res)"},
+		"func (s *Store) IncrementMarketplaceKeyMoneyUsed(ctx context.Context":     {"ensureMarketplaceRowsAffected(res)"},
+		"func (s *Store) MarkMarketplaceKeyUsed(ctx context.Context":               {"ensureMarketplaceRowsAffected(res)"},
+	}
+	for name, tokens := range required {
+		part := fn(name)
+		for _, token := range tokens {
+			if !strings.Contains(part, token) {
+				t.Fatalf("marketplace channel/accounting rows-affected contract missing %s in %s", token, name)
+			}
+		}
+	}
+}
+
+func TestMarketplaceModelImportUsesLockedNameUpsertContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	fn := func(name string) string {
+		start := strings.Index(src, name)
+		if start < 0 {
+			t.Fatalf("function missing %s", name)
+		}
+		part := src[start:]
+		if next := strings.Index(part[1:], "\nfunc "); next >= 0 {
+			part = part[:next+1]
+		}
+		return part
+	}
+	for _, name := range []string{
+		"func (s *Store) UpsertMarketplaceModels(ctx context.Context",
+		"func (s *Store) CreateMissingMarketplaceModels(ctx context.Context",
+	} {
+		part := fn(name)
+		for _, token := range []string{
+			"tx, err := s.pg.BeginTx(ctx, nil)",
+			"LOCK TABLE marketplace_models IN SHARE ROW EXCLUSIVE MODE",
+			"seenNames := map[string]struct{}{}",
+			"tx.QueryRowContext",
+			"tx.ExecContext",
+			"return out, tx.Commit()",
+		} {
+			if !strings.Contains(part, token) {
+				t.Fatalf("marketplace model import locking contract missing %s in %s", token, name)
+			}
+		}
+	}
+}

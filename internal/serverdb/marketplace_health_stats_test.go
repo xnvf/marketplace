@@ -14,7 +14,7 @@ func TestMarketplaceHealthStatsStoreMethodContract(t *testing.T) {
 	}
 }
 
-func TestMarketplaceModelHealthUsesTwentyFourHourWindow(t *testing.T) {
+func TestMarketplaceModelHealthUsesCompactThreeHourWindow(t *testing.T) {
 	body, err := os.ReadFile("store.go")
 	if err != nil {
 		t.Fatal(err)
@@ -28,7 +28,12 @@ func TestMarketplaceModelHealthUsesTwentyFourHourWindow(t *testing.T) {
 	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
 		fn = fn[:next+1]
 	}
-	if !strings.Contains(fn, "INTERVAL '24 hours'") || strings.Contains(fn, "INTERVAL '6 hours'") {
-		t.Fatalf("model health must use a 24h rolling window")
+	for _, token := range []string{"INTERVAL '3 hours'", "% 10", "marketplaceModelHealthBuckets(time.Now().UTC(), 18, 10*time.Minute)"} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("model health compact window contract missing %s", token)
+		}
+	}
+	if strings.Contains(fn, "INTERVAL '24 hours'") || strings.Contains(fn, "INTERVAL '6 hours'") {
+		t.Fatalf("model health must not use oversized rolling windows")
 	}
 }

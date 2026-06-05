@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -485,7 +486,6 @@ func marketplaceBillingDetailJSON(model shared.MarketplaceModel, charge marketpl
 	}
 	if group.ID != "" {
 		detail["user_group"] = group.Name
-		detail["user_group_ratio"] = group.PriceRatio
 	}
 	if rateGroup.ID != "" {
 		detail["rate_group"] = rateGroup.Name
@@ -521,7 +521,6 @@ func (s *Server) marketplaceEffectiveUserPolicy(ctx context.Context, user shared
 	if strings.TrimSpace(user.RateGroupID) != "" {
 		if group, err := s.store.GetMarketplaceRateGroup(ctx, user.RateGroupID); err == nil && group.Enabled {
 			rateGroup = group
-			effective.PriceRatio = 1
 		}
 	}
 	return effective, rateGroup
@@ -1187,9 +1186,16 @@ func (s *Server) handleMarketplaceOpenAIModels(w http.ResponseWriter, r *http.Re
 		return
 	}
 	var userGroup shared.MarketplaceUserGroup
-	if user, userErr := s.store.GetMarketplaceUser(r.Context(), key.UserID); userErr == nil {
-		userGroup, _ = s.marketplaceEffectiveUserPolicy(r.Context(), user)
+	user, userErr := s.store.GetMarketplaceUser(r.Context(), key.UserID)
+	if userErr != nil {
+		writeOpenAIError(w, http.StatusUnauthorized, "invalid key user", "invalid_request_error")
+		return
 	}
+	if err := marketplaceUserCanStartRequest(user); err != nil {
+		writeOpenAIError(w, http.StatusForbidden, err.Error(), "invalid_request_error")
+		return
+	}
+	userGroup, _ = s.marketplaceEffectiveUserPolicy(r.Context(), user)
 	models, err := s.store.ListMarketplaceModels(r.Context())
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
@@ -1240,9 +1246,16 @@ func (s *Server) handleMarketplaceOpenAIModelDetail(w http.ResponseWriter, r *ht
 		return
 	}
 	var userGroup shared.MarketplaceUserGroup
-	if user, userErr := s.store.GetMarketplaceUser(r.Context(), key.UserID); userErr == nil {
-		userGroup, _ = s.marketplaceEffectiveUserPolicy(r.Context(), user)
+	user, userErr := s.store.GetMarketplaceUser(r.Context(), key.UserID)
+	if userErr != nil {
+		writeOpenAIError(w, http.StatusUnauthorized, "invalid key user", "invalid_request_error")
+		return
 	}
+	if err := marketplaceUserCanStartRequest(user); err != nil {
+		writeOpenAIError(w, http.StatusForbidden, err.Error(), "invalid_request_error")
+		return
+	}
+	userGroup, _ = s.marketplaceEffectiveUserPolicy(r.Context(), user)
 	models, err := s.store.ListMarketplaceModels(r.Context())
 	if err != nil {
 		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
@@ -1446,11 +1459,31 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 	logBillingDetailJSON := "{}"
 	logPrechargeStatus := "not_required"
 	logSettlementStatus := "not_required"
+	logSettlementErrors := []string{}
+	recordSettlementErr := func(stage string, err error) {
+		if err == nil {
+			return
+		}
+		stage = strings.TrimSpace(stage)
+		if stage == "" {
+			stage = "unknown"
+		}
+		logSettlementErrors = append(logSettlementErrors, stage+": "+redactMarketplaceSecretPatterns(err.Error()))
+	}
 	logRequest := func(statusCode int, errMessage string) {
+		errText := strings.TrimSpace(errMessage)
+		if len(logSettlementErrors) > 0 {
+			settlementText := "settlement write failed: " + strings.Join(logSettlementErrors, "; ")
+			if errText == "" {
+				errText = settlementText
+			} else {
+				errText += "; " + settlementText
+			}
+		}
 		_ = s.store.CreateMarketplaceRequestLog(r.Context(), shared.MarketplaceRequestLog{
 			RequestID: requestID, UpstreamRequestID: r.Header.Get("X-Cqyd-Upstream-Request-Id"), UserID: logUserID, KeyID: logKeyID, Model: logModel,
 			ChannelID: logChannelID, ProviderID: logProviderID, ChannelName: logChannelName, ProviderName: logProviderName, UserGroupID: logUserGroupID, UserGroupName: logUserGroupName, ClientIP: logClientIP, Stream: logStream, RetryCount: logRetryCount, Phase: "final", AttemptIndex: logRetryCount, RouteReason: logRouteReason, UpstreamStatusCode: logUpstreamStatusCode, APIKeyIndex: logAPIKeyIndex, PrechargeStatus: logPrechargeStatus, SettlementStatus: logSettlementStatus, StatusCode: statusCode,
-			ElapsedMs: time.Since(started).Milliseconds(), FirstTokenMs: logFirstTokenMs, RequestPath: logRequestPath, ReasoningEffort: logReasoningEffort, BillingDetailJSON: logBillingDetailJSON, ErrorType: classifyMarketplaceRequestError(statusCode, errMessage), ErrorMessage: redactMarketplaceSecretPatterns(strings.TrimSpace(errMessage)),
+			ElapsedMs: time.Since(started).Milliseconds(), FirstTokenMs: logFirstTokenMs, RequestPath: logRequestPath, ReasoningEffort: logReasoningEffort, BillingDetailJSON: logBillingDetailJSON, ErrorType: classifyMarketplaceRequestError(statusCode, errText), ErrorMessage: redactMarketplaceSecretPatterns(errText),
 		})
 	}
 	logAttempt := func(attemptIndex, upstreamStatus, statusCode int, elapsed time.Duration, errMessage string) {
@@ -1675,7 +1708,10 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		if !quotaReserved {
 			return
 		}
-		_ = s.store.ReleaseMarketplaceQuotaReservation(r.Context(), key.UserID, resolved.InternalModel, reservedQuotaTokens)
+		if err := s.store.ReleaseMarketplaceQuotaReservation(r.Context(), key.UserID, resolved.InternalModel, reservedQuotaTokens); err != nil {
+			recordSettlementErr("quota_release", err)
+			return
+		}
 		quotaReserved = false
 	}
 	if marketplaceModelRequiresPositiveBalance(mktModel) && user.Balance <= 0 {
@@ -1689,7 +1725,11 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		if precharged <= 0 || logSettlementStatus == "refunded" {
 			return
 		}
-		_, _ = s.store.AdjustMarketplaceUserBalance(r.Context(), key.UserID, precharged, "refund", "marketplace failed refund: "+resolved.InternalModel+" ("+reason+")", "system")
+		if _, err := s.store.AdjustMarketplaceUserBalance(r.Context(), key.UserID, precharged, "refund", "marketplace failed refund: "+resolved.InternalModel+" ("+reason+")", "system"); err != nil {
+			recordSettlementErr("refund", err)
+			logSettlementStatus = "refund_failed"
+			return
+		}
 		logSettlementStatus = "refunded"
 	}
 	if marketplaceModelRequiresPositiveBalance(mktModel) {
@@ -1950,30 +1990,45 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 		logFirstTokenMs = lastAttemptElapsed.Milliseconds()
 		logBillingDetailJSON = marketplaceBillingDetailJSON(mktModel, charge, userGroup, userRateGroup)
 
-		s.store.CreateMarketplaceUsage(r.Context(), shared.MarketplaceUsage{
+		if err := s.store.CreateMarketplaceUsage(r.Context(), shared.MarketplaceUsage{
 			UserID: key.UserID, KeyID: key.ID, Model: resolved.InternalModel,
 			ProviderID: providerID, ChannelID: channelID,
 			PromptTokens: promptTk, CompletionTokens: compTk, TotalTokens: totalTk,
 			BillingUnit: charge.BillingUnit, BillableUnits: charge.BillableUnits, UnitCost: charge.UnitCost, UnitRevenue: charge.UnitRevenue, CachedTokens: charge.CachedTokens, CacheWriteTokens: charge.CacheWriteTokens,
 			InputCost: charge.InputCost, OutputCost: charge.OutputCost, TotalCost: charge.TotalCost,
 			InputRevenue: charge.InputRevenue, OutputRevenue: charge.OutputRevenue, TotalRevenue: charge.TotalRevenue, Profit: charge.Profit, IsCached: charge.IsCached,
-		})
+		}); err != nil {
+			recordSettlementErr("usage", err)
+			logSettlementStatus = "usage_failed"
+		}
 		if charge.TotalRevenue > 0 || precharged > 0 {
 			_, delta := marketplacePrechargeSettlement(precharged, charge.TotalRevenue)
 			if delta > 0 {
-				_, _ = s.store.AdjustMarketplaceUserBalance(r.Context(), key.UserID, delta, "settle_refund", "marketplace settle refund: "+resolved.InternalModel, "system")
-				logSettlementStatus = "refunded"
+				if _, err := s.store.AdjustMarketplaceUserBalance(r.Context(), key.UserID, delta, "settle_refund", "marketplace settle refund: "+resolved.InternalModel, "system"); err != nil {
+					recordSettlementErr("settle_refund", err)
+					logSettlementStatus = "refund_failed"
+				} else {
+					logSettlementStatus = "refunded"
+				}
 			} else if delta < 0 {
-				_, _ = s.store.DeductMarketplaceUserBalance(r.Context(), key.UserID, -delta, "marketplace settle: "+resolved.InternalModel, key.ID)
-				logSettlementStatus = "deducted"
+				if _, err := s.store.DeductMarketplaceUserBalance(r.Context(), key.UserID, -delta, "marketplace settle: "+resolved.InternalModel, key.ID); err != nil {
+					recordSettlementErr("settle_deduct", err)
+					logSettlementStatus = "deduct_failed"
+				} else {
+					logSettlementStatus = "deducted"
+				}
 			} else {
 				logSettlementStatus = "settled"
 			}
 		}
 		if charge.TotalRevenue > 0 {
-			_ = s.store.IncrementMarketplaceKeyMoneyUsed(r.Context(), key.ID, charge.TotalRevenue)
+			if err := s.store.IncrementMarketplaceKeyMoneyUsed(r.Context(), key.ID, charge.TotalRevenue); err != nil {
+				recordSettlementErr("key_money", err)
+			}
 		}
-		s.store.MarkMarketplaceKeyUsed(r.Context(), key.ID, totalTk, clientIP)
+		if err := s.store.MarkMarketplaceKeyUsed(r.Context(), key.ID, totalTk, clientIP); err != nil {
+			recordSettlementErr("key_usage", err)
+		}
 		if routingOptions.SessionStickyEnabled {
 			rememberStickyRelayCandidate(stickyKey, try, routingOptions.SessionStickyTTL, time.Now().UTC())
 		}
@@ -1988,14 +2043,19 @@ func (s *Server) handleMarketplaceOpenAIProxy(w http.ResponseWriter, r *http.Req
 			quotaReserved = false
 		}
 		now := time.Now().UTC()
-		bill, _ := s.store.GetMarketplaceBill(r.Context(), key.UserID, now.Year(), int(now.Month()))
+		bill, billErr := s.store.GetMarketplaceBill(r.Context(), key.UserID, now.Year(), int(now.Month()))
+		if billErr != nil && !errors.Is(billErr, sql.ErrNoRows) {
+			recordSettlementErr("bill", billErr)
+		}
 		bill.UserID = key.UserID
 		bill.Year = now.Year()
 		bill.Month = int(now.Month())
 		bill.TotalRequests++
 		bill.TotalTokens += int64(totalTk)
 		bill.TotalCost += charge.TotalRevenue
-		s.store.UpsertMarketplaceBill(r.Context(), bill)
+		if err := s.store.UpsertMarketplaceBill(r.Context(), bill); err != nil {
+			recordSettlementErr("bill", err)
+		}
 		logRequest(mappedStatus, quotaLogMessage)
 		return
 	}

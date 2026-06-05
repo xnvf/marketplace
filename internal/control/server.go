@@ -7,9 +7,11 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -307,7 +309,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 	server := &http.Server{
 		Addr:              s.cfg.ListenAddr,
-		Handler:           s.withOperationLogging(mux),
+		Handler:           securityHeadersMiddleware(s.withOperationLogging(mux)),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -328,7 +330,7 @@ func (s *Server) Run(ctx context.Context) error {
 	if s.cfg.UseTLS && s.tlsCfg != nil {
 		tlsServer := &http.Server{
 			Addr:              s.cfg.InternalTLSListen,
-			Handler:           s.withOperationLogging(mux),
+			Handler:           securityHeadersMiddleware(s.withOperationLogging(mux)),
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       30 * time.Second,
 			WriteTimeout:      60 * time.Second,
@@ -362,7 +364,7 @@ func (s *Server) RunMarketplace(ctx context.Context, webRoot string) error {
 
 	server := &http.Server{
 		Addr:              s.cfg.ListenAddr,
-		Handler:           s.withOperationLogging(s.marketplaceBodyLimitMiddleware(mux)),
+		Handler:           securityHeadersMiddleware(s.withOperationLogging(s.marketplaceBodyLimitMiddleware(mux))),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -383,7 +385,7 @@ func (s *Server) RunMarketplace(ctx context.Context, webRoot string) error {
 	if s.cfg.UseTLS && s.tlsCfg != nil {
 		tlsServer := &http.Server{
 			Addr:              s.cfg.InternalTLSListen,
-			Handler:           s.withOperationLogging(s.marketplaceBodyLimitMiddleware(mux)),
+			Handler:           securityHeadersMiddleware(s.withOperationLogging(s.marketplaceBodyLimitMiddleware(mux))),
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       30 * time.Second,
 			WriteTimeout:      60 * time.Second,
@@ -504,6 +506,13 @@ func noCacheStatic(next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
 		w.Header().Set("Pragma", "no-cache")
 		w.Header().Set("Expires", "0")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
 		next.ServeHTTP(w, r)
 	})
 }
@@ -4010,6 +4019,14 @@ func writeMarketplaceStoreErr(w http.ResponseWriter, err error) {
 	if err != nil {
 		msg = err.Error()
 	}
+	if errors.Is(err, sql.ErrNoRows) {
+		writeErr(w, http.StatusNotFound, "not found")
+		return
+	}
+	if strings.Contains(strings.ToLower(msg), "not found") {
+		writeErr(w, http.StatusNotFound, msg)
+		return
+	}
 	if strings.Contains(msg, "不能为空") {
 		writeErr(w, http.StatusBadRequest, msg)
 		return
@@ -4587,9 +4604,33 @@ func (s *Server) authMktAPI(fn http.HandlerFunc) http.HandlerFunc {
 			writeErr(w, http.StatusUnauthorized, "unauthorized")
 			return
 		}
+		var user shared.MarketplaceUser
+		ses, user, ok = s.validateMarketplaceSession(r.Context(), ses)
+		if !ok {
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		_ = user
 		ctx := context.WithValue(r.Context(), mktSessionKey, ses)
 		fn(w, r.WithContext(ctx))
 	}
+}
+
+func (s *Server) validateMarketplaceSession(ctx context.Context, ses marketplaceSession) (marketplaceSession, shared.MarketplaceUser, bool) {
+	var user shared.MarketplaceUser
+	if s == nil || s.store == nil {
+		return ses, user, false
+	}
+	user, err := s.store.GetMarketplaceUser(ctx, ses.UserID)
+	if err != nil {
+		return ses, user, false
+	}
+	if err := marketplaceUserCanStartRequest(user); err != nil {
+		return ses, user, false
+	}
+	ses.Username = user.Username
+	ses.IsAdmin = user.IsAdmin
+	return ses, user, true
 }
 
 func (s *Server) getMarketplaceSession(r *http.Request) (marketplaceSession, bool) {
@@ -4685,24 +4726,10 @@ func (s *Server) handleMarketplaceRegister(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
 	}
-	if settings.InviteRequired {
-		if _, err := s.store.UseMarketplaceInviteCode(r.Context(), p.InviteCode); err != nil {
-			writeErr(w, http.StatusForbidden, "invalid invite code")
-			return
-		}
-	}
-	u, err := s.store.CreateMarketplaceUser(r.Context(), p.Username, p.Password, p.DisplayName)
+	u, err := s.store.RegisterMarketplaceUser(r.Context(), p.Username, p.Password, p.DisplayName, settings, p.InviteCode)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
-	}
-	if strings.TrimSpace(settings.DefaultGroupID) != "" {
-		u.GroupID = strings.TrimSpace(settings.DefaultGroupID)
-		_ = s.store.UpdateMarketplaceUser(r.Context(), u)
-	}
-	if settings.DefaultBalance > 0 {
-		_, _ = s.store.AdjustMarketplaceUserBalance(r.Context(), u.ID, settings.DefaultBalance, "register_default", "注册默认余额", "system")
-		u.Balance += settings.DefaultBalance
 	}
 	s.mktSetSession(w, r, u.ID, u.Username, u.IsAdmin)
 	writeJSON(w, marketplaceUserSessionPayload(u, true))
@@ -4719,9 +4746,10 @@ func (s *Server) handleMarketplaceSession(w http.ResponseWriter, r *http.Request
 		writeJSON(w, map[string]any{"authenticated": false})
 		return
 	}
-	user, err := s.store.GetMarketplaceUser(r.Context(), ss.UserID)
-	if err != nil {
-		writeJSON(w, map[string]any{"authenticated": true, "username": ss.Username, "user_id": ss.UserID, "is_admin": ss.IsAdmin})
+	_, user, ok := s.validateMarketplaceSession(r.Context(), ss)
+	if !ok {
+		s.mktClearSession(w, r)
+		writeJSON(w, map[string]any{"authenticated": false})
 		return
 	}
 	writeJSON(w, marketplaceUserSessionPayload(user, true))
@@ -4910,7 +4938,7 @@ func (s *Server) handleMarketplaceModelByID(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := s.store.DeleteMarketplaceModel(r.Context(), id); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeMarketplaceStoreErr(w, err)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true})
@@ -4936,7 +4964,7 @@ func (s *Server) handleMarketplaceModelBatch(w http.ResponseWriter, r *http.Requ
 	}
 	patch := marketplaceModelBatchPatch(req)
 	if err := s.store.BulkUpdateMarketplaceModels(r.Context(), req.IDs, patch); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeMarketplaceStoreErr(w, err)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "count": len(req.IDs)})
@@ -5118,7 +5146,7 @@ func (s *Server) handleMarketplaceKeyByID(w http.ResponseWriter, r *http.Request
 		}
 		k = marketplaceKeyUpdatePayload(existing, k)
 		if err := s.store.UpdateMarketplaceKey(r.Context(), k); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		s.logMarketplaceAudit(r.Context(), r, "marketplace.key.update", "marketplace_key", id, map[string]any{"enabled": k.Enabled, "user_id": k.UserID})
@@ -5129,7 +5157,7 @@ func (s *Server) handleMarketplaceKeyByID(w http.ResponseWriter, r *http.Request
 			ownerID = ""
 		}
 		if err := s.store.DeleteMarketplaceKey(r.Context(), id, ownerID); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		s.logMarketplaceAudit(r.Context(), r, "marketplace.key.delete", "marketplace_key", id, map[string]any{"user_id": ses.UserID})
@@ -5478,33 +5506,22 @@ func (s *Server) handleMarketplaceUsers(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, items)
 	case http.MethodPost:
 		var p struct {
-			Username      string   `json:"username"`
-			Password      string   `json:"password"`
-			DisplayName   string   `json:"display_name"`
-			GroupID       string   `json:"group_id"`
-			RateGroupID   string   `json:"rate_group_id"`
-			ModelGroupIDs []string `json:"model_group_ids"`
+			Username       string   `json:"username"`
+			Password       string   `json:"password"`
+			DisplayName    string   `json:"display_name"`
+			GroupID        string   `json:"group_id"`
+			RateGroupID    string   `json:"rate_group_id"`
+			ModelGroupIDs  []string `json:"model_group_ids"`
+			InitialBalance float64  `json:"initial_balance"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		u, err := s.store.CreateMarketplaceUser(r.Context(), p.Username, p.Password, p.DisplayName)
+		u, err := s.store.CreateMarketplaceUserWithOptions(r.Context(), p.Username, p.Password, p.DisplayName, p.GroupID, p.RateGroupID, normalizeStringList(p.ModelGroupIDs), p.InitialBalance)
 		if err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
-		}
-		u.GroupID = strings.TrimSpace(p.GroupID)
-		u.RateGroupID = strings.TrimSpace(p.RateGroupID)
-		u.ModelGroupIDs = normalizeStringList(p.ModelGroupIDs)
-		if u.GroupID != "" || u.RateGroupID != "" || len(u.ModelGroupIDs) > 0 {
-			_ = s.store.UpdateMarketplaceUser(r.Context(), u)
-			if u.GroupID != "" {
-				if group, groupErr := s.store.GetMarketplaceUserGroup(r.Context(), u.GroupID); groupErr == nil && group.DefaultBalance > 0 {
-					_, _ = s.store.AdjustMarketplaceUserBalance(r.Context(), u.ID, group.DefaultBalance, "group_default", "用户组默认余额", "system")
-					u.Balance += group.DefaultBalance
-				}
-			}
 		}
 		writeJSON(w, u)
 	default:
@@ -5539,7 +5556,7 @@ func (s *Server) handleMarketplaceUserByID(w http.ResponseWriter, r *http.Reques
 		}
 		u.ID = id
 		if err := s.store.UpdateMarketplaceUser(r.Context(), u); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		s.logMarketplaceAudit(r.Context(), r, "marketplace.user.update", "marketplace_user", id, map[string]any{"disabled": u.Disabled, "is_admin": u.IsAdmin, "group_id": u.GroupID, "rate_group_id": u.RateGroupID, "model_group_ids": u.ModelGroupIDs})
@@ -5827,13 +5844,13 @@ func (s *Server) handleMarketplaceProviderByID(w http.ResponseWriter, r *http.Re
 		}
 		p.ID = id
 		if err := s.store.UpdateMarketplaceProvider(r.Context(), p); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true})
 	case http.MethodDelete:
 		if err := s.store.DeleteMarketplaceProvider(r.Context(), id); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true})
@@ -6267,14 +6284,14 @@ func (s *Server) handleMarketplaceChannelByID(w http.ResponseWriter, r *http.Req
 			return
 		}
 		if err := s.store.UpdateMarketplaceChannel(r.Context(), c); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		s.logMarketplaceAudit(r.Context(), r, "marketplace.channel.update", "marketplace_channel", id, marketplaceChannelAuditDetail(c))
 		writeJSON(w, map[string]any{"ok": true})
 	case http.MethodDelete:
 		if err := s.store.DeleteMarketplaceChannel(r.Context(), id); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		s.logMarketplaceAudit(r.Context(), r, "marketplace.channel.delete", "marketplace_channel", id, nil)
@@ -6380,8 +6397,12 @@ func (s *Server) handleMarketplaceChannelBatch(w http.ResponseWriter, r *http.Re
 		writeErr(w, http.StatusBadRequest, "enabled required")
 		return
 	}
+	if len(req.IDs) == 0 {
+		writeErr(w, http.StatusBadRequest, "ids required")
+		return
+	}
 	if err := s.store.BulkUpdateMarketplaceChannelsEnabled(r.Context(), req.IDs, *req.Enabled); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeMarketplaceStoreErr(w, err)
 		return
 	}
 	s.logMarketplaceAudit(r.Context(), r, "marketplace.channel.batch_state", "marketplace_channel", "batch", map[string]any{"enabled": *req.Enabled, "count": len(req.IDs)})
@@ -6743,7 +6764,7 @@ func (s *Server) handleMarketplaceUserGroupByID(w http.ResponseWriter, r *http.R
 		writeJSON(w, map[string]any{"ok": true})
 	case http.MethodDelete:
 		if err := s.store.DeleteMarketplaceUserGroup(r.Context(), id); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true})
@@ -6826,7 +6847,7 @@ func (s *Server) handleMarketplaceRateGroupByID(w http.ResponseWriter, r *http.R
 		writeJSON(w, map[string]any{"ok": true})
 	case http.MethodDelete:
 		if err := s.store.DeleteMarketplaceRateGroup(r.Context(), id); err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, map[string]any{"ok": true})
@@ -6856,7 +6877,7 @@ func (s *Server) handleMarketplaceQuotas(w http.ResponseWriter, r *http.Request)
 		}
 		upserted, err := s.store.UpsertMarketplaceQuota(r.Context(), q)
 		if err != nil {
-			writeErr(w, http.StatusInternalServerError, err.Error())
+			writeMarketplaceStoreErr(w, err)
 			return
 		}
 		writeJSON(w, upserted)
@@ -6876,7 +6897,7 @@ func (s *Server) handleMarketplaceQuotaByID(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if err := s.store.DeleteMarketplaceQuota(r.Context(), id); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeMarketplaceStoreErr(w, err)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true})
@@ -6955,7 +6976,7 @@ func (s *Server) handleMarketplaceModelUpdate(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if err := s.store.UpdateMarketplaceModel(r.Context(), m); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeMarketplaceStoreErr(w, err)
 		return
 	}
 	s.logMarketplaceAudit(r.Context(), r, "marketplace.model.update", "marketplace_model", m.ID, map[string]any{"name": m.Name, "enabled": m.Enabled, "input_price_per_1k": m.InputPricePer1K, "output_price_per_1k": m.OutputPricePer1K, "unit_price": m.UnitPrice})
@@ -7293,7 +7314,7 @@ func (s *Server) handleMarketplaceCQYDUnpublish(w http.ResponseWriter, r *http.R
 		return
 	}
 	if err := s.store.DeleteMarketplaceModel(r.Context(), req.ModelID); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+		writeMarketplaceStoreErr(w, err)
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true})

@@ -174,10 +174,13 @@ health="$(curl -fsS "${base}/api/health" 2>/dev/null || echo '{}')"
 if echo "$health" | grep -qE '"status" *: *"ok"'; then
   ok "marketplace health: ok"
 
-  # Check security headers on static files
-  headers="$(curl -sI "${base}/marketplace/utility-first.css" 2>/dev/null)"
-  echo "$headers" | grep -qi 'Cache-Control:.*no-store' && ok "static: no-store" || warn "static: no no-store"
-  echo "$headers" | grep -qi 'X-Content-Type-Options' || warn "no X-Content-Type-Options header"
+  # Check security headers and cache policy:
+  # entry HTML must not be cached; versioned static assets are allowed to be immutable.
+  entry_headers="$(curl -sI "${base}/marketplace/" 2>/dev/null)"
+  asset_headers="$(curl -sI "${base}/marketplace/utility-first.css?v=audit" 2>/dev/null)"
+  echo "$entry_headers" | grep -qi 'Cache-Control:.*no-store' && ok "static entry: no-store" || warn "static entry: no no-store"
+  echo "$asset_headers" | grep -qi 'Cache-Control:.*immutable' && ok "versioned static: immutable" || warn "versioned static: no immutable cache"
+  echo "$entry_headers$asset_headers" | grep -qi 'X-Content-Type-Options:.*nosniff' || warn "no X-Content-Type-Options header"
 
   # Check that admin API requires auth
   unauth_code="$(curl -sS -o /dev/null -w '%{http_code}' "${base}/api/marketplace/channels" 2>/dev/null || echo '000')"

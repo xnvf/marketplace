@@ -2,6 +2,8 @@ package serverdb
 
 import (
 	"context"
+	"os"
+	"strings"
 	"testing"
 
 	"marketplace/internal/shared"
@@ -24,7 +26,45 @@ func TestMarketplaceRegistrationStoreMethodContract(t *testing.T) {
 	var createInvite func(*Store, context.Context, shared.MarketplaceInviteCode) (shared.MarketplaceInviteCode, error) = (*Store).CreateMarketplaceInviteCode
 	var useInvite func(*Store, context.Context, string) (shared.MarketplaceInviteCode, error) = (*Store).UseMarketplaceInviteCode
 	var deleteInvite func(*Store, context.Context, string) error = (*Store).DeleteMarketplaceInviteCode
-	if getSettings == nil || putSettings == nil || createInvite == nil || useInvite == nil || deleteInvite == nil {
+	var register func(*Store, context.Context, string, string, string, shared.MarketplaceRegistrationSettings, string) (shared.MarketplaceUser, error) = (*Store).RegisterMarketplaceUser
+	if getSettings == nil || putSettings == nil || createInvite == nil || useInvite == nil || deleteInvite == nil || register == nil {
 		t.Fatalf("registration store contract missing")
+	}
+}
+
+func TestMarketplaceRegistrationIsTransactionalContract(t *testing.T) {
+	body, err := os.ReadFile("store.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"func (s *Store) RegisterMarketplaceUser(",
+		"func (s *Store) CreateMarketplaceUserWithOptions(",
+		"tx, err := s.pg.BeginTx(ctx, nil)",
+		"UPDATE marketplace_invite_codes SET used_count=used_count+1",
+		"INSERT INTO marketplace_users",
+		"INSERT INTO marketplace_balance_transactions",
+		"return u, tx.Commit()",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("transactional registration contract missing %s", token)
+		}
+	}
+	control, err := os.ReadFile("../control/server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := string(control)
+	start := strings.Index(handler, "func (s *Server) handleMarketplaceRegister(")
+	if start < 0 {
+		t.Fatalf("register handler missing")
+	}
+	registerHandler := handler[start:]
+	if next := strings.Index(registerHandler[1:], "\nfunc "); next >= 0 {
+		registerHandler = registerHandler[:next+1]
+	}
+	if !strings.Contains(registerHandler, "RegisterMarketplaceUser") || strings.Contains(registerHandler, "UseMarketplaceInviteCode") {
+		t.Fatalf("register handler must delegate to transactional store registration")
 	}
 }

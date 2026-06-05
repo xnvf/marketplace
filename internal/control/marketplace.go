@@ -3433,15 +3433,6 @@ func marketplaceUserGroupAllowsProviderFallback(group shared.MarketplaceUserGrou
 }
 
 func applyMarketplaceUserGroupPriceRatio(charge marketplaceUsageCharge, group shared.MarketplaceUserGroup) marketplaceUsageCharge {
-	ratio := group.PriceRatio
-	if ratio <= 0 {
-		return charge
-	}
-	charge.InputRevenue *= ratio
-	charge.OutputRevenue *= ratio
-	charge.TotalRevenue *= ratio
-	charge.UnitRevenue *= ratio
-	charge.Profit = charge.TotalRevenue - charge.TotalCost
 	return charge
 }
 

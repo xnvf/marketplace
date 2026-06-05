@@ -4587,6 +4587,121 @@ func (s *Store) CreateMarketplaceUser(ctx context.Context, username, password, d
 	return u, nil
 }
 
+func (s *Store) CreateMarketplaceUserWithOptions(ctx context.Context, username, password, displayName, groupID, rateGroupID string, modelGroupIDs []string, initialBalance float64) (shared.MarketplaceUser, error) {
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return shared.MarketplaceUser{}, err
+	}
+	defer tx.Rollback()
+	balanceKind := "group_default"
+	balanceDescription := "用户组默认余额"
+	if initialBalance > 0 {
+		balanceKind = "admin_initial"
+		balanceDescription = "管理员初始额度"
+	}
+	u, err := createMarketplaceUserTx(ctx, tx, username, password, displayName, groupID, rateGroupID, modelGroupIDs, initialBalance, balanceKind, balanceDescription)
+	if err != nil {
+		return shared.MarketplaceUser{}, err
+	}
+	return u, tx.Commit()
+}
+
+func (s *Store) RegisterMarketplaceUser(ctx context.Context, username, password, displayName string, settings shared.MarketplaceRegistrationSettings, inviteCode string) (shared.MarketplaceUser, error) {
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return shared.MarketplaceUser{}, err
+	}
+	defer tx.Rollback()
+	if settings.InviteRequired {
+		code := strings.TrimSpace(inviteCode)
+		if code == "" {
+			return shared.MarketplaceUser{}, fmt.Errorf("invite code required")
+		}
+		var invite shared.MarketplaceInviteCode
+		var expires sql.NullTime
+		err := tx.QueryRowContext(ctx, `UPDATE marketplace_invite_codes SET used_count=used_count+1 WHERE id IN (SELECT id FROM marketplace_invite_codes WHERE upper(btrim(code))=upper(btrim($1)) AND enabled=true AND used_count<max_uses AND (expires_at IS NULL OR expires_at>NOW()) FOR UPDATE) RETURNING id,code,max_uses,used_count,enabled,expires_at,created_at`, code).
+			Scan(&invite.ID, &invite.Code, &invite.MaxUses, &invite.UsedCount, &invite.Enabled, &expires, &invite.CreatedAt)
+		if err != nil {
+			return shared.MarketplaceUser{}, err
+		}
+		if expires.Valid {
+			invite.ExpiresAt = expires.Time
+		}
+	}
+	u, err := createMarketplaceUserTx(ctx, tx, username, password, displayName, settings.DefaultGroupID, "", nil, settings.DefaultBalance, "register_default", "注册默认余额")
+	if err != nil {
+		return shared.MarketplaceUser{}, err
+	}
+	return u, tx.Commit()
+}
+
+func createMarketplaceUserTx(ctx context.Context, tx *sql.Tx, username, password, displayName, groupID, rateGroupID string, modelGroupIDs []string, initialBalance float64, balanceKind, balanceDescription string) (shared.MarketplaceUser, error) {
+	u := shared.MarketplaceUser{ID: "mktu-" + randomToken()[:12], Username: strings.TrimSpace(username), DisplayName: strings.TrimSpace(displayName), Disabled: false, IsAdmin: false, GroupID: strings.TrimSpace(groupID), RateGroupID: strings.TrimSpace(rateGroupID), ModelGroupIDs: normalizeMarketplaceStringList(modelGroupIDs), CreatedAt: time.Now().UTC()}
+	if u.Username == "" {
+		return shared.MarketplaceUser{}, fmt.Errorf("username required")
+	}
+	h, err := hashPassword(password)
+	if err != nil {
+		return shared.MarketplaceUser{}, err
+	}
+	u.PasswordHash = h
+	if u.GroupID != "" {
+		var defaultBalance float64
+		if err := tx.QueryRowContext(ctx, `SELECT default_balance FROM marketplace_user_groups WHERE id=$1 AND enabled=true`, u.GroupID).Scan(&defaultBalance); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return shared.MarketplaceUser{}, fmt.Errorf("user group not found or disabled")
+			}
+			return shared.MarketplaceUser{}, err
+		}
+		if strings.TrimSpace(balanceKind) == "group_default" && initialBalance <= 0 && defaultBalance > 0 {
+			initialBalance = defaultBalance
+		}
+	}
+	if u.RateGroupID != "" {
+		var id string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM marketplace_rate_groups WHERE id=$1 AND enabled=true`, u.RateGroupID).Scan(&id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return shared.MarketplaceUser{}, fmt.Errorf("rate group not found or disabled")
+			}
+			return shared.MarketplaceUser{}, err
+		}
+	}
+	for _, groupID := range u.ModelGroupIDs {
+		var id string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM marketplace_user_groups WHERE id=$1 AND enabled=true`, groupID).Scan(&id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return shared.MarketplaceUser{}, fmt.Errorf("model group not found or disabled")
+			}
+			return shared.MarketplaceUser{}, err
+		}
+	}
+	if initialBalance > 0 {
+		u.Balance = initialBalance
+	}
+	modelGroupJSON := marketplaceUserModelGroupIDsJSON(u.ModelGroupIDs)
+	_, err = tx.ExecContext(ctx, `INSERT INTO marketplace_users (id,username,password_hash,display_name,is_admin,disabled,group_id,rate_group_id,model_group_ids_json,balance,total_recharged,total_spent,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		u.ID, u.Username, u.PasswordHash, u.DisplayName, u.IsAdmin, u.Disabled, u.GroupID, u.RateGroupID, modelGroupJSON, u.Balance, u.TotalRecharged, u.TotalSpent, u.CreatedAt)
+	if err != nil {
+		return shared.MarketplaceUser{}, fmt.Errorf("create user: %w", err)
+	}
+	if initialBalance > 0 {
+		kind := strings.TrimSpace(balanceKind)
+		if kind == "" {
+			kind = "register_default"
+		}
+		description := strings.TrimSpace(balanceDescription)
+		if description == "" {
+			description = "初始余额"
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO marketplace_balance_transactions (id,user_id,amount,balance_after,kind,description,operator_id,reference_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW())`,
+			"mktbt-"+randomToken()[:12], u.ID, initialBalance, u.Balance, kind, description, "system", "")
+		if err != nil {
+			return shared.MarketplaceUser{}, err
+		}
+	}
+	return u, nil
+}
+
 func (s *Store) EnsureMarketplaceAdmin(ctx context.Context, username, password string) error {
 	username = strings.TrimSpace(username)
 	if username == "" {
@@ -4659,15 +4774,162 @@ func (s *Store) ListMarketplaceUsers(ctx context.Context) ([]shared.MarketplaceU
 }
 
 func (s *Store) DeleteMarketplaceUser(ctx context.Context, id string) error {
-	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_users WHERE id=$1`, id)
-	return err
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("user id required")
+	}
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE marketplace_users IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return err
+	}
+	if err := marketplaceCannotRemoveLastAdminTx(ctx, tx, id, false, true); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_rate_windows WHERE scope IN (SELECT 'key:' || id FROM marketplace_keys WHERE user_id=$1)`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_sessions WHERE user_id=$1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_quotas WHERE user_id=$1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE user_id=$1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_users WHERE id=$1`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) UpdateMarketplaceUser(ctx context.Context, u shared.MarketplaceUser) error {
 	modelGroupJSON := marketplaceUserModelGroupIDsJSON(u.ModelGroupIDs)
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_users SET display_name=$2, is_admin=$3, disabled=$4, group_id=$5, rate_group_id=$6, model_group_ids_json=$7 WHERE id=$1`,
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE marketplace_users IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return err
+	}
+	if err := marketplaceCannotRemoveLastAdminTx(ctx, tx, u.ID, u.IsAdmin, u.Disabled); err != nil {
+		return err
+	}
+	if err := validateMarketplaceUserGroupRefsTx(ctx, tx, u.GroupID, u.RateGroupID, u.ModelGroupIDs); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE marketplace_users SET display_name=$2, is_admin=$3, disabled=$4, group_id=$5, rate_group_id=$6, model_group_ids_json=$7 WHERE id=$1`,
 		u.ID, u.DisplayName, u.IsAdmin, u.Disabled, u.GroupID, u.RateGroupID, modelGroupJSON)
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func marketplaceCannotRemoveLastAdminTx(ctx context.Context, tx *sql.Tx, userID string, nextIsAdmin bool, nextDisabled bool) error {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("user id required")
+	}
+	var existingAdmin, existingDisabled bool
+	if err := tx.QueryRowContext(ctx, `SELECT is_admin,disabled FROM marketplace_users WHERE id=$1`, userID).Scan(&existingAdmin, &existingDisabled); err != nil {
+		return err
+	}
+	wasEnabledAdmin := existingAdmin && !existingDisabled
+	willBeEnabledAdmin := nextIsAdmin && !nextDisabled
+	if !wasEnabledAdmin || willBeEnabledAdmin {
+		return nil
+	}
+	var otherEnabledAdmins int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM marketplace_users WHERE id<>$1 AND is_admin=true AND disabled=false`, userID).Scan(&otherEnabledAdmins); err != nil {
+		return err
+	}
+	if otherEnabledAdmins == 0 {
+		return fmt.Errorf("last enabled admin cannot be removed")
+	}
+	return nil
+}
+
+func ensureMarketplaceActiveUserTx(ctx context.Context, tx *sql.Tx, userID string) error {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("user id required")
+	}
+	var id string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM marketplace_users WHERE id=$1 AND disabled=false`, userID).Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("user not found or disabled")
+		}
+		return err
+	}
+	return nil
+}
+
+func ensureMarketplaceModelExistsTx(ctx context.Context, tx *sql.Tx, modelID string) error {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return fmt.Errorf("model id required")
+	}
+	var id string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE id=$1 AND enabled=true`, modelID).Scan(&id); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("quota model not found or disabled")
+		}
+		return err
+	}
+	return nil
+}
+
+func ensureMarketplaceRowsAffected(res sql.Result) error {
+	if res == nil {
+		return sql.ErrNoRows
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if rows == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+func validateMarketplaceUserGroupRefsTx(ctx context.Context, tx *sql.Tx, groupID, rateGroupID string, modelGroupIDs []string) error {
+	groupID = strings.TrimSpace(groupID)
+	if groupID != "" {
+		var id string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM marketplace_user_groups WHERE id=$1 AND enabled=true`, groupID).Scan(&id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("user group not found or disabled")
+			}
+			return err
+		}
+	}
+	rateGroupID = strings.TrimSpace(rateGroupID)
+	if rateGroupID != "" {
+		var id string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM marketplace_rate_groups WHERE id=$1 AND enabled=true`, rateGroupID).Scan(&id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("rate group not found or disabled")
+			}
+			return err
+		}
+	}
+	for _, idValue := range normalizeMarketplaceStringList(modelGroupIDs) {
+		var id string
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM marketplace_user_groups WHERE id=$1 AND enabled=true`, idValue).Scan(&id); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("model group not found or disabled")
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 func marketplaceUserModelGroupIDsJSON(ids []string) string {
@@ -4708,8 +4970,11 @@ func (s *Store) UpdateMarketplaceUserProfile(ctx context.Context, userID, displa
 	if userID == "" {
 		return shared.MarketplaceUser{}, fmt.Errorf("user id required")
 	}
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_users SET display_name=$2 WHERE id=$1`, userID, strings.TrimSpace(displayName))
+	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_users SET display_name=$2 WHERE id=$1 AND disabled=false`, userID, strings.TrimSpace(displayName))
 	if err != nil {
+		return shared.MarketplaceUser{}, err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
 		return shared.MarketplaceUser{}, err
 	}
 	return s.GetMarketplaceUser(ctx, userID)
@@ -4747,21 +5012,38 @@ func (s *Store) UpdateMarketplaceUserSettings(ctx context.Context, userID string
 	if err != nil {
 		return err
 	}
-	_, err = s.pg.ExecContext(ctx, `INSERT INTO marketplace_user_settings (user_id,setting_json,updated_at) VALUES ($1,$2::jsonb,NOW()) ON CONFLICT (user_id) DO UPDATE SET setting_json=EXCLUDED.setting_json, updated_at=NOW()`, userID, string(raw))
-	return err
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := ensureMarketplaceActiveUserTx(ctx, tx, userID); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO marketplace_user_settings (user_id,setting_json,updated_at) VALUES ($1,$2::jsonb,NOW()) ON CONFLICT (user_id) DO UPDATE SET setting_json=EXCLUDED.setting_json, updated_at=NOW()`, userID, string(raw)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) ChangeMarketplacePassword(ctx context.Context, userID, oldPwd, newPwd string) error {
 	var hash string
-	if err := s.pg.QueryRowContext(ctx, `SELECT password_hash FROM marketplace_users WHERE id=$1`, userID).Scan(&hash); err != nil {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return fmt.Errorf("user not found")
+	}
+	if err := s.pg.QueryRowContext(ctx, `SELECT password_hash FROM marketplace_users WHERE id=$1 AND disabled=false`, userID).Scan(&hash); err != nil {
 		return fmt.Errorf("user not found")
 	}
 	if !verifyPassword(oldPwd, hash) {
 		return fmt.Errorf("old password incorrect")
 	}
 	newHash, _ := hashPassword(newPwd)
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_users SET password_hash=$1 WHERE id=$2`, newHash, userID)
-	return err
+	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_users SET password_hash=$1 WHERE id=$2 AND disabled=false`, newHash, userID)
+	if err != nil {
+		return err
+	}
+	return ensureMarketplaceRowsAffected(res)
 }
 
 func normalizeMarketplaceStoreBillingUnit(modelType, unit string) string {
@@ -4858,6 +5140,9 @@ func (s *Store) GetMarketplaceRechargePlan(ctx context.Context, id string) (shar
 }
 
 func (s *Store) CreateMarketplaceRechargeOrder(ctx context.Context, userID, planID, paymentMethod string) (shared.MarketplaceRechargeOrder, error) {
+	userID = strings.TrimSpace(userID)
+	planID = strings.TrimSpace(planID)
+	paymentMethod = strings.TrimSpace(paymentMethod)
 	plan, err := s.GetMarketplaceRechargePlan(ctx, planID)
 	if err != nil {
 		return shared.MarketplaceRechargeOrder{}, err
@@ -4866,10 +5151,37 @@ func (s *Store) CreateMarketplaceRechargeOrder(ctx context.Context, userID, plan
 	if !plan.Enabled || plan.Status == "disabled" {
 		return shared.MarketplaceRechargeOrder{}, fmt.Errorf("plan disabled")
 	}
-	order := shared.MarketplaceRechargeOrder{ID: "mktro-" + randomToken()[:12], UserID: strings.TrimSpace(userID), PlanID: plan.ID, PlanName: plan.Name, Amount: plan.Amount, BonusAmount: plan.BonusAmount, CreditAmount: plan.CreditAmount, PayableAmount: plan.Price, Currency: plan.Currency, Status: "pending", PaymentMethod: strings.TrimSpace(paymentMethod), CreatedAt: time.Now().UTC()}
-	_, err = s.pg.ExecContext(ctx, `INSERT INTO marketplace_recharge_orders (id,user_id,plan_id,plan_name,amount,bonus_amount,credit_amount,payable_amount,currency,status,payment_method,callback_json,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return shared.MarketplaceRechargeOrder{}, err
+	}
+	defer tx.Rollback()
+	if err := ensureMarketplaceActiveUserTx(ctx, tx, userID); err != nil {
+		return shared.MarketplaceRechargeOrder{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE marketplace_recharge_orders IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return shared.MarketplaceRechargeOrder{}, err
+	}
+	var existing shared.MarketplaceRechargeOrder
+	var paid sql.NullTime
+	err = tx.QueryRowContext(ctx, `SELECT id,user_id,plan_id,plan_name,amount,bonus_amount,credit_amount,payable_amount,currency,status,payment_method,callback_json,created_at,paid_at FROM marketplace_recharge_orders WHERE user_id=$1 AND plan_id=$2 AND status='pending' ORDER BY created_at DESC LIMIT 1`, userID, plan.ID).
+		Scan(&existing.ID, &existing.UserID, &existing.PlanID, &existing.PlanName, &existing.Amount, &existing.BonusAmount, &existing.CreditAmount, &existing.PayableAmount, &existing.Currency, &existing.Status, &existing.PaymentMethod, &existing.CallbackJSON, &existing.CreatedAt, &paid)
+	if err == nil {
+		if paid.Valid {
+			existing.PaidAt = paid.Time
+		}
+		return existing, tx.Commit()
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return shared.MarketplaceRechargeOrder{}, err
+	}
+	order := shared.MarketplaceRechargeOrder{ID: "mktro-" + randomToken()[:12], UserID: userID, PlanID: plan.ID, PlanName: plan.Name, Amount: plan.Amount, BonusAmount: plan.BonusAmount, CreditAmount: plan.CreditAmount, PayableAmount: plan.Price, Currency: plan.Currency, Status: "pending", PaymentMethod: paymentMethod, CreatedAt: time.Now().UTC()}
+	_, err = tx.ExecContext(ctx, `INSERT INTO marketplace_recharge_orders (id,user_id,plan_id,plan_name,amount,bonus_amount,credit_amount,payable_amount,currency,status,payment_method,callback_json,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		order.ID, order.UserID, order.PlanID, order.PlanName, order.Amount, order.BonusAmount, order.CreditAmount, order.PayableAmount, order.Currency, order.Status, order.PaymentMethod, `{}`, order.CreatedAt)
-	return order, err
+	if err != nil {
+		return shared.MarketplaceRechargeOrder{}, err
+	}
+	return order, tx.Commit()
 }
 
 func (s *Store) ListMarketplaceRechargeOrders(ctx context.Context, userID string, limit int) ([]shared.MarketplaceRechargeOrder, error) {
@@ -4974,8 +5286,21 @@ func (s *Store) CreateMarketplaceRedeemCode(ctx context.Context, code shared.Mar
 	if !code.ExpiresAt.IsZero() {
 		expires = code.ExpiresAt
 	}
-	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_redeem_codes (id,code,credit_amount,max_uses,used_count,status,enabled,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, code.ID, code.Code, code.CreditAmount, code.MaxUses, code.UsedCount, code.Status, code.Enabled, expires, code.CreatedAt)
-	return code, err
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return code, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE marketplace_redeem_codes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return code, err
+	}
+	if err := ensureMarketplaceRedeemCodeAvailable(ctx, tx, code.Code, code.ID); err != nil {
+		return code, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO marketplace_redeem_codes (id,code,credit_amount,max_uses,used_count,status,enabled,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, code.ID, code.Code, code.CreditAmount, code.MaxUses, code.UsedCount, code.Status, code.Enabled, expires, code.CreatedAt); err != nil {
+		return code, err
+	}
+	return code, tx.Commit()
 }
 
 func (s *Store) ListMarketplaceRedeemCodes(ctx context.Context) ([]shared.MarketplaceRedeemCode, error) {
@@ -5010,18 +5335,22 @@ func (s *Store) ListMarketplaceRedeemCodesPaged(ctx context.Context, limit, offs
 }
 
 func (s *Store) RedeemMarketplaceCode(ctx context.Context, userID, rawCode string) (shared.MarketplaceBalanceTransaction, error) {
+	userID = strings.TrimSpace(userID)
 	code := strings.ToUpper(strings.TrimSpace(rawCode))
 	tx, err := s.pg.BeginTx(ctx, nil)
 	if err != nil {
 		return shared.MarketplaceBalanceTransaction{}, err
 	}
 	defer tx.Rollback()
+	if err := ensureMarketplaceActiveUserTx(ctx, tx, userID); err != nil {
+		return shared.MarketplaceBalanceTransaction{}, err
+	}
 	var item shared.MarketplaceRedeemCode
-	err = tx.QueryRowContext(ctx, `UPDATE marketplace_redeem_codes SET used_count=used_count+1 WHERE code=$1 AND enabled=true AND status='enabled' AND used_count<max_uses AND (expires_at IS NULL OR expires_at>NOW()) RETURNING id,code,credit_amount,max_uses,used_count,status,enabled,created_at`, code).Scan(&item.ID, &item.Code, &item.CreditAmount, &item.MaxUses, &item.UsedCount, &item.Status, &item.Enabled, &item.CreatedAt)
+	err = tx.QueryRowContext(ctx, `UPDATE marketplace_redeem_codes SET used_count=used_count+1 WHERE id IN (SELECT id FROM marketplace_redeem_codes WHERE code=$1 AND enabled=true AND status='enabled' AND used_count<max_uses AND (expires_at IS NULL OR expires_at>NOW()) FOR UPDATE) RETURNING id,code,credit_amount,max_uses,used_count,status,enabled,created_at`, code).Scan(&item.ID, &item.Code, &item.CreditAmount, &item.MaxUses, &item.UsedCount, &item.Status, &item.Enabled, &item.CreatedAt)
 	if err != nil {
 		return shared.MarketplaceBalanceTransaction{}, err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET balance=balance+$2,total_recharged=total_recharged+$2 WHERE id=$1 AND disabled=false`, strings.TrimSpace(userID), item.CreditAmount)
+	res, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET balance=balance+$2,total_recharged=total_recharged+$2 WHERE id=$1 AND disabled=false`, userID, item.CreditAmount)
 	if err != nil {
 		return shared.MarketplaceBalanceTransaction{}, err
 	}
@@ -5030,10 +5359,10 @@ func (s *Store) RedeemMarketplaceCode(ctx context.Context, userID, rawCode strin
 		return shared.MarketplaceBalanceTransaction{}, fmt.Errorf("user not found or disabled")
 	}
 	var balanceAfter float64
-	if err := tx.QueryRowContext(ctx, `SELECT balance FROM marketplace_users WHERE id=$1`, strings.TrimSpace(userID)).Scan(&balanceAfter); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT balance FROM marketplace_users WHERE id=$1`, userID).Scan(&balanceAfter); err != nil {
 		return shared.MarketplaceBalanceTransaction{}, err
 	}
-	bt := shared.MarketplaceBalanceTransaction{ID: "mktbt-" + randomToken()[:12], UserID: strings.TrimSpace(userID), Amount: item.CreditAmount, BalanceAfter: balanceAfter, Kind: "redeem", Description: "兑换码入账", ReferenceID: item.ID, CreatedAt: time.Now().UTC()}
+	bt := shared.MarketplaceBalanceTransaction{ID: "mktbt-" + randomToken()[:12], UserID: userID, Amount: item.CreditAmount, BalanceAfter: balanceAfter, Kind: "redeem", Description: "兑换码入账", ReferenceID: item.ID, CreatedAt: time.Now().UTC()}
 	_, err = tx.ExecContext(ctx, `INSERT INTO marketplace_balance_transactions (id,user_id,amount,balance_after,kind,description,operator_id,reference_id,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`, bt.ID, bt.UserID, bt.Amount, bt.BalanceAfter, bt.Kind, bt.Description, bt.OperatorID, bt.ReferenceID, bt.CreatedAt)
 	if err != nil {
 		return shared.MarketplaceBalanceTransaction{}, err
@@ -5464,6 +5793,97 @@ func marketplaceChannelServesStoreModel(modelsJSON, mappingJSON string, m shared
 	return false
 }
 
+func marketplaceModelReferenceNames(m shared.MarketplaceModel) []string {
+	names := []string{m.Name, m.DisplayName, m.UpstreamModelName}
+	names = append(names, m.Aliases...)
+	return normalizeMarketplaceStringList(names)
+}
+
+func marketplaceCleanStringAllowlist(values []string, removed []string) []string {
+	values = normalizeMarketplaceStringList(values)
+	removed = normalizeMarketplaceStringList(removed)
+	if len(values) == 0 || len(removed) == 0 {
+		return values
+	}
+	out := make([]string, 0, len(values))
+	for _, value := range values {
+		if stringListContainsFold(removed, value) {
+			continue
+		}
+		out = append(out, value)
+	}
+	return out
+}
+
+func marketplaceCleanStringAllowlistJSON(raw string, removed []string) (string, bool) {
+	var values []string
+	_ = json.Unmarshal([]byte(raw), &values)
+	values = normalizeMarketplaceStringList(values)
+	cleaned := marketplaceCleanStringAllowlist(values, removed)
+	if len(cleaned) == len(values) {
+		return raw, false
+	}
+	data, _ := json.Marshal(cleaned)
+	return string(data), true
+}
+
+func marketplaceChannelsServeStoreModel(channels []shared.MarketplaceChannel, m shared.MarketplaceModel) bool {
+	for _, ch := range channels {
+		if marketplaceChannelServesStoreModel(ch.ModelsJSON, ch.ModelMappingJSON, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func marketplaceOrphanedModelsAfterChannelDelete(models []shared.MarketplaceModel, deleted shared.MarketplaceChannel, remaining []shared.MarketplaceChannel) []shared.MarketplaceModel {
+	out := []shared.MarketplaceModel{}
+	for _, model := range models {
+		if !marketplaceChannelServesStoreModel(deleted.ModelsJSON, deleted.ModelMappingJSON, model) {
+			continue
+		}
+		if marketplaceChannelsServeStoreModel(remaining, model) {
+			continue
+		}
+		out = append(out, model)
+	}
+	return out
+}
+
+func marketplaceOrphanedModelsAfterChannelUpdate(models []shared.MarketplaceModel, before shared.MarketplaceChannel, after shared.MarketplaceChannel, remaining []shared.MarketplaceChannel) []shared.MarketplaceModel {
+	out := []shared.MarketplaceModel{}
+	for _, model := range models {
+		if !marketplaceChannelServesStoreModel(before.ModelsJSON, before.ModelMappingJSON, model) {
+			continue
+		}
+		if marketplaceChannelServesStoreModel(after.ModelsJSON, after.ModelMappingJSON, model) {
+			continue
+		}
+		if marketplaceChannelsServeStoreModel(remaining, model) {
+			continue
+		}
+		out = append(out, model)
+	}
+	return out
+}
+
+func marketplaceRepairableOrphanModels(models []shared.MarketplaceModel, channels []shared.MarketplaceChannel) []shared.MarketplaceModel {
+	out := []shared.MarketplaceModel{}
+	for _, model := range models {
+		if strings.TrimSpace(model.ProviderID) != "" {
+			continue
+		}
+		if !stringListContainsFold(model.CapabilityTags, "api") {
+			continue
+		}
+		if marketplaceChannelsServeStoreModel(channels, model) {
+			continue
+		}
+		out = append(out, model)
+	}
+	return out
+}
+
 func resolveMarketplaceStoreModelMappingChain(model string, mapping map[string]string) (string, bool) {
 	model = strings.TrimSpace(model)
 	if model == "" || len(mapping) == 0 {
@@ -5538,10 +5958,25 @@ func (s *Store) CreateMarketplaceModel(ctx context.Context, m shared.Marketplace
 
 func (s *Store) UpsertMarketplaceModels(ctx context.Context, models []shared.MarketplaceModel) ([]shared.MarketplaceModel, error) {
 	out := make([]shared.MarketplaceModel, 0, len(models))
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE marketplace_models IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return out, err
+	}
+	seenNames := map[string]struct{}{}
 	for _, m := range models {
-		if strings.TrimSpace(m.Name) == "" {
+		m.Name = strings.TrimSpace(m.Name)
+		if m.Name == "" {
 			continue
 		}
+		nameKey := strings.ToLower(m.Name)
+		if _, ok := seenNames[nameKey]; ok {
+			continue
+		}
+		seenNames[nameKey] = struct{}{}
 		if m.ID == "" {
 			m.ID = "mktm-" + randomToken()[:12]
 		}
@@ -5553,26 +5988,32 @@ func (s *Store) UpsertMarketplaceModels(ctx context.Context, models []shared.Mar
 		}
 		m = prepareMarketplaceModelForStore(m)
 		var existingID string
-		err := s.pg.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 ORDER BY created_at ASC LIMIT 1`, m.Name).Scan(&existingID)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 ORDER BY created_at ASC LIMIT 1`, m.Name).Scan(&existingID)
 		if err == sql.ErrNoRows {
-			_, err = s.pg.ExecContext(ctx, `INSERT INTO marketplace_models (`+marketplaceModelInsertColumns()+`) VALUES (`+marketplaceModelInsertValues()+`)`, marketplaceModelExecArgs(m)...)
+			_, err = tx.ExecContext(ctx, `INSERT INTO marketplace_models (`+marketplaceModelInsertColumns()+`) VALUES (`+marketplaceModelInsertValues()+`)`, marketplaceModelExecArgs(m)...)
 		} else if err == nil {
 			existing := shared.MarketplaceModel{}
-			if scanErr := scanMarketplaceModel(s.pg.QueryRowContext(ctx, `SELECT `+marketplaceModelColumns("")+` FROM marketplace_models WHERE id=$1`, existingID), &existing, false); scanErr != nil {
+			if scanErr := scanMarketplaceModel(tx.QueryRowContext(ctx, `SELECT `+marketplaceModelColumns("")+` FROM marketplace_models WHERE id=$1`, existingID), &existing, false); scanErr != nil {
 				return out, scanErr
 			}
 			m = mergeMarketplaceImportedModel(existing, m)
 			m.ID = existingID
-			_, err = s.pg.ExecContext(ctx, `UPDATE marketplace_models SET display_name=$2,provider_id=$3,rate_group_id=$4,upstream_model_name=$5,aliases_json=$6,capability_tags_json=$7,input_modalities_json=$8,output_modalities_json=$9,visibility_scope=$10,default_params_json=$11,type=$12,context_length=$13,max_output_tokens=$14,supports_vision=$15,supports_function_call=$16,supports_json_mode=$17,supports_stream=$18,price_per_1k=$19,input_price_per_1k=$20,cache_write_price_per_1k=$21,cache_read_price_per_1k=$22,output_price_per_1k=$23,input_cost_per_1k=$24,cache_write_cost_per_1k=$25,cache_read_cost_per_1k=$26,output_cost_per_1k=$27,billing_unit=$28,unit_price=$29,unit_cost=$30,enabled=$31,updated_at=NOW() WHERE id=$1`,
+			res, execErr := tx.ExecContext(ctx, `UPDATE marketplace_models SET display_name=$2,provider_id=$3,rate_group_id=$4,upstream_model_name=$5,aliases_json=$6,capability_tags_json=$7,input_modalities_json=$8,output_modalities_json=$9,visibility_scope=$10,default_params_json=$11,type=$12,context_length=$13,max_output_tokens=$14,supports_vision=$15,supports_function_call=$16,supports_json_mode=$17,supports_stream=$18,price_per_1k=$19,input_price_per_1k=$20,cache_write_price_per_1k=$21,cache_read_price_per_1k=$22,output_price_per_1k=$23,input_cost_per_1k=$24,cache_write_cost_per_1k=$25,cache_read_cost_per_1k=$26,output_cost_per_1k=$27,billing_unit=$28,unit_price=$29,unit_cost=$30,enabled=$31,updated_at=NOW() WHERE id=$1`,
 				existingID, m.DisplayName, m.ProviderID, m.RateGroupID, m.UpstreamModelName, m.AliasesJSON, m.CapabilityTagsJSON, m.InputModalitiesJSON, m.OutputModalitiesJSON, m.VisibilityScope, m.DefaultParamsJSON, m.Type, m.ContextLength, m.MaxOutputTokens, m.SupportsVision, m.SupportsFunctionCall, m.SupportsJSONMode, m.SupportsStream, m.PricePer1K, m.InputPricePer1K, m.CacheWritePricePer1K, m.CacheReadPricePer1K, m.OutputPricePer1K, m.InputCostPer1K, m.CacheWriteCostPer1K, m.CacheReadCostPer1K, m.OutputCostPer1K, m.BillingUnit, m.UnitPrice, m.UnitCost, m.Enabled)
+			err = execErr
+			if err == nil {
+				err = ensureMarketplaceRowsAffected(res)
+			}
 		}
 		if err != nil {
 			return out, err
 		}
 		out = append(out, m)
 	}
-	_ = s.SyncMarketplaceAbilities(ctx)
-	return out, nil
+	if err := syncMarketplaceAbilitiesTx(ctx, tx); err != nil {
+		return out, err
+	}
+	return out, tx.Commit()
 }
 
 func mergeMarketplaceImportedModel(existing, incoming shared.MarketplaceModel) shared.MarketplaceModel {
@@ -5647,12 +6088,27 @@ func mergeMarketplaceImportedModel(existing, incoming shared.MarketplaceModel) s
 
 func (s *Store) CreateMissingMarketplaceModels(ctx context.Context, models []shared.MarketplaceModel) ([]shared.MarketplaceModel, error) {
 	out := make([]shared.MarketplaceModel, 0, len(models))
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE marketplace_models IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return out, err
+	}
+	seenNames := map[string]struct{}{}
 	for _, m := range models {
-		if strings.TrimSpace(m.Name) == "" {
+		m.Name = strings.TrimSpace(m.Name)
+		if m.Name == "" {
 			continue
 		}
+		nameKey := strings.ToLower(m.Name)
+		if _, ok := seenNames[nameKey]; ok {
+			continue
+		}
+		seenNames[nameKey] = struct{}{}
 		var existingID string
-		err := s.pg.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 ORDER BY created_at ASC LIMIT 1`, strings.TrimSpace(m.Name)).Scan(&existingID)
+		err := tx.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 ORDER BY created_at ASC LIMIT 1`, m.Name).Scan(&existingID)
 		if err == nil {
 			continue
 		}
@@ -5673,23 +6129,42 @@ func (s *Store) CreateMissingMarketplaceModels(ctx context.Context, models []sha
 		}
 		m.Enabled = true
 		m = prepareMarketplaceModelForStore(m)
-		if _, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_models (`+marketplaceModelInsertColumns()+`) VALUES (`+marketplaceModelInsertValues()+`)`, marketplaceModelExecArgs(m)...); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO marketplace_models (`+marketplaceModelInsertColumns()+`) VALUES (`+marketplaceModelInsertValues()+`)`, marketplaceModelExecArgs(m)...); err != nil {
 			return out, err
 		}
 		out = append(out, m)
 	}
-	if len(out) > 0 {
-		_ = s.SyncMarketplaceAbilities(ctx)
+	if err := syncMarketplaceAbilitiesTx(ctx, tx); err != nil {
+		return out, err
 	}
-	return out, nil
+	return out, tx.Commit()
 }
 
 func (s *Store) DeleteMarketplaceModel(ctx context.Context, id string) error {
-	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_models WHERE id=$1`, id)
-	if err == nil {
-		_ = s.SyncMarketplaceAbilities(ctx)
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("model id required")
 	}
-	return err
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var model shared.MarketplaceModel
+	if err := scanMarketplaceModel(tx.QueryRowContext(ctx, `SELECT `+marketplaceModelColumns("")+` FROM marketplace_models WHERE id=$1`, id), &model, false); err != nil {
+		return err
+	}
+	removedRefs := marketplaceModelReferenceNames(model)
+	if err := cleanupMarketplaceModelReferencesTx(ctx, tx, []shared.MarketplaceModel{model}, removedRefs); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_models WHERE id=$1`, id); err != nil {
+		return err
+	}
+	if err := syncMarketplaceAbilitiesTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) GetMarketplaceModelByName(ctx context.Context, name string) (shared.MarketplaceModel, error) {
@@ -5759,19 +6234,52 @@ func (s *Store) GetMarketplaceKey(ctx context.Context, id, userID string) (share
 }
 
 func (s *Store) CreateMarketplaceKey(ctx context.Context, userID, name string) (shared.MarketplaceKey, error) {
+	userID = strings.TrimSpace(userID)
+	name = strings.TrimSpace(name)
+	if userID == "" {
+		return shared.MarketplaceKey{}, fmt.Errorf("user id required")
+	}
+	if name == "" {
+		return shared.MarketplaceKey{}, fmt.Errorf("密钥名称不能为空")
+	}
 	k := shared.MarketplaceKey{ID: "mktk-" + randomToken()[:12], UserID: userID, Name: name, KeyValue: "cqyd-mkt-" + randomToken(), ModelAllowlistJSON: "[]", IPAllowlistJSON: "[]", TokenQuota: 0, TokenUsed: 0, MoneyQuota: 0, MoneyUsed: 0, RateLimitPerMin: 0, TPM: 0, Enabled: true, CreatedAt: time.Now().UTC()}
-	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_keys (id,user_id,name,key_value,model_allowlist_json,ip_allowlist_json,token_quota,token_used,money_quota,money_used,rate_limit_per_min,tokens_per_min,enabled,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return k, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE marketplace_keys IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return k, err
+	}
+	if err := ensureMarketplaceActiveUserTx(ctx, tx, userID); err != nil {
+		return k, err
+	}
+	if err := ensureMarketplaceKeyNameAvailable(ctx, tx, userID, name, ""); err != nil {
+		return k, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO marketplace_keys (id,user_id,name,key_value,model_allowlist_json,ip_allowlist_json,token_quota,token_used,money_quota,money_used,rate_limit_per_min,tokens_per_min,enabled,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
 		k.ID, k.UserID, k.Name, k.KeyValue, k.ModelAllowlistJSON, k.IPAllowlistJSON, k.TokenQuota, k.TokenUsed, k.MoneyQuota, k.MoneyUsed, k.RateLimitPerMin, k.TPM, k.Enabled, k.CreatedAt)
-	return k, err
+	if err != nil {
+		return k, err
+	}
+	return k, tx.Commit()
 }
 
 func (s *Store) DeleteMarketplaceKey(ctx context.Context, id, userID string) error {
+	var res sql.Result
+	var err error
 	if strings.TrimSpace(userID) == "" {
-		_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE id=$1`, id)
+		res, err = s.pg.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE id=$1`, id)
+	} else {
+		res, err = s.pg.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE id=$1 AND user_id=$2`, id, userID)
+	}
+	if err != nil {
 		return err
 	}
-	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE id=$1 AND user_id=$2`, id, userID)
-	return err
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 func (s *Store) GetMarketplaceKeyByValue(ctx context.Context, keyValue string) (shared.MarketplaceKey, error) {
@@ -5987,8 +6495,29 @@ func (s *Store) CreateMarketplaceProvider(ctx context.Context, p shared.Marketpl
 }
 
 func (s *Store) DeleteMarketplaceProvider(ctx context.Context, id string) error {
-	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_providers WHERE id=$1`, id)
-	return err
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("provider id required")
+	}
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE marketplace_models SET provider_id='',updated_at=NOW() WHERE provider_id=$1`, id); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM marketplace_providers WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
+		return err
+	}
+	if err := syncMarketplaceAbilitiesTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) GetMarketplaceProvider(ctx context.Context, id string) (shared.MarketplaceProvider, error) {
@@ -6176,12 +6705,7 @@ func (s *Store) GetMarketplaceDashboardCharts(ctx context.Context, userID string
 		if err != nil {
 			return nil, err
 		}
-		userTrend, err := s.queryMarketplaceRows(ctx, `SELECT TO_CHAR(DATE_TRUNC('day', u.created_at), 'YYYY-MM-DD') AS time, COALESCE(NULLIF(mu.username,''), u.user_id) AS name, COALESCE(SUM(u.total_revenue),0) AS value FROM marketplace_usage u LEFT JOIN marketplace_users mu ON u.user_id=mu.id WHERE u.created_at > NOW() - INTERVAL '30 days' GROUP BY DATE_TRUNC('day', u.created_at), COALESCE(NULLIF(mu.username,''), u.user_id) ORDER BY time ASC, value DESC`)
-		if err != nil {
-			return nil, err
-		}
 		out["user_consumption_ranking"] = userRanking
-		out["user_consumption_trend"] = userTrend
 	}
 	return out, nil
 }
@@ -6236,7 +6760,8 @@ func (s *Store) GetMarketplaceModelHealth(ctx context.Context, userID string, is
 		args = append(args, strings.TrimSpace(userID))
 		whereUser = fmt.Sprintf(" AND user_id=$%d", len(args))
 	}
-	rows, err := s.pg.QueryContext(ctx, `SELECT model, DATE_TRUNC('minute', created_at) - (EXTRACT(MINUTE FROM created_at)::int % 5) * INTERVAL '1 minute' AS bucket, COUNT(*) AS total, SUM(CASE WHEN status_code >= 200 AND status_code < 400 THEN 1 ELSE 0 END) AS ok FROM marketplace_request_logs WHERE COALESCE(phase,'final')='final' AND created_at > NOW() - INTERVAL '24 hours'`+whereUser+` GROUP BY model,bucket ORDER BY bucket ASC`, args...)
+	buckets := marketplaceModelHealthBuckets(time.Now().UTC(), 18, 10*time.Minute)
+	rows, err := s.pg.QueryContext(ctx, `SELECT model, DATE_TRUNC('minute', created_at) - (EXTRACT(MINUTE FROM created_at)::int % 10) * INTERVAL '1 minute' AS bucket, COUNT(*) AS total, SUM(CASE WHEN status_code >= 200 AND status_code < 400 THEN 1 ELSE 0 END) AS ok FROM marketplace_request_logs WHERE COALESCE(phase,'final')='final' AND created_at > NOW() - INTERVAL '3 hours'`+whereUser+` GROUP BY model,bucket ORDER BY bucket ASC`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -6267,12 +6792,18 @@ func (s *Store) GetMarketplaceModelHealth(ctx context.Context, userID string, is
 	for public, internal := range publicToInternal {
 		series := []map[string]any{}
 		var total, ok int64
-		for bucket, stat := range stats[internal] {
+		bucketStats := stats[internal]
+		for _, bucket := range buckets {
+			stat := bucketStats[bucket]
 			rate := 100.0
 			if stat.total > 0 {
 				rate = float64(stat.ok) / float64(stat.total) * 100
 			}
-			series = append(series, map[string]any{"time": bucket, "availability": rate, "requests": stat.total, "success": stat.ok, "failure": stat.total - stat.ok})
+			if stat.total == 0 {
+				series = append(series, map[string]any{"time": bucket, "availability": 100.0, "requests": int64(0), "success": int64(0), "failure": int64(0)})
+			} else {
+				series = append(series, map[string]any{"time": bucket, "availability": rate, "requests": stat.total, "success": stat.ok, "failure": stat.total - stat.ok})
+			}
 			total += stat.total
 			ok += stat.ok
 		}
@@ -6290,6 +6821,23 @@ func (s *Store) GetMarketplaceModelHealth(ctx context.Context, userID string, is
 	}
 	sort.Slice(out, func(i, j int) bool { return fmt.Sprint(out[i]["model"]) < fmt.Sprint(out[j]["model"]) })
 	return out, nil
+}
+
+func marketplaceModelHealthBuckets(now time.Time, slots int, interval time.Duration) []time.Time {
+	if slots <= 0 {
+		slots = 18
+	}
+	if interval <= 0 {
+		interval = 10 * time.Minute
+	}
+	now = now.UTC().Truncate(time.Minute)
+	offset := time.Duration(now.Minute()%int(interval.Minutes())) * time.Minute
+	end := now.Add(-offset)
+	out := make([]time.Time, 0, slots)
+	for i := slots - 1; i >= 0; i-- {
+		out = append(out, end.Add(-time.Duration(i)*interval))
+	}
+	return out
 }
 
 func marketplaceFirstNonEmpty(values ...string) string {
@@ -6555,25 +7103,66 @@ func (s *Store) UpdateMarketplaceChannel(ctx context.Context, c shared.Marketpla
 	if err := ensureMarketplaceChannelNameAvailable(ctx, tx, c.Name, c.ID); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE marketplace_channels SET name=$2,provider_type=$3,base_url=$4,api_key=$5,api_keys_json=$6,api_key_mode=$7,models_json=$8,model_options_json=$9,model_mapping_json=$10,status_code_mapping_json=$11,param_override_json=$12,header_override_json=$13,tags_json=$14,remark=$15,enabled=$16,weight=$17,priority=$18,health_status=$19,consecutive_failures=$20,circuit_open_until=$21,last_error=$22,last_health_check=$23,updated_at=NOW() WHERE id=$1`,
+	var before shared.MarketplaceChannel
+	if err := scanMarketplaceChannel(tx.QueryRowContext(ctx, `SELECT `+marketplaceChannelColumns(false)+` FROM marketplace_channels WHERE id=$1`, c.ID), &before, false); err != nil {
+		return err
+	}
+	models, err := listMarketplaceModelsForCleanupTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	remaining, err := listMarketplaceChannelsForCleanupTx(ctx, tx, c.ID)
+	if err != nil {
+		return err
+	}
+	after := c
+	after.ModelsJSON = string(modelsJSON)
+	after.ModelOptionsJSON = string(modelOptionsJSON)
+	after.ModelMappingJSON = string(mappingJSON)
+	orphaned := marketplaceOrphanedModelsAfterChannelUpdate(models, before, after, remaining)
+	removedRefs := []string{}
+	removedIDs := []string{}
+	for _, model := range orphaned {
+		removedIDs = append(removedIDs, model.ID)
+		removedRefs = append(removedRefs, marketplaceModelReferenceNames(model)...)
+	}
+	if err := cleanupMarketplaceModelReferencesTx(ctx, tx, orphaned, removedRefs); err != nil {
+		return err
+	}
+	if len(removedIDs) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_models WHERE id=ANY($1)`, pq.Array(removedIDs)); err != nil {
+			return err
+		}
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE marketplace_channels SET name=$2,provider_type=$3,base_url=$4,api_key=$5,api_keys_json=$6,api_key_mode=$7,models_json=$8,model_options_json=$9,model_mapping_json=$10,status_code_mapping_json=$11,param_override_json=$12,header_override_json=$13,tags_json=$14,remark=$15,enabled=$16,weight=$17,priority=$18,health_status=$19,consecutive_failures=$20,circuit_open_until=$21,last_error=$22,last_health_check=$23,updated_at=NOW() WHERE id=$1`,
 		c.ID, c.Name, c.ProviderType, c.BaseURL, c.APIKey, apiKeysJSON, c.APIKeyMode, string(modelsJSON), string(modelOptionsJSON), string(mappingJSON), string(statusJSON), string(paramJSON), string(headerJSON), string(tagsJSON), c.Remark, c.Enabled, c.Weight, c.Priority, c.HealthStatus, c.ConsecutiveFailures, nullableTime(c.CircuitOpenUntil), c.LastError, nullableTime(c.LastHealthCheck))
 	if err != nil {
 		return err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
 		return err
 	}
-	_ = s.SyncMarketplaceAbilities(ctx)
-	return nil
+	if err := syncMarketplaceAbilitiesTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) UpdateMarketplaceChannelRuntimeState(ctx context.Context, c shared.MarketplaceChannel) error {
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_channels SET health_status=$2,consecutive_failures=$3,circuit_open_until=$4,last_error=$5,last_health_check=$6,enabled=$7,updated_at=NOW() WHERE id=$1`,
+	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_channels SET health_status=$2,consecutive_failures=$3,circuit_open_until=$4,last_error=$5,last_health_check=$6,enabled=$7,updated_at=NOW() WHERE id=$1`,
 		c.ID, c.HealthStatus, c.ConsecutiveFailures, nullableTime(c.CircuitOpenUntil), c.LastError, nullableTime(c.LastHealthCheck), c.Enabled)
-	if err == nil && !c.Enabled {
-		_ = s.SyncMarketplaceAbilities(ctx)
+	if err != nil {
+		return err
 	}
-	return err
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
+		return err
+	}
+	if !c.Enabled {
+		if err := s.SyncMarketplaceAbilities(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func marketplaceChannelAPIKeyStateByKey(c shared.MarketplaceChannel, apiKey string) (int, bool) {
@@ -6657,8 +7246,11 @@ func boolToInt64(v bool) int64 {
 }
 
 func (s *Store) UpdateMarketplaceChannelBalance(ctx context.Context, channelID string, balance float64) error {
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_channels SET last_balance=$2,last_balance_checked_at=NOW(),updated_at=NOW() WHERE id=$1`, channelID, balance)
-	return err
+	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_channels SET last_balance=$2,last_balance_checked_at=NOW(),updated_at=NOW() WHERE id=$1`, channelID, balance)
+	if err != nil {
+		return err
+	}
+	return ensureMarketplaceRowsAffected(res)
 }
 
 func (s *Store) BulkUpdateMarketplaceChannelsEnabled(ctx context.Context, ids []string, enabled bool) error {
@@ -6670,19 +7262,188 @@ func (s *Store) BulkUpdateMarketplaceChannelsEnabled(ctx context.Context, ids []
 	if enabled {
 		health = "unknown"
 	}
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_channels SET enabled=$2,health_status=$3,consecutive_failures=0,circuit_open_until=NULL,last_error='',updated_at=NOW() WHERE id=ANY($1)`, pq.Array(ids), enabled, health)
-	if err == nil {
-		_ = s.SyncMarketplaceAbilities(ctx)
+	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_channels SET enabled=$2,health_status=$3,consecutive_failures=0,circuit_open_until=NULL,last_error='',updated_at=NOW() WHERE id=ANY($1)`, pq.Array(ids), enabled, health)
+	if err != nil {
+		return err
 	}
-	return err
+	rows, _ := res.RowsAffected()
+	if int(rows) != len(ids) {
+		return sql.ErrNoRows
+	}
+	_ = s.SyncMarketplaceAbilities(ctx)
+	return nil
 }
 
 func (s *Store) DeleteMarketplaceChannel(ctx context.Context, id string) error {
-	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_channels WHERE id=$1`, id)
-	if err == nil {
-		_ = s.SyncMarketplaceAbilities(ctx)
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("channel id required")
 	}
-	return err
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var deleted shared.MarketplaceChannel
+	if err := scanMarketplaceChannel(tx.QueryRowContext(ctx, `SELECT `+marketplaceChannelColumns(false)+` FROM marketplace_channels WHERE id=$1`, id), &deleted, false); err != nil {
+		return err
+	}
+	models, err := listMarketplaceModelsForCleanupTx(ctx, tx)
+	if err != nil {
+		return err
+	}
+	remaining, err := listMarketplaceChannelsForCleanupTx(ctx, tx, id)
+	if err != nil {
+		return err
+	}
+	orphaned := marketplaceOrphanedModelsAfterChannelDelete(models, deleted, remaining)
+	removedRefs := []string{}
+	removedIDs := []string{}
+	for _, model := range orphaned {
+		removedIDs = append(removedIDs, model.ID)
+		removedRefs = append(removedRefs, marketplaceModelReferenceNames(model)...)
+	}
+	if err := cleanupMarketplaceModelReferencesTx(ctx, tx, orphaned, removedRefs); err != nil {
+		return err
+	}
+	if len(removedIDs) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_models WHERE id=ANY($1)`, pq.Array(removedIDs)); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_channels WHERE id=$1`, id); err != nil {
+		return err
+	}
+	if err := syncMarketplaceAbilitiesTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func listMarketplaceModelsForCleanupTx(ctx context.Context, tx *sql.Tx) ([]shared.MarketplaceModel, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+marketplaceModelColumns("")+` FROM marketplace_models`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	models := []shared.MarketplaceModel{}
+	for rows.Next() {
+		var model shared.MarketplaceModel
+		if err := scanMarketplaceModel(rows, &model, false); err != nil {
+			return nil, err
+		}
+		models = append(models, model)
+	}
+	return models, rows.Err()
+}
+
+func listMarketplaceChannelsForCleanupTx(ctx context.Context, tx *sql.Tx, excludeID string) ([]shared.MarketplaceChannel, error) {
+	excludeID = strings.TrimSpace(excludeID)
+	query := `SELECT ` + marketplaceChannelColumns(false) + ` FROM marketplace_channels`
+	args := []any{}
+	if excludeID != "" {
+		query += ` WHERE id<>$1`
+		args = append(args, excludeID)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	channels := []shared.MarketplaceChannel{}
+	for rows.Next() {
+		var ch shared.MarketplaceChannel
+		if err := scanMarketplaceChannel(rows, &ch, false); err != nil {
+			return nil, err
+		}
+		channels = append(channels, ch)
+	}
+	return channels, rows.Err()
+}
+
+func cleanupMarketplaceModelReferencesTx(ctx context.Context, tx *sql.Tx, removedModels []shared.MarketplaceModel, removedRefs []string) error {
+	removedRefs = normalizeMarketplaceStringList(removedRefs)
+	if len(removedModels) == 0 && len(removedRefs) == 0 {
+		return nil
+	}
+	if err := cleanupMarketplaceModelAllowlistsTx(ctx, tx, removedRefs); err != nil {
+		return err
+	}
+	removedIDs := make([]string, 0, len(removedModels))
+	for _, model := range removedModels {
+		if strings.TrimSpace(model.ID) != "" {
+			removedIDs = append(removedIDs, strings.TrimSpace(model.ID))
+		}
+	}
+	if len(removedIDs) > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_quotas WHERE model_id=ANY($1)`, pq.Array(removedIDs)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func cleanupMarketplaceModelAllowlistsTx(ctx context.Context, tx *sql.Tx, removedRefs []string) error {
+	removedRefs = normalizeMarketplaceStringList(removedRefs)
+	if len(removedRefs) == 0 {
+		return nil
+	}
+	groupRows, err := tx.QueryContext(ctx, `SELECT id,model_allowlist_json FROM marketplace_user_groups`)
+	if err != nil {
+		return err
+	}
+	type rowUpdate struct {
+		id    string
+		value string
+	}
+	groupUpdates := []rowUpdate{}
+	for groupRows.Next() {
+		var id, raw string
+		if err := groupRows.Scan(&id, &raw); err != nil {
+			groupRows.Close()
+			return err
+		}
+		if cleaned, changed := marketplaceCleanStringAllowlistJSON(raw, removedRefs); changed {
+			groupUpdates = append(groupUpdates, rowUpdate{id: id, value: cleaned})
+		}
+	}
+	if err := groupRows.Err(); err != nil {
+		groupRows.Close()
+		return err
+	}
+	groupRows.Close()
+	for _, update := range groupUpdates {
+		if _, err := tx.ExecContext(ctx, `UPDATE marketplace_user_groups SET model_allowlist_json=$2 WHERE id=$1`, update.id, update.value); err != nil {
+			return err
+		}
+	}
+
+	keyRows, err := tx.QueryContext(ctx, `SELECT id,model_allowlist_json FROM marketplace_keys`)
+	if err != nil {
+		return err
+	}
+	keyUpdates := []rowUpdate{}
+	for keyRows.Next() {
+		var id, raw string
+		if err := keyRows.Scan(&id, &raw); err != nil {
+			keyRows.Close()
+			return err
+		}
+		if cleaned, changed := marketplaceCleanStringAllowlistJSON(raw, removedRefs); changed {
+			keyUpdates = append(keyUpdates, rowUpdate{id: id, value: cleaned})
+		}
+	}
+	if err := keyRows.Err(); err != nil {
+		keyRows.Close()
+		return err
+	}
+	keyRows.Close()
+	for _, update := range keyUpdates {
+		if _, err := tx.ExecContext(ctx, `UPDATE marketplace_keys SET model_allowlist_json=$2 WHERE id=$1`, update.id, update.value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) GetMarketplaceChannel(ctx context.Context, id string) (shared.MarketplaceChannel, error) {
@@ -6963,8 +7724,21 @@ func (s *Store) CreateMarketplaceInviteCode(ctx context.Context, invite shared.M
 	if !invite.ExpiresAt.IsZero() {
 		expiresAt = invite.ExpiresAt
 	}
-	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_invite_codes (id,code,max_uses,used_count,enabled,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`, invite.ID, invite.Code, invite.MaxUses, invite.UsedCount, invite.Enabled, expiresAt, invite.CreatedAt)
-	return invite, err
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return invite, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE marketplace_invite_codes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return invite, err
+	}
+	if err := ensureMarketplaceInviteCodeAvailable(ctx, tx, invite.Code, invite.ID); err != nil {
+		return invite, err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO marketplace_invite_codes (id,code,max_uses,used_count,enabled,expires_at,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7)`, invite.ID, invite.Code, invite.MaxUses, invite.UsedCount, invite.Enabled, expiresAt, invite.CreatedAt); err != nil {
+		return invite, err
+	}
+	return invite, tx.Commit()
 }
 
 func (s *Store) ListMarketplaceInviteCodes(ctx context.Context) ([]shared.MarketplaceInviteCode, error) {
@@ -7002,7 +7776,7 @@ func (s *Store) UseMarketplaceInviteCode(ctx context.Context, code string) (shar
 	code = strings.TrimSpace(code)
 	var item shared.MarketplaceInviteCode
 	var expires sql.NullTime
-	err := s.pg.QueryRowContext(ctx, `UPDATE marketplace_invite_codes SET used_count=used_count+1 WHERE code=$1 AND enabled=true AND used_count<max_uses AND (expires_at IS NULL OR expires_at>NOW()) RETURNING id,code,max_uses,used_count,enabled,expires_at,created_at`, code).Scan(&item.ID, &item.Code, &item.MaxUses, &item.UsedCount, &item.Enabled, &expires, &item.CreatedAt)
+	err := s.pg.QueryRowContext(ctx, `UPDATE marketplace_invite_codes SET used_count=used_count+1 WHERE upper(btrim(code))=upper(btrim($1)) AND enabled=true AND used_count<max_uses AND (expires_at IS NULL OR expires_at>NOW()) RETURNING id,code,max_uses,used_count,enabled,expires_at,created_at`, code).Scan(&item.ID, &item.Code, &item.MaxUses, &item.UsedCount, &item.Enabled, &expires, &item.CreatedAt)
 	if expires.Valid {
 		item.ExpiresAt = expires.Time
 	}
@@ -7149,6 +7923,58 @@ func ensureMarketplaceRechargePlanNameAvailable(ctx context.Context, q marketpla
 	return ensureMarketplaceEntityNameAvailable(ctx, q, "marketplace_recharge_plans", "充值套餐名称", name, excludeID)
 }
 
+func ensureMarketplaceKeyNameAvailable(ctx context.Context, q marketplaceNameQueryer, userID, name, excludeID string) error {
+	userID = strings.TrimSpace(userID)
+	name = strings.TrimSpace(name)
+	if userID == "" {
+		return fmt.Errorf("user id required")
+	}
+	if name == "" {
+		return fmt.Errorf("密钥名称不能为空")
+	}
+	var existingID string
+	err := q.QueryRowContext(ctx, `SELECT id FROM marketplace_keys WHERE user_id=$1 AND lower(btrim(name))=lower(btrim($2)) AND id<>$3 LIMIT 1`, userID, name, strings.TrimSpace(excludeID)).Scan(&existingID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("密钥名称已存在")
+}
+
+func ensureMarketplaceInviteCodeAvailable(ctx context.Context, q marketplaceNameQueryer, code, excludeID string) error {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return fmt.Errorf("邀请码不能为空")
+	}
+	var existingID string
+	err := q.QueryRowContext(ctx, `SELECT id FROM marketplace_invite_codes WHERE upper(btrim(code))=upper(btrim($1)) AND id<>$2 LIMIT 1`, code, strings.TrimSpace(excludeID)).Scan(&existingID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("邀请码已存在")
+}
+
+func ensureMarketplaceRedeemCodeAvailable(ctx context.Context, q marketplaceNameQueryer, code, excludeID string) error {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return fmt.Errorf("兑换码不能为空")
+	}
+	var existingID string
+	err := q.QueryRowContext(ctx, `SELECT id FROM marketplace_redeem_codes WHERE upper(btrim(code))=upper(btrim($1)) AND id<>$2 LIMIT 1`, code, strings.TrimSpace(excludeID)).Scan(&existingID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("兑换码已存在")
+}
+
 func (s *Store) CreateMarketplaceUserGroup(ctx context.Context, g shared.MarketplaceUserGroup) (shared.MarketplaceUserGroup, error) {
 	if g.ID == "" {
 		g.ID = "mktg-" + randomToken()[:12]
@@ -7204,16 +8030,83 @@ func (s *Store) UpdateMarketplaceUserGroup(ctx context.Context, g shared.Marketp
 	if err := ensureMarketplaceUserGroupNameAvailable(ctx, tx, g.Name, g.ID); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE marketplace_user_groups SET name=$2,description=$3,price_ratio=$4,model_allowlist_json=$5,channel_allowlist_json=$6,rate_limit_per_min=$7,tokens_per_min=$8,default_balance=$9,enabled=$10 WHERE id=$1`, g.ID, g.Name, g.Description, g.PriceRatio, string(modelJSON), string(channelJSON), g.RateLimitPerMin, g.TPM, g.DefaultBalance, g.Enabled)
+	res, err := tx.ExecContext(ctx, `UPDATE marketplace_user_groups SET name=$2,description=$3,price_ratio=$4,model_allowlist_json=$5,channel_allowlist_json=$6,rate_limit_per_min=$7,tokens_per_min=$8,default_balance=$9,enabled=$10 WHERE id=$1`, g.ID, g.Name, g.Description, g.PriceRatio, string(modelJSON), string(channelJSON), g.RateLimitPerMin, g.TPM, g.DefaultBalance, g.Enabled)
 	if err != nil {
+		return err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 func (s *Store) DeleteMarketplaceUserGroup(ctx context.Context, id string) error {
-	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_user_groups WHERE id=$1`, id)
-	return err
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("group id required")
+	}
+	if id == "default" {
+		return fmt.Errorf("default group cannot be deleted")
+	}
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET group_id='default' WHERE group_id=$1`, id); err != nil {
+		return err
+	}
+	if err := cleanupMarketplaceUserModelGroupRefsTx(ctx, tx, id); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM marketplace_user_groups WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
+		return err
+	}
+	if err := syncMarketplaceAbilitiesTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func cleanupMarketplaceUserModelGroupRefsTx(ctx context.Context, tx *sql.Tx, removedID string) error {
+	removedID = strings.TrimSpace(removedID)
+	if removedID == "" {
+		return nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,model_group_ids_json FROM marketplace_users`)
+	if err != nil {
+		return err
+	}
+	type rowUpdate struct {
+		id    string
+		value string
+	}
+	updates := []rowUpdate{}
+	for rows.Next() {
+		var id, raw string
+		if err := rows.Scan(&id, &raw); err != nil {
+			rows.Close()
+			return err
+		}
+		if cleaned, changed := marketplaceCleanStringAllowlistJSON(raw, []string{removedID}); changed {
+			updates = append(updates, rowUpdate{id: id, value: cleaned})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, update := range updates {
+		if _, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET model_group_ids_json=$2 WHERE id=$1`, update.id, update.value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Rate Groups
@@ -7302,17 +8195,50 @@ func (s *Store) UpdateMarketplaceRateGroup(ctx context.Context, rg shared.Market
 	if err := ensureMarketplaceRateGroupNameAvailable(ctx, tx, rg.Name, rg.ID); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE marketplace_rate_groups SET name=$2,description=$3,input_ratio=$4,output_ratio=$5,cache_ratio=$6,enabled=$7 WHERE id=$1`,
+	res, err := tx.ExecContext(ctx, `UPDATE marketplace_rate_groups SET name=$2,description=$3,input_ratio=$4,output_ratio=$5,cache_ratio=$6,enabled=$7 WHERE id=$1`,
 		rg.ID, rg.Name, rg.Description, rg.InputRatio, rg.OutputRatio, rg.CacheRatio, rg.Enabled)
 	if err != nil {
+		return err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 func (s *Store) DeleteMarketplaceRateGroup(ctx context.Context, id string) error {
-	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_rate_groups WHERE id=$1`, id)
-	return err
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return fmt.Errorf("rate group id required")
+	}
+	if id == "default" {
+		return fmt.Errorf("default rate group cannot be deleted")
+	}
+	if err := s.ensureMarketplaceDefaultGroups(ctx); err != nil {
+		return err
+	}
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET rate_group_id='default' WHERE rate_group_id=$1`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE marketplace_models SET rate_group_id='default',updated_at=NOW() WHERE rate_group_id=$1`, id); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `DELETE FROM marketplace_rate_groups WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
+		return err
+	}
+	if err := syncMarketplaceAbilitiesTx(ctx, tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Quotas
@@ -7342,14 +8268,33 @@ func (s *Store) ListMarketplaceQuotas(ctx context.Context, userID string) ([]sha
 
 func (s *Store) UpsertMarketplaceQuota(ctx context.Context, q shared.MarketplaceQuota) (shared.MarketplaceQuota, error) {
 	q.ID = "mktq-" + randomToken()[:12]
-	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_quotas (id,user_id,model_id,token_limit,token_used,enabled,created_at) VALUES ($1,$2,$3,$4,0,$5,NOW()) ON CONFLICT (user_id,model_id) DO UPDATE SET token_limit=EXCLUDED.token_limit,enabled=EXCLUDED.enabled`,
+	q.UserID = strings.TrimSpace(q.UserID)
+	q.ModelID = strings.TrimSpace(q.ModelID)
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return q, err
+	}
+	defer tx.Rollback()
+	if err := ensureMarketplaceActiveUserTx(ctx, tx, q.UserID); err != nil {
+		return q, err
+	}
+	if err := ensureMarketplaceModelExistsTx(ctx, tx, q.ModelID); err != nil {
+		return q, err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO marketplace_quotas (id,user_id,model_id,token_limit,token_used,enabled,created_at) VALUES ($1,$2,$3,$4,0,$5,NOW()) ON CONFLICT (user_id,model_id) DO UPDATE SET token_limit=EXCLUDED.token_limit,enabled=EXCLUDED.enabled`,
 		q.ID, q.UserID, q.ModelID, q.TokenLimit, q.Enabled)
-	return q, err
+	if err != nil {
+		return q, err
+	}
+	return q, tx.Commit()
 }
 
 func (s *Store) DeleteMarketplaceQuota(ctx context.Context, id string) error {
-	_, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_quotas WHERE id=$1`, id)
-	return err
+	res, err := s.pg.ExecContext(ctx, `DELETE FROM marketplace_quotas WHERE id=$1`, strings.TrimSpace(id))
+	if err != nil {
+		return err
+	}
+	return ensureMarketplaceRowsAffected(res)
 }
 
 func marketplaceQuotaAllows(tokenLimit, tokenUsed int64, enabled bool, tokens int) bool {
@@ -7620,9 +8565,12 @@ func (s *Store) UpdateMarketplaceModel(ctx context.Context, m shared.Marketplace
 	if err := ensureMarketplaceModelNameAvailable(ctx, tx, m.Name, m.ID); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE marketplace_models SET name=$2,display_name=$3,provider_id=$4,rate_group_id=$5,upstream_model_name=$6,aliases_json=$7,capability_tags_json=$8,input_modalities_json=$9,output_modalities_json=$10,visibility_scope=$11,default_params_json=$12,type=$13,context_length=$14,max_output_tokens=$15,supports_vision=$16,supports_function_call=$17,supports_json_mode=$18,supports_stream=$19,price_per_1k=$20,input_price_per_1k=$21,cache_write_price_per_1k=$22,cache_read_price_per_1k=$23,output_price_per_1k=$24,input_cost_per_1k=$25,cache_write_cost_per_1k=$26,cache_read_cost_per_1k=$27,output_cost_per_1k=$28,billing_unit=$29,unit_price=$30,unit_cost=$31,enabled=$32,updated_at=NOW() WHERE id=$1`,
+	res, err := tx.ExecContext(ctx, `UPDATE marketplace_models SET name=$2,display_name=$3,provider_id=$4,rate_group_id=$5,upstream_model_name=$6,aliases_json=$7,capability_tags_json=$8,input_modalities_json=$9,output_modalities_json=$10,visibility_scope=$11,default_params_json=$12,type=$13,context_length=$14,max_output_tokens=$15,supports_vision=$16,supports_function_call=$17,supports_json_mode=$18,supports_stream=$19,price_per_1k=$20,input_price_per_1k=$21,cache_write_price_per_1k=$22,cache_read_price_per_1k=$23,output_price_per_1k=$24,input_cost_per_1k=$25,cache_write_cost_per_1k=$26,cache_read_cost_per_1k=$27,output_cost_per_1k=$28,billing_unit=$29,unit_price=$30,unit_cost=$31,enabled=$32,updated_at=NOW() WHERE id=$1`,
 		m.ID, m.Name, m.DisplayName, m.ProviderID, m.RateGroupID, m.UpstreamModelName, m.AliasesJSON, m.CapabilityTagsJSON, m.InputModalitiesJSON, m.OutputModalitiesJSON, m.VisibilityScope, m.DefaultParamsJSON, m.Type, m.ContextLength, m.MaxOutputTokens, m.SupportsVision, m.SupportsFunctionCall, m.SupportsJSONMode, m.SupportsStream, m.PricePer1K, m.InputPricePer1K, m.CacheWritePricePer1K, m.CacheReadPricePer1K, m.OutputPricePer1K, m.InputCostPer1K, m.CacheWriteCostPer1K, m.CacheReadCostPer1K, m.OutputCostPer1K, m.BillingUnit, m.UnitPrice, m.UnitCost, m.Enabled)
 	if err != nil {
+		return err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -7693,11 +8641,16 @@ func (s *Store) BulkUpdateMarketplaceModels(ctx context.Context, ids []string, p
 		return nil
 	}
 	sets = append(sets, "updated_at=NOW()")
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_models SET `+strings.Join(sets, ",")+` WHERE id=ANY($1)`, args...)
-	if err == nil {
-		_ = s.SyncMarketplaceAbilities(ctx)
+	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_models SET `+strings.Join(sets, ",")+` WHERE id=ANY($1)`, args...)
+	if err != nil {
+		return err
 	}
-	return err
+	rows, _ := res.RowsAffected()
+	if int(rows) != len(ids) {
+		return sql.ErrNoRows
+	}
+	_ = s.SyncMarketplaceAbilities(ctx)
+	return nil
 }
 
 func (s *Store) GetMarketplaceModelByID(ctx context.Context, id string) (shared.MarketplaceModel, error) {
@@ -7708,6 +8661,15 @@ func (s *Store) GetMarketplaceModelByID(ctx context.Context, id string) (shared.
 
 // Additional Key methods
 func (s *Store) UpdateMarketplaceKey(ctx context.Context, k shared.MarketplaceKey) error {
+	k.ID = strings.TrimSpace(k.ID)
+	k.UserID = strings.TrimSpace(k.UserID)
+	k.Name = strings.TrimSpace(k.Name)
+	if k.ID == "" || k.UserID == "" {
+		return fmt.Errorf("key id and user id required")
+	}
+	if k.Name == "" {
+		return fmt.Errorf("密钥名称不能为空")
+	}
 	k.ModelAllowlist = normalizeMarketplaceStringList(k.ModelAllowlist)
 	modelAllowlistJSON, _ := json.Marshal(k.ModelAllowlist)
 	if k.ModelAllowlistJSON != "" && len(k.ModelAllowlist) == 0 {
@@ -7722,9 +8684,26 @@ func (s *Store) UpdateMarketplaceKey(ctx context.Context, k shared.MarketplaceKe
 	if !k.ExpiresAt.IsZero() {
 		expiresAt = k.ExpiresAt
 	}
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_keys SET name=$3,model_allowlist_json=$4,ip_allowlist_json=$5,token_quota=$6,rate_limit_per_min=$7,tokens_per_min=$8,expires_at=$9,enabled=$10,money_quota=$11 WHERE id=$1 AND user_id=$2`,
+	tx, err := s.pg.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE marketplace_keys IN SHARE ROW EXCLUSIVE MODE`); err != nil {
+		return err
+	}
+	if err := ensureMarketplaceKeyNameAvailable(ctx, tx, k.UserID, k.Name, k.ID); err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE marketplace_keys SET name=$3,model_allowlist_json=$4,ip_allowlist_json=$5,token_quota=$6,rate_limit_per_min=$7,tokens_per_min=$8,expires_at=$9,enabled=$10,money_quota=$11 WHERE id=$1 AND user_id=$2`,
 		k.ID, k.UserID, k.Name, string(modelAllowlistJSON), string(ipAllowlistJSON), k.TokenQuota, k.RateLimitPerMin, k.TPM, expiresAt, k.Enabled, k.MoneyQuota)
-	return err
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return tx.Commit()
 }
 
 func (s *Store) IncrementMarketplaceKeyMoneyUsed(ctx context.Context, keyID string, amount float64) error {
@@ -7732,8 +8711,11 @@ func (s *Store) IncrementMarketplaceKeyMoneyUsed(ctx context.Context, keyID stri
 	if keyID == "" || amount <= 0 {
 		return nil
 	}
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_keys SET money_used=money_used+$2 WHERE id=$1`, keyID, amount)
-	return err
+	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_keys SET money_used=money_used+$2 WHERE id=$1`, keyID, amount)
+	if err != nil {
+		return err
+	}
+	return ensureMarketplaceRowsAffected(res)
 }
 
 func (s *Store) IncrementKeyTokenUsed(ctx context.Context, keyID string, tokens int) error {
@@ -7741,8 +8723,15 @@ func (s *Store) IncrementKeyTokenUsed(ctx context.Context, keyID string, tokens 
 }
 
 func (s *Store) MarkMarketplaceKeyUsed(ctx context.Context, keyID string, tokens int, ip string) error {
-	_, err := s.pg.ExecContext(ctx, `UPDATE marketplace_keys SET token_used=token_used+$2,last_used_at=NOW(),last_used_ip=CASE WHEN $3<>'' THEN $3 ELSE last_used_ip END WHERE id=$1`, keyID, tokens, strings.TrimSpace(ip))
-	return err
+	keyID = strings.TrimSpace(keyID)
+	if keyID == "" {
+		return nil
+	}
+	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_keys SET token_used=token_used+$2,last_used_at=NOW(),last_used_ip=CASE WHEN $3<>'' THEN $3 ELSE last_used_ip END WHERE id=$1`, keyID, tokens, strings.TrimSpace(ip))
+	if err != nil {
+		return err
+	}
+	return ensureMarketplaceRowsAffected(res)
 }
 
 func (s *Store) CreateMarketplaceSession(ctx context.Context, session MarketplaceSession) error {
@@ -7844,9 +8833,12 @@ func (s *Store) UpdateMarketplaceProvider(ctx context.Context, p shared.Marketpl
 	if err := ensureMarketplaceProviderNameAvailable(ctx, tx, p.Name, p.ID); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE marketplace_providers SET name=$2,type=$3,base_url=$4,api_key=$5,enabled=$6 WHERE id=$1`,
+	res, err := tx.ExecContext(ctx, `UPDATE marketplace_providers SET name=$2,type=$3,base_url=$4,api_key=$5,enabled=$6 WHERE id=$1`,
 		p.ID, p.Name, p.Type, p.BaseURL, p.APIKey, p.Enabled)
 	if err != nil {
+		return err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
 		return err
 	}
 	return tx.Commit()

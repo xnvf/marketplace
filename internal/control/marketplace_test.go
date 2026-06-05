@@ -1028,7 +1028,7 @@ func TestEstimateMarketplacePrechargeUsesRequestMaxTokens(t *testing.T) {
 	}
 }
 
-func TestMarketplaceUserGroupPolicyControlsModelChannelAndPrice(t *testing.T) {
+func TestMarketplaceUserGroupPolicyControlsModelAndChannelOnly(t *testing.T) {
 	group := shared.MarketplaceUserGroup{
 		ID: "grp-pro", Enabled: true, PriceRatio: 1.5,
 		ModelAllowlist: []string{"gpt-4o"}, ChannelAllowlist: []string{"ch-fast"},
@@ -1048,8 +1048,8 @@ func TestMarketplaceUserGroupPolicyControlsModelChannelAndPrice(t *testing.T) {
 	}
 	charge := marketplaceUsageCharge{TotalRevenue: 2, InputRevenue: 1, OutputRevenue: 1, Profit: 1.2, TotalCost: 0.8}
 	adjusted := applyMarketplaceUserGroupPriceRatio(charge, group)
-	if !almostEqual(adjusted.TotalRevenue, 3) || !almostEqual(adjusted.Profit, 2.2) {
-		t.Fatalf("adjusted charge = %#v", adjusted)
+	if !almostEqual(adjusted.TotalRevenue, charge.TotalRevenue) || !almostEqual(adjusted.Profit, charge.Profit) {
+		t.Fatalf("model group should not change billing, got %#v", adjusted)
 	}
 }
 
@@ -1896,10 +1896,10 @@ func TestMarketplaceFrontendStaticAndNavigationContract(t *testing.T) {
 	if !strings.Contains(body, "var MARKETPLACE_STATIC_VERSION=") {
 		t.Fatalf("frontend should expose a static version marker")
 	}
-	if !strings.Contains(body, "20260604-ui-drawer-assets") {
-		t.Fatalf("static asset version should be bumped for homepage/group refresh changes")
+	if !strings.Contains(body, "20260605-repeat-audit") {
+		t.Fatalf("static asset version should be bumped for dashboard/drawer layout changes")
 	}
-	for _, script := range []string{"marketplace-dashboard.js?v=20260604-ui-drawer-assets", "marketplace-logs.js?v=20260604-ui-drawer-assets", "marketplace-app.js?v=20260604-ui-drawer-assets"} {
+	for _, script := range []string{"marketplace-dashboard.js?v=20260605-repeat-audit", "marketplace-logs.js?v=20260605-repeat-audit", "marketplace-app.js?v=20260605-repeat-audit"} {
 		if !strings.Contains(body, script) {
 			t.Fatalf("frontend index should load %s", script)
 		}
@@ -1926,6 +1926,33 @@ func TestMarketplaceFrontendStaticAndNavigationContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceFrontendWriteActionsUseScopedRefreshContract(t *testing.T) {
+	bundle := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{
+		"async function withFormLock",
+		"return withFormLock(e.target,async function(){var d=S.userDrawer",
+		"return withFormLock(e.target,async function(){saveChannelDraftFromDOM()",
+		"return withFormLock(e.target,async function(){var base=S.keyEdit",
+		"async function loadChannelsOnly()",
+		"S.rechargePlans=await A.g('/api/marketplace/recharge/plans')",
+		"S.models=await A.g('/api/marketplace/models')||[];refreshContent()",
+	} {
+		if !strings.Contains(bundle, token) {
+			t.Fatalf("frontend scoped refresh/submit-lock contract missing %s", token)
+		}
+	}
+	for _, token := range []string{
+		"async function addChannel(e){e.preventDefault();saveChannelDraftFromDOM();",
+		"async function addKey(e){e.preventDefault();var f=new FormData(e.target);",
+		"async function addRechargePlan(e){e.preventDefault();var f=new FormData(e.target);",
+		"await load();r()}catch(er){msg(er.message,'e')}return false}",
+	} {
+		if strings.Contains(bundle, token) {
+			t.Fatalf("frontend write path still has unscoped refresh or unlocked submit token %s", token)
+		}
+	}
+}
+
 func TestMarketplaceStaticCachePolicy(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -1949,6 +1976,17 @@ func TestMarketplaceStaticCachePolicy(t *testing.T) {
 	}
 }
 
+func TestSecurityHeadersMiddlewareAddsNosniff(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	rec := httptest.NewRecorder()
+	securityHeadersMiddleware(next).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/marketplace/", nil))
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+}
+
 func TestMarketplaceFrontendDashboardAndLogsVisibleContract(t *testing.T) {
 	body := marketplaceFrontendBundleForTest(t)
 	for _, token := range []string{
@@ -1968,7 +2006,6 @@ func TestMarketplaceFrontendDashboardAndLogsVisibleContract(t *testing.T) {
 		"调用趋势",
 		"调用次数分布",
 		"用户消耗排行",
-		"用户消耗趋势",
 		"function pgUsageRecords()",
 		"用时/首字",
 		"展开详情",
@@ -1980,6 +2017,9 @@ func TestMarketplaceFrontendDashboardAndLogsVisibleContract(t *testing.T) {
 		"function afterMarketplacePageOpen(id)",
 		"dashboard-svg-chart",
 		"dashboard-donut-chart",
+		"newapi-chart-card",
+		"newapi-chart-head",
+		"count_pie",
 	} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("frontend dashboard/log visibility contract missing %s", token)
@@ -2003,6 +2043,9 @@ func TestMarketplaceFrontendDashboardAndLogsVisibleContract(t *testing.T) {
 	if strings.Contains(dashboard, "调用次数排行") || strings.Contains(body, "call_ranking") {
 		t.Fatalf("dashboard should not expose call ranking chart")
 	}
+	if strings.Contains(body, "用户消耗趋势") || strings.Contains(body, "user_consumption_trend") {
+		t.Fatalf("dashboard should not expose user consumption trend")
+	}
 	setChart := marketplaceFrontendFunctionBody(body, "function setDashboardChart(id)")
 	if setChart == "" || strings.Contains(setChart, "pgDashboard()") || strings.Contains(setChart, "document.querySelector('.content')") {
 		t.Fatalf("dashboard chart switching must update only chart tabs/body, not the whole dashboard")
@@ -2010,6 +2053,11 @@ func TestMarketplaceFrontendDashboardAndLogsVisibleContract(t *testing.T) {
 	for _, token := range []string{"dashboardChartOptions", "setDashboardChart", "dashboard-chart-tabs", "dashboardChartBody", "refreshDashboardChart", "dashboardChartCard(active.title"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("dashboard should expose switchable chart option token %s", token)
+		}
+	}
+	for _, token := range []string{"drawer-body.asset-form", "key-advanced-box", "key-advanced-content"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("drawer forms must keep content-sized rows and stable key advanced layout token %s", token)
 		}
 	}
 	workbench := marketplaceFrontendFunctionBody(body, "function pgWorkbench()")
@@ -2020,6 +2068,9 @@ func TestMarketplaceFrontendDashboardAndLogsVisibleContract(t *testing.T) {
 		if !strings.Contains(workbench, token) {
 			t.Fatalf("workbench should expose dashboard/log shortcut %s", token)
 		}
+	}
+	if !strings.Contains(workbench, "['模型广场','square']") || !strings.Contains(workbench, "['模型资产','pricing']") {
+		t.Fatalf("workbench quick actions should fill a balanced 3+3 layout for normal and admin users")
 	}
 	if strings.Contains(workbench, "['数据看板','dashboard']") {
 		t.Fatalf("dashboard should be a standalone sidebar module instead of another workbench shortcut")
@@ -2089,8 +2140,9 @@ func TestMarketplaceFrontendAdminDrawerManagementContract(t *testing.T) {
 	}
 	groupDrawer := marketplaceFrontendFunctionBody(body, "function renderUserGroupDrawer()")
 	saveGroup := marketplaceFrontendFunctionBody(body, "async function saveUserGroupDrawer(e)")
-	if strings.Contains(groups, "default_balance") || strings.Contains(groups, "默认余额") || strings.Contains(groupDrawer, "default_balance") || strings.Contains(groupDrawer, "默认余额") || strings.Contains(saveGroup, "default_balance") {
-		t.Fatalf("model groups are permission groups only and must not expose default balance/quota fields")
+	if strings.Contains(groups, "default_balance") || strings.Contains(groups, "默认余额") || strings.Contains(groupDrawer, "default_balance") || strings.Contains(groupDrawer, "默认余额") || strings.Contains(saveGroup, "default_balance") ||
+		strings.Contains(groups, "兼容倍率") || strings.Contains(groupDrawer, "兼容倍率") || strings.Contains(groupDrawer, "name=\"price_ratio\"") || strings.Contains(saveGroup, "parseFloat(f.get('price_ratio") {
+		t.Fatalf("model groups are permission groups only and must not expose balance/quota/ratio fields")
 	}
 	for _, token := range []string{"model-access-item '+(on?'selected':'')", "classList.toggle(\\'selected\\',this.checked)"} {
 		if !strings.Contains(body, token) {
@@ -2164,6 +2216,18 @@ func TestMarketplaceFrontendIconVisualSystemContract(t *testing.T) {
 			t.Fatalf("marketplace UI refinement contract missing %s", token)
 		}
 	}
+	for _, token := range []string{".workbench-page .quick-actions{grid-template-columns:repeat(3,minmax(0,1fr))", "pricing-submodule-tabs", "pricingModuleBody", "setPricingTab", "channel-models-action textarea", ".channel-drawer .mapping-row{grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr) 34px"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("balanced first-viewport UI contract missing %s", token)
+		}
+	}
+	billing := marketplaceFrontendFunctionBody(body, "function pgUsage()")
+	if strings.Contains(billing, "onclick=\"exportBillDetails()\">导出 CSV</button></div>'") {
+		t.Fatalf("bill export action should not occupy a standalone filter-grid column")
+	}
+	if !strings.Contains(billing, "bill-export-action") {
+		t.Fatalf("bill export action should live in the usage card header toolbar")
+	}
 	for _, token := range []string{"publicHomeBrandChips(['OpenAI','Claude','Gemini'", "<h3>映射测试</h3>"} {
 		if strings.Contains(body, token) {
 			t.Fatalf("marketplace UI should not contain obsolete token %s", token)
@@ -2190,6 +2254,22 @@ func TestMarketplaceFrontendChannelListDensityContract(t *testing.T) {
 	}
 	if !strings.Contains(channelList, "channelSummaryLine(c)") {
 		t.Fatalf("channel list should use a compact summary line")
+	}
+	channelDrawer := marketplaceFrontendFunctionBody(body, "function renderChannelDrawer()")
+	if strings.Contains(channelDrawer, "<textarea name=\"models\" id=\"mktChModels\"") || strings.Contains(channelDrawer, "<input name=\"models\" id=\"mktChModels\"") {
+		t.Fatalf("channel drawer should manage models as controlled chips, not raw text input")
+	}
+	for _, token := range []string{"channelModelsChipEditor", "channel-model-chip", "addChannelModelFromInput", "removeChannelModel("} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("channel drawer missing controlled model chip token %s", token)
+		}
+	}
+	openDrawer := marketplaceFrontendFunctionBody(body, "function openChannelDrawer(idx)")
+	if strings.Contains(openDrawer, "S.channelModels=models.length") {
+		t.Fatalf("channel drawer should not persist or replay fetched upstream model lists; fetch results are transient")
+	}
+	if !strings.Contains(body, "S.channelDraft&&S.channelDraft.model_options") {
+		t.Fatalf("saving a channel should preserve saved model options without a fetched upstream list")
 	}
 }
 
@@ -2231,8 +2311,12 @@ func TestMarketplaceFrontendPricingTemplatesAndChannelFetchContract(t *testing.T
 	if !strings.Contains(body, "fetched-models-card") || !strings.Contains(body, "fetched-model-row") {
 		t.Fatalf("channel model preview after fetch should use compact fetched-models layout")
 	}
-	if !strings.Contains(body, "点击模型即可加入支持模型") || !strings.Contains(body, "全部加入") || !strings.Contains(body, "natural-map") {
-		t.Fatalf("channel model preview should add fetched models directly into the models field and show natural model mapping")
+	if !strings.Contains(body, "点击模型即可加入支持模型") || !strings.Contains(body, "全部加入") {
+		t.Fatalf("channel model preview should add fetched models directly into the models field")
+	}
+	preview := marketplaceFrontendFunctionBody(body, "function renderChannelModelPreview()")
+	if strings.Contains(preview, "natural-map") || strings.Contains(preview, " → ") {
+		t.Fatalf("channel fetch preview should show only model names, not natural a-to-a mappings")
 	}
 	if strings.Contains(body, "p.url?' · '") || strings.Contains(body, "res.url||''") || strings.Contains(body, "source:res.source||''") {
 		t.Fatalf("channel model discovery UI should not expose provider /models URL")
@@ -2337,7 +2421,7 @@ func TestBuildMarketplaceModelsFromChannelSyncInfersModalities(t *testing.T) {
 
 func TestMarketplaceFrontendUsageRecordsModuleContract(t *testing.T) {
 	body := marketplaceFrontendBundleForTest(t)
-	for _, token := range []string{"usage-records", "使用记录", "loadUsageRecords", "client_ip", "Key 使用记录"} {
+	for _, token := range []string{"usage-records", "使用日志", "loadUsageRecords", "client_ip", "Key 使用日志"} {
 		if !strings.Contains(body, token) {
 			t.Fatalf("frontend missing usage records token %s", token)
 		}
@@ -2377,6 +2461,11 @@ func TestMarketplaceFrontendKeyLocalRefreshContract(t *testing.T) {
 			t.Fatalf("frontend missing key local refresh token %s", token)
 		}
 	}
+	for _, token := range []string{"key-main-cell", "key-secret-row", "key-quota-cell", "key-limit-cell", "key-scope-cell"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("key table should use grouped new-api-style cell layout token %s", token)
+		}
+	}
 	for _, signature := range []string{
 		"function openKeyCreateDrawer()",
 		"function closeKeyCreateDrawer()",
@@ -2392,6 +2481,121 @@ func TestMarketplaceFrontendKeyLocalRefreshContract(t *testing.T) {
 		if strings.Contains(fn, ";r()") || strings.Contains(fn, "\nr()") {
 			t.Fatalf("%s must use local key refresh instead of full page render", signature)
 		}
+	}
+}
+
+func TestMarketplaceFrontendBillingAndOperationalUICleanupContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	for _, token := range []string{
+		"这里只显示月度汇总",
+		"调用明细已合并到账单明细",
+		"普通用户只显示本账号消费",
+		"使用记录已作为独立日志模块",
+		"每页 50 条，渠道和密钥优先显示名称",
+	} {
+		if strings.Contains(body, token) {
+			t.Fatalf("frontend should not show explanatory helper copy token %s", token)
+		}
+	}
+	billing := marketplaceFrontendFunctionBody(body, "function pgBills()")
+	if strings.Contains(billing, `id="billYear" type="number"`) || strings.Contains(billing, `id="billMonth" type="number"`) {
+		t.Fatalf("monthly bills should use select controls for year and month")
+	}
+	for _, token := range []string{"billYearOptions", "billMonthOptions", "<select id=\"billYear\"", "<select id=\"billMonth\""} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("billing period selector missing token %s", token)
+		}
+	}
+	if !strings.Contains(body, "bill-period-group") {
+		t.Fatalf("billing year/month selectors should be visually grouped")
+	}
+	for _, token := range []string{`class="btn btn-p" onclick="loadBillsFiltered`, `class="btn btn-p" onclick="loadBillDetails`, `class="btn btn-p" onclick="loadUsagePage`, `class="btn btn-p" onclick="loadRequestLogs`, `class="btn btn-p" onclick="loadUsageRecords`, `iconButton('创建密钥','key','btn-p'`} {
+		if strings.Contains(body, token) {
+			t.Fatalf("passive query/create controls should not be primary blue buttons: %s", token)
+		}
+	}
+	groups := marketplaceFrontendFunctionBody(body, "function userGroupRows()")
+	if strings.Contains(groups, "RPM '+(g.rate_limit_per_min||0)") || !strings.Contains(body, "limitDisplay") {
+		t.Fatalf("model group zero limits should display as unlimited, not RPM 0 / TPM 0")
+	}
+	for _, token := range []string{"iconButton('添加渠道','plus','btn-p", "iconButton('创建套餐','plus','btn-p", "iconButton('创建兑换码','plus','btn-p", "iconButton('新增模型','plus','btn-p", "iconButton('添加用户','plus','btn-p", "iconButton('新增模板','plus','btn-p"} {
+		if strings.Contains(body, token) {
+			t.Fatalf("page-level create/open actions should not be primary blue before click: %s", token)
+		}
+	}
+	for _, token := range []string{".key-table{min-width:860px!important", ".key-table th,.key-table td{padding:8px 10px!important", ".key-secret-row code{padding:4px 6px!important"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("key list compact layout missing token %s", token)
+		}
+	}
+	if strings.Contains(body, "有效期：'+esc(fmtDateTime(k.expires_at))+'</span>") || !strings.Contains(body, "key-expiry-date") || !strings.Contains(body, "fmtDateOnly(k.expires_at)") {
+		t.Fatalf("key table should render expiry as compact date-only text in a fixed row position")
+	}
+	for _, token := range []string{".key-table{min-width:760px!important", ".user-config-table td:nth-child(4) .group-pill-list{justify-content:center!important", ".model-square-card .brand-copy span{display:none!important", ".user-balance-line{display:grid", "rateGroupDisplayName", "user-display-cell", ".user-config-table{min-width:1120px!important"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("final visual alignment override missing token %s", token)
+		}
+	}
+	users := marketplaceFrontendFunctionBody(body, "function pgUsers()")
+	if strings.Contains(users, "默认倍率") || !strings.Contains(users, "rateGroupDisplayName(u.rate_group_name||u.rate_group_id)") {
+		t.Fatalf("user table should normalize default rate group to default")
+	}
+}
+
+func TestMarketplaceFrontendModelCardsDashboardAndHomeCleanupContract(t *testing.T) {
+	body := marketplaceFrontendBundleForTest(t)
+	card := marketplaceFrontendFunctionBody(body, "function modelSquareCard(m)")
+	if strings.Contains(card, "model-square-upstream") || strings.Contains(card, "model-square-tags") || strings.Contains(card, "visibility_scope") || strings.Contains(card, "modelCapabilityBadges") {
+		t.Fatalf("model square cards should not expose upstream, tags, or visibility clutter")
+	}
+	if strings.Contains(card, "brandLine(m.display_name||m.name,m.name") || !strings.Contains(card, "brandLine(title,''") {
+		t.Fatalf("model square card should render model name once, not display name plus internal name")
+	}
+	assets := marketplaceFrontendFunctionBody(body, "function modelAssetRows(models)")
+	if strings.Contains(assets, "上游 ") || strings.Contains(assets, "visibility_scope") || strings.Contains(assets, "modelPriceHTML") || strings.Contains(assets, "price-cost") || strings.Contains(assets, "model-spec") {
+		t.Fatalf("model asset rows should not expose upstream, visibility, price blocks, or spec clutter")
+	}
+	if strings.Contains(assets, "brandLine(m.display_name||m.name,m.name") {
+		t.Fatalf("model asset rows should render model name once")
+	}
+	for _, token := range []string{"compact-source", "model-status-badges", "modelCapabilityBadges(m)"} {
+		if !strings.Contains(assets, token) {
+			t.Fatalf("model asset rows should use compact modality/status layout token %s", token)
+		}
+	}
+	for _, token := range []string{"modelModalitySummary", "model-square-badges", "price-free", "modelCompactPrice", "model-price-compact"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("model square card cleanup missing token %s", token)
+		}
+	}
+	if strings.Contains(card, "bd(free?'免费':'收费'") {
+		t.Fatalf("model card status badges should not stack free/paid badge above the model name")
+	}
+	dashboard := marketplaceFrontendFunctionBody(body, "function dashboardSummaryGrid(st,fin,lat)")
+	if strings.Contains(dashboard, "30d 趋势") || strings.Contains(dashboard, "+' 点'") {
+		t.Fatalf("dashboard summary should not show unexplained 30d trend point counts")
+	}
+	trend := marketplaceFrontendFunctionBody(body, "function trendBars(items,formatFn,title,icon)")
+	for _, token := range []string{"chart-axis-title", "请求数", "日期"} {
+		if !strings.Contains(trend, token) && !strings.Contains(body, token) {
+			t.Fatalf("trend chart should expose axis label token %s", token)
+		}
+	}
+	for _, token := range []string{"compactTokenAmount", "24h Tokens"} {
+		if !strings.Contains(body, token) {
+			t.Fatalf("dashboard token unit formatting missing token %s", token)
+		}
+	}
+	home := marketplaceFrontendFunctionBody(body, "function renderPublicHome()")
+	if strings.Contains(home, "public-home-actions'+docsBtn+supportBtn+primary") {
+		t.Fatalf("public home should not duplicate the primary login button in the top-right nav")
+	}
+	square := marketplaceFrontendFunctionBody(body, "function pgSquare()")
+	if strings.Contains(square, "进入模型体验','play','btn-p") {
+		t.Fatalf("model experience shortcut should not be a primary blue button before click")
+	}
+	if !strings.Contains(body, "playground-system-prompt") {
+		t.Fatalf("playground system prompt needs an explicit layout hook")
 	}
 }
 
