@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: "${MARKETPLACE_PG_USER:-marketplace}"
-      POSTGRES_PASSWORD: "${MARKETPLACE_PG_PASSWORD:-marketplace_pg_change_me}"
+      POSTGRES_PASSWORD: "${MARKETPLACE_PG_PASSWORD:?set MARKETPLACE_PG_PASSWORD in .env}"
       POSTGRES_DB: marketplace
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -23,7 +23,7 @@ services:
     restart: unless-stopped
     environment:
       CLICKHOUSE_USER: "${MARKETPLACE_CH_USER:-marketplace}"
-      CLICKHOUSE_PASSWORD: "${MARKETPLACE_CH_PASSWORD:-marketplace_ch_change_me}"
+      CLICKHOUSE_PASSWORD: "${MARKETPLACE_CH_PASSWORD:?set MARKETPLACE_CH_PASSWORD in .env}"
       CLICKHOUSE_DB: marketplace
     volumes:
       - clickhouse_data:/var/lib/clickhouse
@@ -48,6 +48,12 @@ services:
     environment:
       MARKETPLACE_WEB_ROOT: "/app/web/marketplace"
       MARKETPLACE_CONFIG: "/app/configs/marketplace.json"
+      MARKETPLACE_AUTH_PASSWORD: "${MARKETPLACE_AUTH_PASSWORD:?set MARKETPLACE_AUTH_PASSWORD in .env}"
+      MARKETPLACE_POSTGRES_DSN: "host=postgres port=5432 user=${MARKETPLACE_PG_USER:-marketplace} password=${MARKETPLACE_PG_PASSWORD:?set MARKETPLACE_PG_PASSWORD in .env} dbname=marketplace sslmode=disable"
+      MARKETPLACE_CLICKHOUSE_URL: "http://clickhouse:8123"
+      MARKETPLACE_CLICKHOUSE_DB: "marketplace"
+      MARKETPLACE_CLICKHOUSE_USER: "${MARKETPLACE_CH_USER:-marketplace}"
+      MARKETPLACE_CLICKHOUSE_PASSWORD: "${MARKETPLACE_CH_PASSWORD:?set MARKETPLACE_CH_PASSWORD in .env}"
       POSTGRES_MAX_OPEN_CONNS: "512"
       POSTGRES_MAX_IDLE_CONNS: "256"
     volumes:
@@ -55,6 +61,9 @@ services:
       - marketplace_downloads:/app/downloads
     ports:
       - "${MARKETPLACE_PORT:-28083}:28083"
+    read_only: true
+    tmpfs:
+      - /tmp
     healthcheck:
       test: ["CMD", "curl", "-sf", "http://localhost:28083/api/health"]
       interval: 15s
