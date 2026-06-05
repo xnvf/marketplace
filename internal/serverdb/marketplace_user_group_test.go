@@ -229,6 +229,23 @@ func TestMarketplaceRechargeAndRedeemWriteContracts(t *testing.T) {
 	}
 }
 
+func TestMarketplaceRechargePlanValidationRejectsNegativeValues(t *testing.T) {
+	cases := []shared.MarketplaceRechargePlan{
+		{Name: "bad-amount", Amount: -1, BonusAmount: 0, CreditAmount: 1, Price: 1},
+		{Name: "bad-bonus", Amount: 1, BonusAmount: -1, CreditAmount: 1, Price: 1},
+		{Name: "bad-price", Amount: 1, BonusAmount: 0, CreditAmount: 1, Price: -0.01},
+		{Name: "bad-credit", Amount: 0, BonusAmount: 0, CreditAmount: 0, Price: 0},
+	}
+	for _, tc := range cases {
+		if err := validateMarketplaceRechargePlanValues(normalizeMarketplaceStoreRechargePlan(tc)); err == nil {
+			t.Fatalf("invalid recharge plan accepted: %#v", tc)
+		}
+	}
+	if err := validateMarketplaceRechargePlanValues(normalizeMarketplaceStoreRechargePlan(shared.MarketplaceRechargePlan{Name: "ok", Amount: 100, BonusAmount: 20, Price: 99})); err != nil {
+		t.Fatalf("valid recharge plan rejected: %v", err)
+	}
+}
+
 func TestMarketplaceWriteRowsAffectedContracts(t *testing.T) {
 	body, err := os.ReadFile("store.go")
 	if err != nil {
