@@ -1611,7 +1611,7 @@ func (s *Store) EnsureRuntimeSettings(ctx context.Context, defaults shared.Serve
 	if err != nil {
 		return shared.ServerRuntimeSettings{}, err
 	}
-	if current.RetentionDays <= 0 {
+	if current.RetentionDays <= 0 && defaults.RetentionDays > 0 {
 		current.RetentionDays = maxInt(defaults.RetentionDays, 7)
 		_ = s.setRuntimeValue(ctx, "retention_days", strconv.Itoa(current.RetentionDays))
 	}
@@ -1679,7 +1679,7 @@ func (s *Store) GetRuntimeSettings(ctx context.Context) (shared.ServerRuntimeSet
 }
 
 func (s *Store) PutRuntimeSettings(ctx context.Context, settings shared.ServerRuntimeSettings) (shared.ServerRuntimeSettings, error) {
-	settings.RetentionDays = maxInt(settings.RetentionDays, 1)
+	settings.RetentionDays = maxInt(settings.RetentionDays, 0)
 	settings.ScrapeIntervalSecs = maxInt(settings.ScrapeIntervalSecs, 5)
 	settings.PoolScrapeIntervalSecs = maxInt(settings.PoolScrapeIntervalSecs, 5)
 	settings.Profile = normalizeProfile(settings.Profile)
@@ -2000,6 +2000,9 @@ func (s *Store) LoadRecentSamples(ctx context.Context, since time.Time) ([]share
 }
 
 func (s *Store) Compact(ctx context.Context, retention time.Duration) error {
+	if retention <= 0 {
+		return nil
+	}
 	cutoff := time.Now().UTC().Add(-retention).Format("2006-01-02 15:04:05.000")
 	query := fmt.Sprintf(`ALTER TABLE %s.metric_samples DELETE WHERE collected_at < toDateTime('%s', 'UTC')`, s.chDB, cutoff[:19])
 	return s.execClickHouse(ctx, query)

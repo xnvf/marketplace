@@ -2144,7 +2144,7 @@ func marketplaceSystemOptionDefinitions() []marketplaceSystemOptionDefinition {
 		{Key: "general_setting.custom_currency_symbol", RuntimeKey: "marketplace_custom_currency_symbol", Default: "¤"},
 		{Key: "general_setting.custom_currency_exchange_rate", RuntimeKey: "marketplace_custom_currency_exchange_rate", Default: "1"},
 		{Key: "DisplayInCurrencyEnabled", RuntimeKey: "marketplace_display_in_currency_enabled", Default: "true"},
-		{Key: "LogRetentionDays", RuntimeKey: "marketplace_log_retention_days", Default: "30"},
+		{Key: "LogRetentionDays", RuntimeKey: "marketplace_log_retention_days", Default: "0"},
 		{Key: "GlobalTimeoutSeconds", RuntimeKey: "marketplace_global_timeout_seconds", Default: "120"},
 		{Key: "GlobalRetryCount", RuntimeKey: "marketplace_global_retry_count", Default: "2"},
 		{Key: "ChannelCooldownSeconds", RuntimeKey: "marketplace_channel_cooldown_seconds", Default: "300"},
@@ -2441,8 +2441,8 @@ func normalizeMarketplaceSystemSettings(settings shared.MarketplaceSystemSetting
 	if settings.ChannelCooldownSecs > 86400 {
 		settings.ChannelCooldownSecs = 86400
 	}
-	if settings.LogRetentionDays <= 0 {
-		settings.LogRetentionDays = 30
+	if settings.LogRetentionDays < 0 {
+		settings.LogRetentionDays = 0
 	}
 	settings.PriceTemplates = normalizeMarketplacePriceTemplates(settings.PriceTemplates)
 	return settings

@@ -6,18 +6,16 @@ x-marketplace-logging: &marketplace-logging
 
 services:
   postgres:
-    image: postgres:16-alpine
+    image: "${MARKETPLACE_POSTGRES_IMAGE:-ghcr.io/xnvf/marketplace-postgres:16-alpine}"
     container_name: marketplace-postgres
     restart: unless-stopped
     logging: *marketplace-logging
     environment:
       POSTGRES_USER: "${MARKETPLACE_PG_USER:-marketplace}"
-      POSTGRES_PASSWORD: "${MARKETPLACE_PG_PASSWORD:?set MARKETPLACE_PG_PASSWORD in .env}"
       POSTGRES_DB: marketplace
+      POSTGRES_HOST_AUTH_METHOD: trust
     volumes:
       - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "${MARKETPLACE_PG_PORT:-35433}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U marketplace"]
       interval: 10s
@@ -25,27 +23,22 @@ services:
       retries: 5
 
   clickhouse:
-    image: clickhouse/clickhouse-server:24-alpine
+    image: "${MARKETPLACE_CLICKHOUSE_IMAGE:-ghcr.io/xnvf/marketplace-clickhouse:24-alpine}"
     container_name: marketplace-clickhouse
     restart: unless-stopped
     logging: *marketplace-logging
     environment:
-      CLICKHOUSE_USER: "${MARKETPLACE_CH_USER:-marketplace}"
-      CLICKHOUSE_PASSWORD: "${MARKETPLACE_CH_PASSWORD:?set MARKETPLACE_CH_PASSWORD in .env}"
       CLICKHOUSE_DB: marketplace
     volumes:
       - clickhouse_data:/var/lib/clickhouse
-    ports:
-      - "${MARKETPLACE_CH_NATIVE_PORT:-39001}:9000"
-      - "${MARKETPLACE_CH_HTTP_PORT:-38124}:8123"
     healthcheck:
-      test: ["CMD-SHELL", "clickhouse-client --user=marketplace --password=$${CLICKHOUSE_PASSWORD} --query='SELECT 1'"]
+      test: ["CMD-SHELL", "clickhouse-client --query='SELECT 1'"]
       interval: 10s
       timeout: 5s
       retries: 5
 
   marketplace:
-    image: "${MARKETPLACE_IMAGE:-ghcr.io/xnvf/marketplace:1.0.0}"
+    image: "${MARKETPLACE_IMAGE:-ghcr.io/xnvf/marketplace:1.0.1}"
     container_name: marketplace-app
     restart: unless-stopped
     logging: *marketplace-logging
@@ -57,17 +50,16 @@ services:
     environment:
       MARKETPLACE_WEB_ROOT: "/app/web/marketplace"
       MARKETPLACE_CONFIG: "/app/configs/marketplace.json"
-      MARKETPLACE_RETENTION_DAYS: "${MARKETPLACE_RETENTION_DAYS:-30}"
+      MARKETPLACE_RETENTION_DAYS: "${MARKETPLACE_RETENTION_DAYS:-0}"
       MARKETPLACE_AUTH_PASSWORD: "${MARKETPLACE_AUTH_PASSWORD:?set MARKETPLACE_AUTH_PASSWORD in .env}"
-      MARKETPLACE_POSTGRES_DSN: "host=postgres port=5432 user=${MARKETPLACE_PG_USER:-marketplace} password=${MARKETPLACE_PG_PASSWORD:?set MARKETPLACE_PG_PASSWORD in .env} dbname=marketplace sslmode=disable"
+      MARKETPLACE_POSTGRES_DSN: "host=postgres port=5432 user=${MARKETPLACE_PG_USER:-marketplace} dbname=marketplace sslmode=disable"
       MARKETPLACE_CLICKHOUSE_URL: "http://clickhouse:8123"
       MARKETPLACE_CLICKHOUSE_DB: "marketplace"
-      MARKETPLACE_CLICKHOUSE_USER: "${MARKETPLACE_CH_USER:-marketplace}"
-      MARKETPLACE_CLICKHOUSE_PASSWORD: "${MARKETPLACE_CH_PASSWORD:?set MARKETPLACE_CH_PASSWORD in .env}"
+      MARKETPLACE_CLICKHOUSE_USER: "default"
+      MARKETPLACE_CLICKHOUSE_PASSWORD: ""
       POSTGRES_MAX_OPEN_CONNS: "512"
       POSTGRES_MAX_IDLE_CONNS: "256"
     volumes:
-      - ./configs/marketplace.json:/app/configs/marketplace.json:ro
       - marketplace_downloads:/app/downloads
     ports:
       - "${MARKETPLACE_PORT:-28083}:28083"

@@ -5,10 +5,10 @@
   "auth_username": "admin",
   "auth_password": "",
   "integration_token": "",
-  "retention_days": 30,
+  "retention_days": 0,
   "postgres_dsn": "",
   "clickhouse_url": "http://127.0.0.1:38124",
   "clickhouse_db": "marketplace",
-  "clickhouse_user": "marketplace",
+  "clickhouse_user": "default",
   "clickhouse_password": ""
 }

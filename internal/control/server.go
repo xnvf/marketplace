@@ -565,8 +565,10 @@ func (s *Server) scrapeAll(ctx context.Context) {
 		_ = s.store.SavePoolSnapshot(ctx, response)
 		_ = s.store.InsertSamples(ctx, response.AllSamples)
 	}
-	retention := time.Duration(maxInt(settings.RetentionDays, 1)) * 24 * time.Hour
-	_ = s.store.Compact(ctx, retention)
+	if settings.RetentionDays > 0 {
+		retention := time.Duration(settings.RetentionDays) * 24 * time.Hour
+		_ = s.store.Compact(ctx, retention)
+	}
 	s.mu.Lock()
 	s.latest = next
 	s.mu.Unlock()
@@ -1588,7 +1590,7 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 			settings.ScrapeIntervalSecs = maxInt(int(toFloat64(v)), 5)
 		}
 		if v, ok := req["retention_days"]; ok {
-			settings.RetentionDays = maxInt(int(toFloat64(v)), 1)
+			settings.RetentionDays = maxInt(int(toFloat64(v)), 0)
 		}
 		if v, ok := req["control_callback_endpoint"]; ok {
 			raw := strings.TrimSpace(fmt.Sprint(v))
@@ -5320,7 +5322,7 @@ func (s *Server) handleMarketplaceSystemSettings(w http.ResponseWriter, r *http.
 			return
 		}
 		runtimeSettings := s.currentSettings()
-		runtimeSettings.RetentionDays = settings.LogRetentionDays
+		runtimeSettings.RetentionDays = maxInt(settings.LogRetentionDays, 0)
 		if saved, err := s.store.PutRuntimeSettings(r.Context(), runtimeSettings); err == nil {
 			s.setSettings(saved)
 		}

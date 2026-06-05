@@ -54,15 +54,29 @@ func TestMarketplaceDeployConfigRequiresExplicitSecrets(t *testing.T) {
 	}
 	compose := string(composeBytes)
 	for _, token := range []string{
-		"${MARKETPLACE_PG_PASSWORD:?",
-		"${MARKETPLACE_CH_PASSWORD:?",
 		"${MARKETPLACE_AUTH_PASSWORD:?",
+		"ghcr.io/xnvf/marketplace-postgres:16-alpine",
+		"ghcr.io/xnvf/marketplace-clickhouse:24-alpine",
 		"MARKETPLACE_POSTGRES_DSN",
 		"MARKETPLACE_CLICKHOUSE_PASSWORD",
+		"POSTGRES_HOST_AUTH_METHOD: trust",
 		"read_only: true",
 	} {
 		if !strings.Contains(compose, token) {
 			t.Fatalf("compose should require explicit secret/hardening token %s", token)
+		}
+	}
+	for _, forbidden := range []string{
+		"${MARKETPLACE_PG_PASSWORD:?",
+		"${MARKETPLACE_CH_PASSWORD:?",
+		"${MARKETPLACE_PG_PORT:-",
+		"${MARKETPLACE_CH_HTTP_PORT:-",
+		"${MARKETPLACE_CH_NATIVE_PORT:-",
+		"image: postgres:",
+		"image: clickhouse/clickhouse-server:",
+	} {
+		if strings.Contains(compose, forbidden) {
+			t.Fatalf("compose should keep internal databases passwordless and unexposed, found %s", forbidden)
 		}
 	}
 }
