@@ -212,3 +212,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-21 | Channel batch check/sync ID handling | 修复: explicit channel ID batches now require every requested ID to exist instead of silently skipping missing IDs |
 | 2026-06-05 pass-22 | Post-fix security regression | 验证: `go test ./...`, `scripts/marketplace_security_audit.sh`, and `scripts/marketplace_security_smoke.sh` pass after pricing and channel batch fixes |
 | 2026-06-05 pass-23 | Marketplace scoped stats | 修复: channel health distribution and top-channel rankings are admin-only, preventing normal users from seeing global channel operation data |
+| 2026-06-05 pass-24 | Post-stats security regression | 验证: `scripts/marketplace_security_audit.sh` passes with 0 warnings after scoped stats fix |
