@@ -90,6 +90,28 @@ func TestMarketplaceUserDeleteUsesStoreErrorMappingContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceSessionCreationErrorsAreHandledContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, token := range []string{
+		"func (s *Server) mktSetSession(w http.ResponseWriter, r *http.Request, userID, username string, isAdmin bool) error",
+		"if err := s.store.CreateMarketplaceSession(r.Context(), serverdb.MarketplaceSession{",
+		"return err",
+		"if err := s.mktSetSession(w, r, u.ID, u.Username, u.IsAdmin); err != nil",
+		"writeErr(w, http.StatusInternalServerError, \"failed to create session\")",
+	} {
+		if !strings.Contains(src, token) {
+			t.Fatalf("marketplace session creation error handling contract missing %s", token)
+		}
+	}
+	if strings.Contains(src, "_ = s.store.CreateMarketplaceSession") {
+		t.Fatalf("marketplace session creation errors must not be ignored")
+	}
+}
+
 func TestMarketplaceAuditEventsRequireAdminContract(t *testing.T) {
 	body, err := os.ReadFile("server.go")
 	if err != nil {
