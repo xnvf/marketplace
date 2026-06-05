@@ -66,9 +66,9 @@ Audit checklist for every route:
 | `/api/marketplace/system-options` | Admin | GET/PUT/PATCH | option key allowlist, types, no unsafe defaults | 已审计 |
 | `/api/marketplace/system-options/` | Admin | GET/PUT/PATCH | option key path handling | 已审计 |
 | `/api/marketplace/system-settings` | Admin | GET/PUT | public/private setting separation | 待审计 |
-| `/api/marketplace/registration` | Admin | GET/PUT | invite-required logic, defaults | 待审计 |
+| `/api/marketplace/registration` | Admin | GET/PUT | invite-required logic, defaults, settings read fail-closed | 部分审计 |
 | `/api/marketplace/invites` | Admin | GET/POST | duplicate invite, max uses, expiry, create starts unused | 已审计 |
-| `/api/marketplace/invites/` | Admin | DELETE | id validation, rows affected | 待审计 |
+| `/api/marketplace/invites/` | Admin | DELETE | id validation, rows affected | 已审计 |
 | `/api/marketplace/users` | Admin | GET/POST | duplicate username, group refs, initial balance transaction | 部分审计 |
 | `/api/marketplace/users/` | Admin | PUT/DELETE plus subroutes | strict child paths, update refs, last admin guard, cleanup, rows affected | 已审计 |
 | `/api/marketplace/providers` | Admin | GET/POST | API key redaction, duplicate names | 已审计 |
@@ -90,7 +90,7 @@ Audit checklist for every route:
 | `/api/marketplace/rate-groups` | Session, admin for POST | GET/POST | normal-user visibility, non-negative ratios, default normalization | 已审计 |
 | `/api/marketplace/rate-groups/` | Admin | PUT/DELETE | default guard, assigned-user fallback, non-negative ratios | 已审计 |
 | `/api/marketplace/quotas` | Admin | GET/POST | user/model refs, non-negative limits | 已审计 |
-| `/api/marketplace/quotas/` | Admin | DELETE | rows affected, id validation | 待审计 |
+| `/api/marketplace/quotas/` | Admin | DELETE | rows affected, id validation | 已审计 |
 | `/api/marketplace/bills` | Marketplace session | GET | user/admin scope, method guard, date validation | 部分审计 |
 | `/api/marketplace/recharge/plans` | Session, admin for POST | GET/POST | public visibility, duplicate, negative/NaN/Inf money values | 部分审计 |
 | `/api/marketplace/recharge/orders` | Marketplace session | GET/POST | owner scope, pending idempotency, payment method normalization | 部分审计 |

@@ -7871,16 +7871,35 @@ func (s *Store) ListMarketplaceAbilityChannels(ctx context.Context, modelName, g
 
 func (s *Store) GetMarketplaceRegistrationSettings(ctx context.Context) (shared.MarketplaceRegistrationSettings, error) {
 	var settings shared.MarketplaceRegistrationSettings
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_register_enabled"); raw == "true" {
+	raw, err := s.GetRuntimeValue(ctx, "marketplace_register_enabled")
+	if err != nil {
+		return settings, fmt.Errorf("marketplace registration setting marketplace_register_enabled: %w", err)
+	}
+	if raw == "true" {
 		settings.RegisterEnabled = true
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_invite_required"); raw == "true" {
+	raw, err = s.GetRuntimeValue(ctx, "marketplace_invite_required")
+	if err != nil {
+		return settings, fmt.Errorf("marketplace registration setting marketplace_invite_required: %w", err)
+	}
+	if raw == "true" {
 		settings.InviteRequired = true
 	}
-	if raw, _ := s.GetRuntimeValue(ctx, "marketplace_default_balance"); raw != "" {
-		settings.DefaultBalance, _ = strconv.ParseFloat(raw, 64)
+	raw, err = s.GetRuntimeValue(ctx, "marketplace_default_balance")
+	if err != nil {
+		return settings, fmt.Errorf("marketplace registration setting marketplace_default_balance: %w", err)
 	}
-	settings.DefaultGroupID, _ = s.GetRuntimeValue(ctx, "marketplace_default_group_id")
+	if raw != "" {
+		settings.DefaultBalance, err = strconv.ParseFloat(raw, 64)
+		if err != nil {
+			err = fmt.Errorf("marketplace registration setting marketplace_default_balance: %w", err)
+			return settings, err
+		}
+	}
+	settings.DefaultGroupID, err = s.GetRuntimeValue(ctx, "marketplace_default_group_id")
+	if err != nil {
+		return settings, fmt.Errorf("marketplace registration setting marketplace_default_group_id: %w", err)
+	}
 	return settings, nil
 }
 
