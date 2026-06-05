@@ -4731,7 +4731,11 @@ func (s *Server) handleMarketplaceRegister(w http.ResponseWriter, r *http.Reques
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	settings, _ := s.store.GetMarketplaceRegistrationSettings(r.Context())
+	settings, err := s.store.GetMarketplaceRegistrationSettings(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	if err := marketplaceRegistrationAllowed(settings, p.InviteCode); err != nil {
 		writeErr(w, http.StatusForbidden, err.Error())
 		return
