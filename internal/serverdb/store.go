@@ -5114,8 +5114,27 @@ func normalizeMarketplaceStoreRechargePlan(plan shared.MarketplaceRechargePlan) 
 	return plan
 }
 
+func validateMarketplaceRechargePlanValues(plan shared.MarketplaceRechargePlan) error {
+	if plan.Amount < 0 {
+		return fmt.Errorf("充值套餐到账金额不能为负")
+	}
+	if plan.BonusAmount < 0 {
+		return fmt.Errorf("充值套餐赠送金额不能为负")
+	}
+	if plan.Price < 0 {
+		return fmt.Errorf("充值套餐售价不能为负")
+	}
+	if plan.CreditAmount <= 0 {
+		return fmt.Errorf("充值套餐到账额度必须大于 0")
+	}
+	return nil
+}
+
 func (s *Store) CreateMarketplaceRechargePlan(ctx context.Context, plan shared.MarketplaceRechargePlan) (shared.MarketplaceRechargePlan, error) {
 	plan = normalizeMarketplaceStoreRechargePlan(plan)
+	if err := validateMarketplaceRechargePlanValues(plan); err != nil {
+		return plan, err
+	}
 	if plan.ID == "" {
 		plan.ID = "mktrp-" + randomToken()[:12]
 	}
