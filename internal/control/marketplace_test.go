@@ -1088,6 +1088,8 @@ func TestMarketplaceModelVisibilityHandlersDoNotIgnoreRouteSourceErrorsContract(
 	for _, forbidden := range []string{
 		"channels, _ := s.store.ListMarketplaceChannels(r.Context())",
 		"providers, _ := s.store.ListMarketplaceProviders(r.Context())",
+		"settings, _ := s.store.GetMarketplaceSystemSettings(ctx)",
+		"channels, _ := s.store.ListMarketplaceChannels(ctx)",
 	} {
 		if strings.Contains(serverSrc, forbidden) || strings.Contains(gatewaySrc, forbidden) {
 			t.Fatalf("model visibility handlers must not ignore route source errors: %s", forbidden)

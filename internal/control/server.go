@@ -4897,8 +4897,16 @@ func (s *Server) handleMarketplaceModels(w http.ResponseWriter, r *http.Request)
 			if user, userErr := s.store.GetMarketplaceUser(r.Context(), ss.UserID); userErr == nil {
 				userGroup, _ = s.marketplaceEffectiveUserPolicy(r.Context(), user)
 			}
-			channels, _ := s.store.ListMarketplaceChannels(r.Context())
-			providers, _ := s.store.ListMarketplaceProviders(r.Context())
+			channels, err := s.store.ListMarketplaceChannels(r.Context())
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			providers, err := s.store.ListMarketplaceProviders(r.Context())
+			if err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
 			items = marketplaceUserCatalogModels(items, shared.MarketplaceKey{}, userGroup, channels, providers)
 		}
 		if items == nil {
@@ -6513,7 +6521,12 @@ func (s *Server) checkMarketplaceChannel(ctx context.Context, ch shared.Marketpl
 		result["error"] = "channel is manually disabled"
 		return result
 	}
-	settings, _ := s.store.GetMarketplaceSystemSettings(ctx)
+	settings, err := s.store.GetMarketplaceSystemSettings(ctx)
+	if err != nil {
+		result["status"] = "unreachable"
+		result["error"] = err.Error()
+		return result
+	}
 	failureThreshold := marketplaceChannelFailureThreshold(settings)
 	cooldown := marketplaceChannelCooldown(settings)
 	if strings.TrimSpace(ch.BaseURL) == "" {

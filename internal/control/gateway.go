@@ -68,8 +68,14 @@ func (s *Server) marketplaceRuntimeSnapshot(ctx context.Context) ([]shared.Marke
 	if err != nil {
 		return nil, nil, shared.MarketplaceSystemSettings{}, err
 	}
-	settings, _ := s.store.GetMarketplaceSystemSettings(ctx)
-	channels, _ := s.store.ListMarketplaceChannels(ctx)
+	settings, err := s.store.GetMarketplaceSystemSettings(ctx)
+	if err != nil {
+		return nil, nil, shared.MarketplaceSystemSettings{}, err
+	}
+	channels, err := s.store.ListMarketplaceChannels(ctx)
+	if err != nil {
+		return nil, nil, shared.MarketplaceSystemSettings{}, err
+	}
 
 	s.mktCache.mu.Lock()
 	s.mktCache.models = append([]shared.MarketplaceModel(nil), models...)
@@ -1210,8 +1216,16 @@ func (s *Server) handleMarketplaceOpenAIModels(w http.ResponseWriter, r *http.Re
 		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
 		return
 	}
-	channels, _ := s.store.ListMarketplaceChannels(r.Context())
-	providers, _ := s.store.ListMarketplaceProviders(r.Context())
+	channels, err := s.store.ListMarketplaceChannels(r.Context())
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
+		return
+	}
+	providers, err := s.store.ListMarketplaceProviders(r.Context())
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
+		return
+	}
 	visibleModels := marketplaceModelsRoutableToKey(marketplaceModelsVisibleToKey(models, key, userGroup), channels, providers, userGroup)
 	items := make([]openAIModel, 0, len(models))
 	for _, model := range visibleModels {
@@ -1270,8 +1284,16 @@ func (s *Server) handleMarketplaceOpenAIModelDetail(w http.ResponseWriter, r *ht
 		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
 		return
 	}
-	channels, _ := s.store.ListMarketplaceChannels(r.Context())
-	providers, _ := s.store.ListMarketplaceProviders(r.Context())
+	channels, err := s.store.ListMarketplaceChannels(r.Context())
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
+		return
+	}
+	providers, err := s.store.ListMarketplaceProviders(r.Context())
+	if err != nil {
+		writeOpenAIError(w, http.StatusBadGateway, err.Error(), "api_error")
+		return
+	}
 	visibleModels := marketplaceModelsRoutableToKey(marketplaceModelsVisibleToKey(models, key, userGroup), channels, providers, userGroup)
 	for _, model := range visibleModels {
 		publicName := firstNonEmpty(model.DisplayName, model.Name)

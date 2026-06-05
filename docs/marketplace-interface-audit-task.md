@@ -31,8 +31,8 @@ Audit checklist for every route:
 | `/debug/pprof/profile` | Debug | GET | production exposure, CPU load | 已移除 |
 | `/debug/pprof/symbol` | Debug | GET/POST | production exposure | 已移除 |
 | `/debug/pprof/trace` | Debug | GET | production exposure, CPU/load | 已移除 |
-| `/v1/models` | Marketplace API key | GET/OPTIONS | key auth, user/model group visibility, mapping aliases | 待审计 |
-| `/v1/models/` | Marketplace API key | GET/OPTIONS | model detail visibility, mapping aliases | 待审计 |
+| `/v1/models` | Marketplace API key | GET/OPTIONS | key auth, user/model group visibility, mapping aliases | 已审计 |
+| `/v1/models/` | Marketplace API key | GET/OPTIONS | model detail visibility, mapping aliases | 已审计 |
 | `/v1/chat/completions` | Marketplace API key | POST/OPTIONS | routing, quota, billing, streaming settlement | 待审计 |
 | `/v1/completions` | Marketplace API key | POST/OPTIONS | routing, quota, billing, legacy payloads | 待审计 |
 | `/v1/embeddings` | Marketplace API key | POST/OPTIONS | modality, token estimate, billing | 待审计 |
@@ -49,7 +49,7 @@ Audit checklist for every route:
 | `/api/marketplace/auth/profile` | Marketplace session | GET/PUT | user-only fields, settings validation | 待审计 |
 | `/api/marketplace/auth/password` | Marketplace session | PUT | password validation, session continuity | 待审计 |
 | `/api/marketplace/public-settings` | Public | GET | no admin-only setting leak | 待审计 |
-| `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation | 待审计 |
+| `/api/marketplace/models` | Session, admin for POST | GET/POST | user visibility, duplicate models, modality validation | 已审计 |
 | `/api/marketplace/models/` | Session, admin writes | DELETE | user cannot delete, cleanup refs | 待审计 |
 | `/api/marketplace/models/export` | Admin | GET/POST | export no secrets/internal-only data | 待审计 |
 | `/api/marketplace/models/import` | Admin | POST | duplicate/race, malformed import | 待审计 |
@@ -83,7 +83,7 @@ Audit checklist for every route:
 | `/api/marketplace/channels/batch` | Admin | POST | all IDs affected, enabled-only patch | 待审计 |
 | `/api/marketplace/channels/batch-check` | Admin | POST | upstream load, timeout, health state | 待审计 |
 | `/api/marketplace/channels/sync-models` | Admin | POST | fetched models, mapping a->a, cleanup | 待审计 |
-| `/api/marketplace/channels/check` | Admin | POST | secret use, no leak, timeout | 待审计 |
+| `/api/marketplace/channels/check` | Admin | POST | secret use, no leak, timeout | 已审计 |
 | `/api/marketplace/channels/fetch-models` | Admin | POST | private upstream guard, no persistence unless requested | 待审计 |
 | `/api/marketplace/user-groups` | Session, admin for POST | GET/POST | normal-user visibility, group validation | 待审计 |
 | `/api/marketplace/user-groups/` | Admin | PUT/DELETE | default guard, assigned-user cleanup | 待审计 |
@@ -193,3 +193,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-2 | Money surface recharge callback/redeem/recharge plan values | 修复: reject negative recharge plan amounts and non-positive credit |
 | 2026-06-05 pass-3 | Integration CQYD publish | 修复: validate gateway URL before storing provider/channel upstream |
 | 2026-06-05 pass-4 | System options registration sync | 修复: handle registration settings read failures before writing mirrored settings |
+| 2026-06-05 pass-5 | Model visibility and route-source reads | 修复: return errors when channel/provider/settings reads fail instead of computing with empty sources |
