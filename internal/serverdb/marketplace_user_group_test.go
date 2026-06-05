@@ -446,6 +446,21 @@ func TestMarketplaceRedeemCodeCannotBeReusedBySameUserContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceCodeCreateStartsUnused(t *testing.T) {
+	invite := normalizeMarketplaceStoreInviteCode(shared.MarketplaceInviteCode{Code: "INV", MaxUses: 5, UsedCount: -10, Enabled: true})
+	if invite.UsedCount != 0 {
+		t.Fatalf("new invite should start unused, got %#v", invite)
+	}
+	redeem := normalizeMarketplaceStoreRedeemCode(shared.MarketplaceRedeemCode{Code: "PROMO", CreditAmount: 10, MaxUses: 5, UsedCount: -10, Enabled: true})
+	if redeem.UsedCount != 0 {
+		t.Fatalf("new redeem code should start unused, got %#v", redeem)
+	}
+	redeem = normalizeMarketplaceStoreRedeemCode(shared.MarketplaceRedeemCode{Code: "PROMO", CreditAmount: 10, MaxUses: 5, UsedCount: 3, Enabled: true})
+	if redeem.UsedCount != 0 {
+		t.Fatalf("client-supplied used count should not be persisted on create, got %#v", redeem)
+	}
+}
+
 func TestMarketplaceRechargeConfirmationIsIdempotentContract(t *testing.T) {
 	body, err := os.ReadFile("store.go")
 	if err != nil {
