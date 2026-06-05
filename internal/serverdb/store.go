@@ -5236,6 +5236,23 @@ func validateMarketplaceRechargePlanValues(plan shared.MarketplaceRechargePlan) 
 	return nil
 }
 
+func normalizeMarketplaceRechargePaymentMethod(raw string) (string, error) {
+	method := strings.ToLower(strings.TrimSpace(raw))
+	if method == "" {
+		return "manual", nil
+	}
+	if len(method) > 32 {
+		return "", fmt.Errorf("支付方式长度不能超过 32")
+	}
+	for _, ch := range method {
+		if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
+			continue
+		}
+		return "", fmt.Errorf("支付方式只能包含小写字母、数字、下划线或连字符")
+	}
+	return method, nil
+}
+
 func (s *Store) CreateMarketplaceRechargePlan(ctx context.Context, plan shared.MarketplaceRechargePlan) (shared.MarketplaceRechargePlan, error) {
 	plan = normalizeMarketplaceStoreRechargePlan(plan)
 	if err := validateMarketplaceRechargePlanValues(plan); err != nil {
@@ -5296,7 +5313,10 @@ func (s *Store) GetMarketplaceRechargePlan(ctx context.Context, id string) (shar
 func (s *Store) CreateMarketplaceRechargeOrder(ctx context.Context, userID, planID, paymentMethod string) (shared.MarketplaceRechargeOrder, error) {
 	userID = strings.TrimSpace(userID)
 	planID = strings.TrimSpace(planID)
-	paymentMethod = strings.TrimSpace(paymentMethod)
+	paymentMethod, err := normalizeMarketplaceRechargePaymentMethod(paymentMethod)
+	if err != nil {
+		return shared.MarketplaceRechargeOrder{}, err
+	}
 	plan, err := s.GetMarketplaceRechargePlan(ctx, planID)
 	if err != nil {
 		return shared.MarketplaceRechargeOrder{}, err
