@@ -62,6 +62,27 @@ func TestMarketplaceCQYDPublishValidatesGatewayURLContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceProviderWritesValidateBaseURLContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	for _, name := range []string{"handleMarketplaceProviders", "handleMarketplaceProviderByID"} {
+		start := strings.Index(src, "func (s *Server) "+name+"(")
+		if start < 0 {
+			t.Fatalf("%s missing", name)
+		}
+		fn := src[start:]
+		if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+			fn = fn[:next+1]
+		}
+		if !strings.Contains(fn, "validateMarketplaceUpstreamBaseURL(") {
+			t.Fatalf("%s must validate provider base_url before writing", name)
+		}
+	}
+}
+
 func sharedMarketplaceChannelForSecurityTest(baseURL string) shared.MarketplaceChannel {
 	return shared.MarketplaceChannel{Name: "bad", ProviderType: "openai", BaseURL: baseURL}
 }

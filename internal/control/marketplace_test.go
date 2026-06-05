@@ -1107,6 +1107,32 @@ func TestMarketplaceModelVisibilityHandlersDoNotIgnoreRouteSourceErrorsContract(
 	}
 }
 
+func TestMarketplaceProviderUpdatePreservesStoredSecretContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Server) handleMarketplaceProviderByID(")
+	if start < 0 {
+		t.Fatalf("handleMarketplaceProviderByID missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	for _, token := range []string{
+		"var raw map[string]json.RawMessage",
+		"existing, err := s.store.GetMarketplaceProvider(r.Context(), id)",
+		`if _, ok := raw["api_key"]; !ok || strings.TrimSpace(p.APIKey) == ""`,
+		"p.APIKey = existing.APIKey",
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("provider update secret preservation missing %s", token)
+		}
+	}
+}
+
 func TestMarketplaceRechargeCommercialContracts(t *testing.T) {
 	plan := normalizeMarketplaceRechargePlan(shared.MarketplaceRechargePlan{Name: " Pro ", Amount: 100, BonusAmount: 20, Price: 99, Enabled: true})
 	if plan.Name != "Pro" || plan.CreditAmount != 120 || plan.Status != "enabled" {
