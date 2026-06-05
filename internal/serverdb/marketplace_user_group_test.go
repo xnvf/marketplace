@@ -302,6 +302,16 @@ func TestMarketplaceStringListJSONFromPayloadRejectsNonArrayJSON(t *testing.T) {
 	}
 }
 
+func TestMarketplaceModelNameJSONArrayEscapesModelName(t *testing.T) {
+	got, err := marketplaceModelNameJSONArray(`bad"model`)
+	if err != nil {
+		t.Fatalf("model json array: %v", err)
+	}
+	if got != `["bad\"model"]` {
+		t.Fatalf("model JSON array was not escaped: %s", got)
+	}
+}
+
 func TestMarketplaceRechargeAndRedeemWriteContracts(t *testing.T) {
 	body, err := os.ReadFile("store.go")
 	if err != nil {
