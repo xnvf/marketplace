@@ -6961,6 +6961,10 @@ func (s *Server) handleMarketplaceQuotaByID(w http.ResponseWriter, r *http.Reque
 
 // Bills (user sees own, admin sees all)
 func (s *Server) handleMarketplaceBills(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, http.StatusMethodNotAllowed, "GET only")
+		return
+	}
 	ses := r.Context().Value(mktSessionKey).(marketplaceSession)
 	userID := strings.TrimSpace(r.URL.Query().Get("user_id"))
 	if !ses.IsAdmin {

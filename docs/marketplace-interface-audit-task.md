@@ -58,8 +58,8 @@ Audit checklist for every route:
 | `/api/marketplace/models/update` | Admin | POST | update identity, duplicate prevention, commercial values | 部分审计 |
 | `/api/marketplace/keys` | Marketplace session | GET/POST | owner scoping, one-time secret, atomic create, allowlist JSON shape | 已审计 |
 | `/api/marketplace/keys/` | Marketplace session/admin | GET/PUT/DELETE | owner scoping, reveal, rate-window cleanup, allowlist JSON shape | 已审计 |
-| `/api/marketplace/usage` | Marketplace session | GET | user/admin filtering, no cross-user leak | 待审计 |
-| `/api/marketplace/request-logs` | Marketplace session | GET | user/admin filtering, request detail redaction | 待审计 |
+| `/api/marketplace/usage` | Marketplace session | GET | user/admin filtering, no cross-user leak | 已审计 |
+| `/api/marketplace/request-logs` | Marketplace session | GET | user/admin filtering, request detail redaction | 已审计 |
 | `/api/marketplace/audit-events` | Admin | GET | admin-only, detail redaction | 待审计 |
 | `/api/marketplace/risk-settings` | Admin | GET/PUT | attack thresholds, invalid values | 待审计 |
 | `/api/marketplace/risk/ip-bans` | Admin | GET/DELETE | ban list cleanup, validation | 待审计 |
@@ -91,7 +91,7 @@ Audit checklist for every route:
 | `/api/marketplace/rate-groups/` | Admin | PUT/DELETE | default guard, assigned-user fallback | 待审计 |
 | `/api/marketplace/quotas` | Admin | GET/POST | user/model refs, non-negative limits | 待审计 |
 | `/api/marketplace/quotas/` | Admin | DELETE | rows affected, id validation | 待审计 |
-| `/api/marketplace/bills` | Marketplace session | GET | user/admin scope, date validation | 待审计 |
+| `/api/marketplace/bills` | Marketplace session | GET | user/admin scope, method guard, date validation | 部分审计 |
 | `/api/marketplace/recharge/plans` | Session, admin for POST | GET/POST | public visibility, plan validation, duplicate | 待审计 |
 | `/api/marketplace/recharge/orders` | Marketplace session | GET/POST | owner scope, pending idempotency | 待审计 |
 | `/api/marketplace/recharge/orders/` | Marketplace session/admin | POST confirm | owner/admin scope, idempotent payment | 待审计 |
@@ -198,3 +198,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-7 | Model asset writes and import/batch update | 修复: reject negative or non-finite pricing/cost values across model create/import/update/batch and CQYD publish upsert path |
 | 2026-06-05 pass-8 | Auth profile settings | 修复: return 500 on profile settings read failure instead of silently returning empty settings |
 | 2026-06-05 pass-9 | Marketplace key create/update | 修复: validate model/IP allowlist raw JSON as string arrays and normalize before storing |
+| 2026-06-05 pass-10 | Usage/request logs and bills scope | 修复: enforce GET-only on bills; verified normal user log/usage queries force session user scope |
