@@ -69,8 +69,8 @@ Audit checklist for every route:
 | `/api/marketplace/registration` | Admin | GET/PUT | invite-required logic, defaults | 待审计 |
 | `/api/marketplace/invites` | Admin | GET/POST | duplicate invite, max uses, expiry, create starts unused | 已审计 |
 | `/api/marketplace/invites/` | Admin | DELETE | id validation, rows affected | 待审计 |
-| `/api/marketplace/users` | Admin | GET/POST | duplicate username, group refs, initial balance transaction | 待审计 |
-| `/api/marketplace/users/` | Admin | PUT/DELETE plus subroutes | update refs, last admin guard, cleanup | 待审计 |
+| `/api/marketplace/users` | Admin | GET/POST | duplicate username, group refs, initial balance transaction | 部分审计 |
+| `/api/marketplace/users/` | Admin | PUT/DELETE plus subroutes | update refs, last admin guard, cleanup, rows affected | 已审计 |
 | `/api/marketplace/providers` | Admin | GET/POST | API key redaction, duplicate names | 已审计 |
 | `/api/marketplace/providers/` | Admin | PUT/DELETE | secret preservation, model/channel cleanup | 已审计 |
 | `/api/marketplace/stats` | Marketplace session | GET | user/admin data split, chart data correctness | 待审计 |
@@ -200,3 +200,4 @@ Audit checklist for every route:
 | 2026-06-05 pass-9 | Marketplace key create/update | 修复: validate model/IP allowlist raw JSON as string arrays and normalize before storing |
 | 2026-06-05 pass-10 | Usage/request logs and bills scope | 修复: enforce GET-only on bills; verified normal user log/usage queries force session user scope |
 | 2026-06-05 pass-11 | Invite/redeem code creation | 修复: ignore client-supplied used_count so new invite/redeem codes always start unused |
+| 2026-06-05 pass-12 | User update/delete writes | 修复: require rows affected for admin user update/delete so missing users do not return false success |

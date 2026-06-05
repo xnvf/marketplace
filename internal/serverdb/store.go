@@ -4853,7 +4853,11 @@ func (s *Store) DeleteMarketplaceUser(ctx context.Context, id string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_keys WHERE user_id=$1`, id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_users WHERE id=$1`, id); err != nil {
+	res, err := tx.ExecContext(ctx, `DELETE FROM marketplace_users WHERE id=$1`, id)
+	if err != nil {
+		return err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -4875,9 +4879,12 @@ func (s *Store) UpdateMarketplaceUser(ctx context.Context, u shared.MarketplaceU
 	if err := validateMarketplaceUserGroupRefsTx(ctx, tx, u.GroupID, u.RateGroupID, u.ModelGroupIDs); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE marketplace_users SET display_name=$2, is_admin=$3, disabled=$4, group_id=$5, rate_group_id=$6, model_group_ids_json=$7 WHERE id=$1`,
+	res, err := tx.ExecContext(ctx, `UPDATE marketplace_users SET display_name=$2, is_admin=$3, disabled=$4, group_id=$5, rate_group_id=$6, model_group_ids_json=$7 WHERE id=$1`,
 		u.ID, u.DisplayName, u.IsAdmin, u.Disabled, u.GroupID, u.RateGroupID, modelGroupJSON)
 	if err != nil {
+		return err
+	}
+	if err := ensureMarketplaceRowsAffected(res); err != nil {
 		return err
 	}
 	return tx.Commit()
