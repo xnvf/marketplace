@@ -5967,6 +5967,7 @@ func syncMarketplaceAbilitiesTx(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM marketplace_abilities`); err != nil {
 		return err
 	}
+	// #nosec G202 -- marketplaceModelColumns returns a fixed internal column list; no user input is concatenated.
 	rows, err := tx.QueryContext(ctx, `SELECT `+marketplaceModelColumns("m")+`,c.id,c.provider_type,c.priority,c.weight,c.enabled,c.models_json,c.model_mapping_json FROM marketplace_models m JOIN marketplace_channels c ON c.enabled=true WHERE m.enabled=true`)
 	if err != nil {
 		return err
@@ -6161,6 +6162,7 @@ func resolveMarketplaceStoreModelMappingChain(model string, mapping map[string]s
 }
 
 func (s *Store) ListMarketplaceModels(ctx context.Context) ([]shared.MarketplaceModel, error) {
+	// #nosec G202 -- marketplaceModelColumns returns a fixed internal column list; no user input is concatenated.
 	rows, err := s.pg.QueryContext(ctx, `SELECT `+marketplaceModelColumns("m")+`,COALESCE(p.name,''),COALESCE(rg.name,''),COALESCE(rg.input_ratio,1.0),COALESCE(rg.output_ratio,1.0),COALESCE(rg.cache_ratio,0.5) FROM marketplace_models m LEFT JOIN marketplace_providers p ON m.provider_id=p.id LEFT JOIN marketplace_rate_groups rg ON m.rate_group_id=rg.id ORDER BY m.enabled DESC,m.display_name,m.name`)
 	if err != nil {
 		return nil, err
@@ -6194,6 +6196,7 @@ func (s *Store) CreateMarketplaceModel(ctx context.Context, m shared.Marketplace
 	if err := ensureMarketplaceModelNameAvailable(ctx, tx, m.Name, m.ID); err != nil {
 		return m, err
 	}
+	// #nosec G202 -- insert columns/placeholders are fixed internal helper strings; values are parameterized.
 	_, err = tx.ExecContext(ctx, `INSERT INTO marketplace_models (`+marketplaceModelInsertColumns()+`) VALUES (`+marketplaceModelInsertValues()+`)`, marketplaceModelExecArgs(m)...)
 	if err != nil {
 		return m, err
@@ -6242,6 +6245,7 @@ func (s *Store) UpsertMarketplaceModels(ctx context.Context, models []shared.Mar
 		var existingID string
 		err := tx.QueryRowContext(ctx, `SELECT id FROM marketplace_models WHERE name=$1 ORDER BY created_at ASC LIMIT 1`, m.Name).Scan(&existingID)
 		if err == sql.ErrNoRows {
+			// #nosec G202 -- insert columns/placeholders are fixed internal helper strings; values are parameterized.
 			_, err = tx.ExecContext(ctx, `INSERT INTO marketplace_models (`+marketplaceModelInsertColumns()+`) VALUES (`+marketplaceModelInsertValues()+`)`, marketplaceModelExecArgs(m)...)
 		} else if err == nil {
 			existing := shared.MarketplaceModel{}
@@ -6387,6 +6391,7 @@ func (s *Store) CreateMissingMarketplaceModels(ctx context.Context, models []sha
 		if err := validateMarketplaceModelCommercialValues(m); err != nil {
 			return out, err
 		}
+		// #nosec G202 -- insert columns/placeholders are fixed internal helper strings; values are parameterized.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO marketplace_models (`+marketplaceModelInsertColumns()+`) VALUES (`+marketplaceModelInsertValues()+`)`, marketplaceModelExecArgs(m)...); err != nil {
 			return out, err
 		}
@@ -6461,8 +6466,10 @@ func (s *Store) ListMarketplaceKeys(ctx context.Context, userID string) ([]share
 	var rows *sql.Rows
 	var err error
 	if userID != "" {
+		// #nosec G202 -- cols is marketplaceKeyColumns(), a fixed internal column list; userID is parameterized.
 		rows, err = s.pg.QueryContext(ctx, `SELECT `+cols+` FROM marketplace_keys WHERE user_id=$1 ORDER BY created_at DESC`, userID)
 	} else {
+		// #nosec G202 -- cols is marketplaceKeyColumns(), a fixed internal column list; no user input is concatenated.
 		rows, err = s.pg.QueryContext(ctx, `SELECT `+cols+` FROM marketplace_keys ORDER BY created_at DESC`)
 	}
 	if err != nil {
@@ -6697,6 +6704,7 @@ func (s *Store) ListMarketplaceRequestLogs(ctx context.Context, filter shared.Ma
 		conds = append(conds, fmt.Sprintf("l.created_at <= $%d", len(args)))
 	}
 	args = append(args, limit, offset)
+	// #nosec G202 -- conds is assembled only from fixed predicate strings; all request values are parameterized in args.
 	q := `SELECT l.id,l.request_id,COALESCE(l.upstream_request_id,''),l.user_id,COALESCE(u.username,''),l.key_id,l.model,l.channel_id,l.provider_id,COALESCE(l.provider_name,''),COALESCE(l.channel_name,''),COALESCE(l.user_group_id,''),COALESCE(l.user_group_name,''),COALESCE(l.client_ip,''),COALESCE(l.stream,FALSE),COALESCE(l.retry_count,0),COALESCE(l.phase,'final'),COALESCE(l.attempt_index,0),COALESCE(l.route_reason,''),COALESCE(l.upstream_status_code,0),COALESCE(l.api_key_index,-1),COALESCE(l.precharge_status,''),COALESCE(l.settlement_status,''),l.status_code,l.elapsed_ms,COALESCE(l.first_token_ms,0),COALESCE(l.request_path,''),COALESCE(l.reasoning_effort,''),COALESCE(l.billing_detail_json,'{}'),COALESCE(l.error_type,''),l.error_message,l.created_at FROM marketplace_request_logs l LEFT JOIN marketplace_users u ON l.user_id=u.id WHERE ` + strings.Join(conds, " AND ") + fmt.Sprintf(` ORDER BY l.created_at DESC LIMIT $%d OFFSET $%d`, len(args)-1, len(args))
 	rows, err := s.pg.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -7344,6 +7352,7 @@ func scanMarketplaceChannel(row interface{ Scan(dest ...any) error }, c *shared.
 }
 
 func (s *Store) ListMarketplaceChannels(ctx context.Context) ([]shared.MarketplaceChannel, error) {
+	// #nosec G202 -- marketplaceChannelColumns returns a fixed internal column list; no user input is concatenated.
 	rows, err := s.pg.QueryContext(ctx, `SELECT `+marketplaceChannelColumns(true)+` FROM marketplace_channels ORDER BY priority DESC, weight DESC`)
 	if err != nil {
 		return nil, err
@@ -7645,6 +7654,7 @@ func (s *Store) DeleteMarketplaceChannel(ctx context.Context, id string) error {
 }
 
 func listMarketplaceModelsForCleanupTx(ctx context.Context, tx *sql.Tx) ([]shared.MarketplaceModel, error) {
+	// #nosec G202 -- marketplaceModelColumns returns a fixed internal column list; no user input is concatenated.
 	rows, err := tx.QueryContext(ctx, `SELECT `+marketplaceModelColumns("")+` FROM marketplace_models`)
 	if err != nil {
 		return nil, err
@@ -7663,6 +7673,7 @@ func listMarketplaceModelsForCleanupTx(ctx context.Context, tx *sql.Tx) ([]share
 
 func listMarketplaceChannelsForCleanupTx(ctx context.Context, tx *sql.Tx, excludeID string) ([]shared.MarketplaceChannel, error) {
 	excludeID = strings.TrimSpace(excludeID)
+	// #nosec G202 -- marketplaceChannelColumns returns a fixed internal column list; filters use parameters below.
 	query := `SELECT ` + marketplaceChannelColumns(false) + ` FROM marketplace_channels`
 	args := []any{}
 	if excludeID != "" {
@@ -7784,6 +7795,7 @@ func (s *Store) GetEnabledChannels(ctx context.Context, modelName string) ([]sha
 	if err != nil {
 		return nil, err
 	}
+	// #nosec G202 -- marketplaceChannelColumns returns a fixed internal column list; model JSON is parameterized.
 	rows, err := s.pg.QueryContext(ctx, `SELECT `+marketplaceChannelColumns(true)+` FROM marketplace_channels WHERE enabled=true AND models_json::jsonb @> $1::jsonb ORDER BY priority DESC, weight DESC`,
 		modelsJSON)
 	if err != nil {
@@ -7807,6 +7819,7 @@ func (s *Store) ListMarketplaceAbilityChannels(ctx context.Context, modelName, g
 		return nil, nil
 	}
 	groupID = strings.TrimSpace(groupID)
+	// #nosec G202 -- marketplaceChannelColumns returns a fixed internal column list; model/group values are parameterized.
 	rows, err := s.pg.QueryContext(ctx, `SELECT `+marketplaceChannelColumns(true)+` FROM marketplace_abilities a JOIN marketplace_channels c ON c.id=a.channel_id WHERE a.enabled=true AND c.enabled=true AND a.model_name=$1 AND (a.group_id=$2 OR a.group_id='') ORDER BY CASE WHEN a.group_id=$2 THEN 0 ELSE 1 END,a.priority DESC,a.weight DESC`, modelName, groupID)
 	if err != nil {
 		return nil, err
@@ -8724,6 +8737,7 @@ func (s *Store) ReserveMarketplaceQuota(ctx context.Context, userID, modelName s
 	if !exists {
 		return true, nil
 	}
+	// #nosec G202 -- marketplaceQuotaDeductConditionSQL returns a fixed predicate; quota values are parameterized.
 	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_quotas SET token_used=token_used+$1 WHERE user_id=$2 AND model_id=$3 AND `+marketplaceQuotaDeductConditionSQL(), tokens, userID, modelID)
 	if err != nil {
 		return false, err
@@ -8744,6 +8758,7 @@ func (s *Store) ReleaseMarketplaceQuotaReservation(ctx context.Context, userID, 
 		}
 		return err
 	}
+	// #nosec G202 -- marketplaceQuotaReleaseExpressionSQL returns a fixed SET expression; quota values are parameterized.
 	_, err = s.pg.ExecContext(ctx, `UPDATE marketplace_quotas SET `+marketplaceQuotaReleaseExpressionSQL()+` WHERE user_id=$2 AND model_id=$3`, tokens, userID, modelID)
 	return err
 }
@@ -8815,6 +8830,7 @@ func (s *Store) ListMarketplaceBillsPaged(ctx context.Context, userID string, ye
 		q += " WHERE " + strings.Join(conds, " AND ")
 	}
 	args = append(args, limit, offset)
+	// #nosec G202 -- placeholder indexes are generated from local args length; request values are parameterized.
 	q += fmt.Sprintf(" ORDER BY b.year DESC, b.month DESC LIMIT $%d OFFSET $%d", len(args)-1, len(args))
 	rows, err := s.pg.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -9010,6 +9026,7 @@ func (s *Store) BulkUpdateMarketplaceModels(ctx context.Context, ids []string, p
 		return nil
 	}
 	sets = append(sets, "updated_at=NOW()")
+	// #nosec G202 -- sets is built only from fixed column assignments in this function; values are parameterized.
 	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_models SET `+strings.Join(sets, ",")+` WHERE id=ANY($1)`, args...)
 	if err != nil {
 		return err
