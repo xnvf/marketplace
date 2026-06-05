@@ -33,6 +33,8 @@ import (
 	"marketplace/internal/shared"
 	"marketplace/internal/tlsutil"
 	"marketplace/internal/webauth"
+
+	"golang.org/x/crypto/bcrypt"
 )
 
 type Server struct {
@@ -4484,8 +4486,19 @@ func describeNodeStatus(state shared.PoolNodeState) string {
 }
 
 func verifyPassword(password, hash string) bool {
+	hash = strings.TrimSpace(hash)
+	if hash == "" {
+		return false
+	}
+	if strings.HasPrefix(hash, "$2a$") || strings.HasPrefix(hash, "$2b$") || strings.HasPrefix(hash, "$2y$") {
+		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+	}
+	return legacyMarketplaceSHA256PasswordHash(password) == hash
+}
+
+func legacyMarketplaceSHA256PasswordHash(password string) string {
 	s := sha256.Sum256([]byte(password))
-	return fmt.Sprintf("%x", s[:]) == hash
+	return fmt.Sprintf("%x", s[:])
 }
 
 func containsStr(s []string, target string) bool {

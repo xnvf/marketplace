@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"golang.org/x/crypto/bcrypt"
 
 	"marketplace/internal/ai"
 	"marketplace/internal/shared"
@@ -4414,15 +4415,27 @@ func (s *Store) ListOperationLogs(ctx context.Context, limit, offset int, module
 // --- helpers ---
 
 func hashPassword(password string) (string, error) {
-	// SHA-256 placeholder for Stage 5.1a.
-	// Will be replaced with bcrypt when auth integration is completed.
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return string(hash), nil
+}
+
+func legacyMarketplaceSHA256PasswordHash(password string) string {
 	s := sha256.Sum256([]byte(password))
-	return fmt.Sprintf("%x", s[:]), nil
+	return fmt.Sprintf("%x", s[:])
 }
 
 func verifyPassword(password, hash string) bool {
-	s := sha256.Sum256([]byte(password))
-	return fmt.Sprintf("%x", s[:]) == hash
+	hash = strings.TrimSpace(hash)
+	if hash == "" {
+		return false
+	}
+	if strings.HasPrefix(hash, "$2a$") || strings.HasPrefix(hash, "$2b$") || strings.HasPrefix(hash, "$2y$") {
+		return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
+	}
+	return legacyMarketplaceSHA256PasswordHash(password) == hash
 }
 
 func (s *Store) execClickHouse(ctx context.Context, query string) error {
@@ -4696,10 +4709,13 @@ func (s *Store) CreateMarketplaceUser(ctx context.Context, username, password, d
 	if u.Username == "" {
 		return shared.MarketplaceUser{}, fmt.Errorf("username required")
 	}
-	h, _ := hashPassword(password)
+	h, err := hashPassword(password)
+	if err != nil {
+		return shared.MarketplaceUser{}, err
+	}
 	u.PasswordHash = h
 	modelGroupJSON := marketplaceUserModelGroupIDsJSON(u.ModelGroupIDs)
-	_, err := s.pg.ExecContext(ctx, `INSERT INTO marketplace_users (id,username,password_hash,display_name,is_admin,disabled,group_id,rate_group_id,model_group_ids_json,balance,total_recharged,total_spent,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+	_, err = s.pg.ExecContext(ctx, `INSERT INTO marketplace_users (id,username,password_hash,display_name,is_admin,disabled,group_id,rate_group_id,model_group_ids_json,balance,total_recharged,total_spent,created_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		u.ID, u.Username, u.PasswordHash, u.DisplayName, u.IsAdmin, u.Disabled, u.GroupID, u.RateGroupID, modelGroupJSON, u.Balance, u.TotalRecharged, u.TotalSpent, u.CreatedAt)
 	if err != nil {
 		return shared.MarketplaceUser{}, fmt.Errorf("create user: %w", err)
@@ -4843,7 +4859,10 @@ func (s *Store) EnsureMarketplaceAdmin(ctx context.Context, username, password s
 		}
 		return nil
 	}
-	h, _ := hashPassword(password)
+	h, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
 	_, err = s.pg.ExecContext(ctx, `
 		INSERT INTO marketplace_users (id,username,password_hash,display_name,is_admin,disabled,group_id,rate_group_id,model_group_ids_json,balance,total_recharged,total_spent,created_at)
 		VALUES ($1,$2,$3,$2,TRUE,FALSE,'','','[]',0,0,0,NOW())
@@ -5165,7 +5184,10 @@ func (s *Store) ChangeMarketplacePassword(ctx context.Context, userID, oldPwd, n
 	if !verifyPassword(oldPwd, hash) {
 		return fmt.Errorf("old password incorrect")
 	}
-	newHash, _ := hashPassword(newPwd)
+	newHash, err := hashPassword(newPwd)
+	if err != nil {
+		return err
+	}
 	res, err := s.pg.ExecContext(ctx, `UPDATE marketplace_users SET password_hash=$1 WHERE id=$2 AND disabled=false`, newHash, userID)
 	if err != nil {
 		return err
