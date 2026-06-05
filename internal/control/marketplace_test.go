@@ -168,6 +168,30 @@ func TestMarketplaceProfileHandlesSettingsReadErrorsContract(t *testing.T) {
 	}
 }
 
+func TestMarketplaceBillsRequiresGETContract(t *testing.T) {
+	body, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(body)
+	start := strings.Index(src, "func (s *Server) handleMarketplaceBills(")
+	if start < 0 {
+		t.Fatalf("handleMarketplaceBills missing")
+	}
+	fn := src[start:]
+	if next := strings.Index(fn[1:], "\nfunc "); next >= 0 {
+		fn = fn[:next+1]
+	}
+	for _, token := range []string{
+		"if r.Method != http.MethodGet",
+		"writeErr(w, http.StatusMethodNotAllowed, \"GET only\")",
+	} {
+		if !strings.Contains(fn, token) {
+			t.Fatalf("bills method contract missing %s", token)
+		}
+	}
+}
+
 func TestMarketplaceInterfaceAuditTaskListsEveryRegisteredRoute(t *testing.T) {
 	body, err := os.ReadFile("server.go")
 	if err != nil {
