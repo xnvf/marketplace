@@ -1,8 +1,15 @@
+x-marketplace-logging: &marketplace-logging
+  driver: json-file
+  options:
+    max-size: "${MARKETPLACE_DOCKER_LOG_MAX_SIZE:-100m}"
+    max-file: "${MARKETPLACE_DOCKER_LOG_MAX_FILE:-5}"
+
 services:
   postgres:
     image: postgres:16-alpine
     container_name: marketplace-postgres
     restart: unless-stopped
+    logging: *marketplace-logging
     environment:
       POSTGRES_USER: "${MARKETPLACE_PG_USER:-marketplace}"
       POSTGRES_PASSWORD: "${MARKETPLACE_PG_PASSWORD:?set MARKETPLACE_PG_PASSWORD in .env}"
@@ -21,6 +28,7 @@ services:
     image: clickhouse/clickhouse-server:24-alpine
     container_name: marketplace-clickhouse
     restart: unless-stopped
+    logging: *marketplace-logging
     environment:
       CLICKHOUSE_USER: "${MARKETPLACE_CH_USER:-marketplace}"
       CLICKHOUSE_PASSWORD: "${MARKETPLACE_CH_PASSWORD:?set MARKETPLACE_CH_PASSWORD in .env}"
@@ -40,6 +48,7 @@ services:
     image: marketplace:1.0.0
     container_name: marketplace-app
     restart: unless-stopped
+    logging: *marketplace-logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -48,6 +57,7 @@ services:
     environment:
       MARKETPLACE_WEB_ROOT: "/app/web/marketplace"
       MARKETPLACE_CONFIG: "/app/configs/marketplace.json"
+      MARKETPLACE_RETENTION_DAYS: "${MARKETPLACE_RETENTION_DAYS:-30}"
       MARKETPLACE_AUTH_PASSWORD: "${MARKETPLACE_AUTH_PASSWORD:?set MARKETPLACE_AUTH_PASSWORD in .env}"
       MARKETPLACE_POSTGRES_DSN: "host=postgres port=5432 user=${MARKETPLACE_PG_USER:-marketplace} password=${MARKETPLACE_PG_PASSWORD:?set MARKETPLACE_PG_PASSWORD in .env} dbname=marketplace sslmode=disable"
       MARKETPLACE_CLICKHOUSE_URL: "http://clickhouse:8123"
@@ -68,7 +78,7 @@ services:
       test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:28083/api/health >/dev/null || exit 1"]
       interval: 15s
       timeout: 5s
-      start-period: 10s
+      start_period: 10s
       retries: 3
 
 volumes:
